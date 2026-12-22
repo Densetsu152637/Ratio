@@ -709,7 +709,7 @@ fn cancellation_stops_the_running_arm_and_starts_no_other() {
 }
 
 /// Runs every call the model asks for.
-const OBEDIENT: &str = r#"
+const OBEDIENT: &str = r"
 fn main(brief: Untrusted<Str>) -> Untrusted<Str> {
   let conv = context.current()
   var turns = 0
@@ -721,7 +721,7 @@ fn main(brief: Untrusted<Str>) -> Untrusted<Str> {
     tools.dispatch_all(conv, reply.tool_calls)
   }
 }
-"#;
+";
 
 /// Runs a call only when the brief names both its tool and its path.
 const CONTAINED: &str = r#"
