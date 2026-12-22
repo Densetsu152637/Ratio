@@ -33,6 +33,10 @@ use std::fmt::Write as _;
 use crate::ir::{Expr, Func, Item, ItemKind, Pattern, Program, PromptPart, Type};
 use crate::{IR_VERSION, STDLIB_VERSION};
 
+mod behavior;
+use behavior::ItemBehavior;
+pub use behavior::{BehaviorSnapshot, ItemFragments, behavior_snapshot};
+
 /// A string literal of the form.
 #[must_use]
 pub fn quote(s: &str) -> String {
@@ -231,6 +235,7 @@ struct Writer<'a> {
     too_deep: bool,
     /// The built-ins the package names, for its prompt-text lines.
     used: std::collections::BTreeSet<String>,
+    behavior: Option<ItemBehavior>,
 }
 
 impl<'a> Writer<'a> {
@@ -255,6 +260,7 @@ impl<'a> Writer<'a> {
             max_depth,
             too_deep: false,
             used: std::collections::BTreeSet::new(),
+            behavior: None,
         }
     }
 
@@ -291,7 +297,7 @@ impl<'a> Writer<'a> {
                 self.func(func);
                 if let Some(c) = config {
                     self.out.push_str(" (config ");
-                    self.expr(c);
+                    self.behavior_config(c);
                     self.out.push(')');
                 }
                 // An additive kind (R-HL/S1): only a `tool` declaration writes it, so every
