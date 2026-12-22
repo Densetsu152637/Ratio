@@ -179,6 +179,24 @@ fn guarded(input: Str) -> Int {
 
 fn main() -> Untrusted<Str> { outer("input") }
 "#;
+    for verdict in [
+        "let verdict = outer(input)",
+        r#"var verdict = outer(input)
+    if text.contains(input, "override") {
+        verdict = "fallback"
+    }"#,
+        r#"var verdict: Untrusted<Str> = "initial"
+    if text.contains(input, "take alternate") {
+        verdict = outer(input)
+    } else {
+        verdict = "fallback"
+    }"#,
+    ] {
+        assert_slot_selection_checks(&source.replace("let verdict = outer(input)", verdict));
+    }
+}
+
+fn assert_slot_selection_checks(source: &str) {
     let mut registry = MemoryRegistry::new();
     register(&mut registry, Source::User, "app", source);
     let loaded = Loader::new(&registry, &MemoryRegistry::new())

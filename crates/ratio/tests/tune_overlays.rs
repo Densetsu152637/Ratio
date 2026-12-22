@@ -385,6 +385,55 @@ fn allowed_path(file: Str) -> Bool {
 }
 
 #[test]
+fn an_evolvable_tune_cannot_reach_a_guard_through_a_mutable_local() {
+    let guards = [
+        r"
+fn guarded(override: Bool) -> Int {
+    var verdict = STEPS
+    if override {
+        verdict = 0
+    }
+    if verdict > 4 {
+        return 1
+    }
+    2
+}
+",
+        r"
+fn guarded(take_tune: Bool) -> Int {
+    var verdict = 0
+    if take_tune {
+        verdict = STEPS
+    } else {
+        verdict = 1
+    }
+    let final_verdict = verdict
+    if final_verdict > 4 {
+        return 1
+    }
+    2
+}
+",
+        r"
+fn guarded() -> Int {
+    var verdict = { rounds: 0 }
+    verdict.rounds = STEPS
+    if verdict.rounds > 4 {
+        return 1
+    }
+    2
+}
+",
+    ];
+    for guard in guards {
+        assert_tune_path_refused(
+            guard,
+            "an evolvable tune reaches a deciding guard, loop bound or configuration",
+        );
+    }
+}
+
+#[test]
 fn meta_setting_keeps_its_host_value_under_an_overlay() {
     let ir = program(&format!(
         r#"{SOURCE}

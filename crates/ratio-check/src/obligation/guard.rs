@@ -58,9 +58,8 @@ struct Lint<'c, 'a> {
     capturing: HashSet<LocalId>,
     models: HashSet<LocalId>,
     tune_deps: Option<&'c HashSet<ItemRef>>,
-    tuned_locals: HashSet<LocalId>,
     local_refs: HashMap<LocalId, Vec<Res>>,
-    protected_refs: Vec<Res>,
+    guard_refs: Vec<(Span, Vec<Res>)>,
     found: Found,
 }
 
@@ -124,9 +123,8 @@ impl Checker<'_> {
             capturing: HashSet::new(),
             models: HashSet::new(),
             tune_deps,
-            tuned_locals: HashSet::new(),
             local_refs: HashMap::new(),
-            protected_refs: Vec::new(),
+            guard_refs: Vec::new(),
             found: Found {
                 warnings: Vec::new(),
                 model_gates: Vec::new(),
@@ -175,11 +173,7 @@ impl Lint<'_, '_> {
                         if self.constant(value) {
                             self.constants.insert(l);
                         }
-                        if self.tune_deps.is_none() {
-                            self.local_refs.insert(l, self.refs(value));
-                        } else if self.tuned(value) {
-                            self.tuned_locals.insert(l);
-                        }
+                        self.bind_refs(l, value);
                         if matches!(
                             bare(value).kind,
                             ExprKind::Closure { .. } | ExprKind::FnExpr { .. }
@@ -192,10 +186,20 @@ impl Lint<'_, '_> {
                         }
                     }
                 }
-                StmtKind::Var { value, .. } | StmtKind::Bind { value, .. } => self.expr(value),
+                StmtKind::Var { name, value, .. } => {
+                    self.expr(value);
+                    if let Some(PatRes::Bind(local)) = self.ck.tables[self.module.0]
+                        .patterns
+                        .get(&Key::from(name.span))
+                    {
+                        self.bind_refs(*local, value);
+                    }
+                }
+                StmtKind::Bind { value, .. } => self.expr(value),
                 StmtKind::Assign { target, value, .. } => {
                     self.expr(target);
                     self.expr(value);
+                    self.assign_refs(target, value);
                 }
                 StmtKind::Defer(body) => self.block(body),
                 StmtKind::Expr(e) => self.expr(e),
@@ -248,26 +252,36 @@ impl Lint<'_, '_> {
         }
     }
 
-    fn tuned(&self, expr: &Expr) -> bool {
-        let Some(deps) = self.tune_deps.filter(|deps| !deps.is_empty()) else {
-            return false;
-        };
-        let mut found = false;
-        visit(expr, &mut |child| {
-            found |= match self.res(child) {
-                Some(Res::Item(item)) => deps.contains(item),
-                Some(Res::Local(local)) => self.tuned_locals.contains(local),
-                _ => false,
-            };
-        });
-        found
+    fn track_tune_refs(&self) -> bool {
+        self.tune_deps.is_none_or(|deps| !deps.is_empty())
+    }
+
+    fn bind_refs(&mut self, local: LocalId, value: &Expr) {
+        if self.track_tune_refs() {
+            let refs = self.refs(value);
+            // Keep every possible write across branches and loop iterations.
+            self.local_refs.entry(local).or_default().extend(refs);
+        }
+    }
+
+    fn assign_refs(&mut self, target: &Expr, value: &Expr) {
+        let mut root = target;
+        while let ExprKind::Member { object, .. } | ExprKind::Index { object, .. } = &root.kind {
+            root = object;
+        }
+        if let Some(Res::Local(local)) = self.res(root) {
+            let local = *local;
+            self.bind_refs(local, value);
+            if !std::ptr::eq(root, target) {
+                // An index can decide which part of the local was changed.
+                self.bind_refs(local, target);
+            }
+        }
     }
 
     fn refuse_tuned(&mut self, expr: &Expr) {
-        if self.tune_deps.is_none() {
-            self.protected_refs.extend(self.refs(expr));
-        } else if self.tuned(expr) {
-            self.found.tune_failures.push(expr.span);
+        if self.track_tune_refs() {
+            self.guard_refs.push((expr.span, self.refs(expr)));
         }
     }
 
@@ -282,7 +296,22 @@ impl Lint<'_, '_> {
     }
 
     fn finish(mut self) -> Found {
-        let mut pending = std::mem::take(&mut self.protected_refs);
+        let guards = std::mem::take(&mut self.guard_refs);
+        if let Some(deps) = self.tune_deps {
+            let tuned = self.tuned_locals(deps);
+            for (span, refs) in guards {
+                if refs.iter().any(|reference| match reference {
+                    Res::Item(item) => deps.contains(item),
+                    Res::Local(local) => tuned.contains(local),
+                    _ => false,
+                }) {
+                    self.found.tune_failures.push(span);
+                }
+            }
+            return self.found;
+        }
+
+        let mut pending: Vec<_> = guards.into_iter().flat_map(|(_, refs)| refs).collect();
         while let Some(reference) = pending.pop() {
             match reference {
                 Res::Item(item) => self.found.protected_refs.push(item),
@@ -293,6 +322,34 @@ impl Lint<'_, '_> {
             }
         }
         self.found
+    }
+
+    fn tuned_locals(&self, deps: &HashSet<ItemRef>) -> HashSet<LocalId> {
+        let mut readers: HashMap<_, Vec<_>> = HashMap::new();
+        let mut tuned = HashSet::new();
+        for (&local, refs) in &self.local_refs {
+            for reference in refs {
+                match reference {
+                    Res::Item(item) if deps.contains(item) => {
+                        tuned.insert(local);
+                    }
+                    Res::Local(other) => readers.entry(*other).or_default().push(local),
+                    _ => {}
+                }
+            }
+        }
+        let mut pending: Vec<_> = tuned.iter().copied().collect();
+        while let Some(local) = pending.pop() {
+            if let Some(dependents) = readers.get(&local) {
+                pending.extend(
+                    dependents
+                        .iter()
+                        .copied()
+                        .filter(|&reader| tuned.insert(reader)),
+                );
+            }
+        }
+        tuned
     }
 
     fn tune_config(&mut self, config: &ast::RecordLit) {
