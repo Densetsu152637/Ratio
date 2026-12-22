@@ -13,6 +13,8 @@ pub(crate) enum Resume {
     Start,
     /// The callback returned this value.
     Value(Value),
+    /// A private refinement begin was verified against the host journal.
+    RefinementBegan(Box<crate::commitments::refinement::VerifiedBegin>),
     /// The callback raised (only for tasks that catch).
     Raised(RtError),
     /// The steps a [`TaskStep::Charge`] asked for were debited, or a [`TaskStep::Fit`]'s

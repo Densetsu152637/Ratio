@@ -266,7 +266,17 @@ impl Checker<'_> {
                 continue;
             };
             for (p, t) in decl.params.iter().zip(params.iter()) {
-                if self.types.holds_trusted_text(*t) {
+                if self.types.holds_locked(*t) {
+                    self.report(
+                        Origin::Module(m),
+                        Code::NotRunnableByModels,
+                        p.span,
+                        format!(
+                            "`{}` is not runnable by models: its parameter `{}` holds a `Locked`, which only commitment-checked refinement returns",
+                            decl.name.name, p.name.name
+                        ),
+                    );
+                } else if self.types.holds_trusted_text(*t) {
                     let shown = self.types.display(*t);
                     self.report(
                         Origin::Module(m),

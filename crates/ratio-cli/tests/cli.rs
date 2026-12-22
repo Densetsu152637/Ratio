@@ -1082,7 +1082,7 @@ fn read_expected(path: &str) -> String {
 }
 
 #[test]
-fn self_scored_suite_gives_its_expected_report() {
+fn a_self_scored_suite_gives_its_expected_report() {
     // `--host scripted` is the default, spelled out.
     let own = format!("{SUITES}/own-scores/evals");
     let report = eval_json(&["--host", "scripted", &format!("{own}/suite.json")]);
@@ -1096,7 +1096,7 @@ fn self_scored_suite_gives_its_expected_report() {
 }
 
 #[test]
-fn judged_suite_reports_scorer_spend_separately() {
+fn a_judged_suite_reports_scoring_spend_separately() {
     // A scorer that calls `model.judge`: its spend is reported apart from the runs'.
     let judged = format!("{SUITES}/judged/evals");
     let harness = format!("{SUITES}/harness");
@@ -1109,7 +1109,7 @@ fn judged_suite_reports_scorer_spend_separately() {
 }
 
 #[test]
-fn secret_suite_keeps_labelled_replies_from_its_scorer() {
+fn a_labelled_reply_never_reaches_the_scorer() {
     // A labelled reply never reaches the scorer, and the report never holds the secret.
     let secret = format!("{SUITES}/secret");
     let harness = format!("{SUITES}/harness");
@@ -1119,7 +1119,7 @@ fn secret_suite_keeps_labelled_replies_from_its_scorer() {
 }
 
 #[test]
-fn error_kind_suite_reports_scorer_usage_for_each_outcome() {
+fn a_scorer_receives_the_error_kind_and_payload() {
     // A scorer is given the kind a raised run failed with, payload included: the judge's usage
     // differs by what the scorer saw (`Denied { by: rule }`, another kind, no error).
     let kinds = format!("{SUITES}/error-kinds/evals");
@@ -1136,29 +1136,37 @@ fn error_kind_suite_reports_scorer_usage_for_each_outcome() {
     }
 }
 
-#[test]
-fn bad_scorer_suite_reports_invalid_scores_as_errors() {
+fn assert_bad_scorer_report(name: &str, what: &str) {
     // A score outside 0..1, or NaN, makes the run an error.
     let harness = format!("{SUITES}/harness");
-    for (name, what) in [
-        ("high", "the scorer gave 1.5, outside 0..1"),
-        ("low", "the scorer gave -0.25, outside 0..1"),
-        ("nan", "the scorer gave NaN, outside 0..1"),
-    ] {
-        let report = eval_json(&[
-            "--harness",
-            &harness,
-            &format!("{SUITES}/bad-scorer/{name}.json"),
-        ]);
-        assert_eq!(
-            report,
-            read_expected(&format!("{SUITES}/bad-scorer/{name}.expected.json"))
-        );
-        assert!(
-            report.contains(what) && report.contains("\"score\":null"),
-            "{name}"
-        );
-    }
+    let report = eval_json(&[
+        "--harness",
+        &harness,
+        &format!("{SUITES}/bad-scorer/{name}.json"),
+    ]);
+    assert_eq!(
+        report,
+        read_expected(&format!("{SUITES}/bad-scorer/{name}.expected.json"))
+    );
+    assert!(
+        report.contains(what) && report.contains("\"score\":null"),
+        "{name}"
+    );
+}
+
+#[test]
+fn a_scorer_cannot_return_a_score_above_one() {
+    assert_bad_scorer_report("high", "the scorer gave 1.5, outside 0..1");
+}
+
+#[test]
+fn a_scorer_cannot_return_a_score_below_zero() {
+    assert_bad_scorer_report("low", "the scorer gave -0.25, outside 0..1");
+}
+
+#[test]
+fn a_scorer_cannot_return_nan() {
+    assert_bad_scorer_report("nan", "the scorer gave NaN, outside 0..1");
 }
 
 #[test]

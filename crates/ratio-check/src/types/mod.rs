@@ -338,6 +338,8 @@ pub struct Types {
     nodes: Vec<Node>,
     ids: HashMap<Ty, TypeId>,
     enums: Vec<EnumDef>,
+    /// The prelude's nominal commitment refinement result, if loaded.
+    pub(crate) locked_enum: Option<EnumId>,
     params: Vec<ParamDef>,
     pub(crate) vars: Vec<VarState>,
     /// Old bindings of variables bound inside a quiet relation, so a failed attempt undoes them.
@@ -412,6 +414,7 @@ impl Types {
             nodes: Vec::new(),
             ids: HashMap::new(),
             enums: Vec::new(),
+            locked_enum: None,
             params: Vec::new(),
             vars: Vec::new(),
             trail: Vec::new(),

@@ -514,6 +514,7 @@ macro_rules! prompts {
 
 prompts! {
     "model.generate_as" => ["repair" => REPAIR];
+    "model.generate_refined" => ["repair" => REPAIR];
     "model.chat_as" => ["repair" => REPAIR];
     "model.classify" => [
         "instruct" => "Classify the input as exactly one of the labels the schema allows. Reply with the label as a JSON string.",
@@ -654,6 +655,7 @@ pub fn typed_result(builtin: &str) -> bool {
     matches!(
         builtin,
         "model.generate_as"
+            | "model.generate_refined"
             | "model.chat_as"
             | "model.classify"
             | "model.extract"

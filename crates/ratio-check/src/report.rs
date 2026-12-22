@@ -247,7 +247,11 @@ impl Checked {
 
     /// Why a model cannot give a harness parameter of type `t`, if it cannot.
     fn param_refusal(&mut self, name: &str, t: TypeId, schemaable: bool) -> Option<String> {
-        if !schemaable {
+        if self.types.holds_locked(t) {
+            Some(format!(
+                "the parameter `{name}` holds a `Locked`, which only commitment-checked refinement returns"
+            ))
+        } else if !schemaable {
             Some(format!("the parameter `{name}` is not schema-able"))
         } else if self.types.secret_inside(t) {
             Some(format!(
