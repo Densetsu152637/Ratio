@@ -289,12 +289,17 @@ pub(crate) enum Primitive {
     Task,
     /// `Computed<T>`: a value an evaluator computed (chapter 03).
     Computed,
+    /// Compiler-only checked-arguments token.
+    #[cfg(feature = "r6-token-pilot")]
+    Checked,
 }
 
 impl Primitive {
     pub(crate) fn arity(self) -> usize {
         match self {
             Primitive::Plain(_) | Primitive::Handle(_) => 0,
+            #[cfg(feature = "r6-token-pilot")]
+            Primitive::Checked => 1,
             Primitive::Untrusted | Primitive::Secret | Primitive::Task | Primitive::Computed => 1,
             Primitive::Map => 2,
         }
@@ -327,6 +332,8 @@ pub(crate) fn primitive(name: &str) -> Option<Primitive> {
         "Secret" => return Some(Primitive::Secret),
         "Task" => return Some(Primitive::Task),
         "Computed" => return Some(Primitive::Computed),
+        #[cfg(feature = "r6-token-pilot")]
+        "Checked" => return Some(Primitive::Checked),
         _ => {
             return Handle::ALL
                 .iter()
