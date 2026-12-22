@@ -376,7 +376,7 @@ calls `tools.refuse` or holds a watched effect. The lint uses control dependence
 (taint tracks no implicit flow, *Taint*), reuses the guarded-effect lint's derived bit, and warns
 where a gate is decided by a constant (literals, `const` items, locals bound to constants, through
 records, lists, pure built-ins and operators), by a closure that captures a constant, or by a model
-call (the prompt text is the check; the author covers its effects with an effect-kind obligation).
+or agent result (the author covers its effects with an effect-kind obligation).
 A gate that calls an obligation's own check is not reported. `@allow(obligation_guard)` on the item
 silences it.
 
@@ -393,6 +393,18 @@ out, an opt-out, a watched effect no obligation names). A promotion diff shows c
 
 The rules hold for every source. They add no trust or declassify site, widen no authority and
 evaluate nothing: an obligation only refuses programs.
+
+### Workflow authority
+
+An agent requested by a workflow runs within the caller's frame. The typed report host must
+apply its tools, permission rules, mode, folders, location and sees when starting or collecting
+a task. Ratio checks the spawn and collection tools, location and plan-mode write floor before
+sending the operation. Secret-labelled briefs are refused. Schema validation leaves results
+untrusted, and a conditional effect that depends on an agent report can trigger `C0063`.
+
+An obligation on `agents.merge` must bind and check the task being merged. Use a guard that
+checks the task together with the evidence required by the package, with a role for the merge's
+`task` parameter.
 
 ## Permissions
 

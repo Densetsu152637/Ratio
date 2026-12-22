@@ -29,6 +29,8 @@ pub struct Settings {
     /// never inherited from a caller, unlike the others).
     pub system_append: Option<Value>,
     pub title: Option<Value>,
+    /// Optional cap on direct agent starts within this frame and its descendants.
+    pub max_agents: Option<u64>,
 }
 
 impl Settings {
@@ -62,6 +64,7 @@ impl Settings {
             system: self.system.or_else(|| outer.system.clone()),
             system_append: self.system_append.or_else(|| outer.system_append.clone()),
             title: self.title.or_else(|| outer.title.clone()),
+            max_agents: super::scope::min_cap(self.max_agents, outer.max_agents),
         }
     }
 }
@@ -284,6 +287,9 @@ pub(crate) fn read(p: &Prepared, cfg: &Value) -> Result<(Request, Settings), Str
         system: field(cfg, "system"),
         system_append: field(cfg, "system_append"),
         title: field(cfg, "title"),
+        max_agents: field(cfg, "max_agents")
+            .map(|value| count(&value, "max_agents"))
+            .transpose()?,
     };
     Ok((r, settings))
 }

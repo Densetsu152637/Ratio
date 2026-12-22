@@ -383,9 +383,9 @@ impl Checker<'_> {
                     &deciders,
                     Some(&std::collections::HashSet::new()),
                 );
-                for span in &f.model_gates {
+                for span in &f.result_gates {
                     verdict.assumed.push(format!(
-                        "a gate decided by a model call at {}:{}:{}",
+                        "a gate decided by a model or agent result at {}:{}:{}",
                         self.module(m).path,
                         span.line,
                         span.col

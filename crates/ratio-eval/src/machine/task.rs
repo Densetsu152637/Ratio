@@ -63,6 +63,11 @@ impl Machine {
                     self.park_task(task, class, n, loc);
                     return self.task_host(p, *h, loc);
                 }
+                Ok(TaskStep::Subtask(child)) => {
+                    self.park_task(task, class, n, loc);
+                    self.park_task(child, Class::Const, 0, loc);
+                    return self.drive_task(p, Resume::Start);
+                }
                 Ok(TaskStep::Fit(f)) => {
                     self.park_task(task, class, n, loc);
                     self.frames.flush(self.steps);
