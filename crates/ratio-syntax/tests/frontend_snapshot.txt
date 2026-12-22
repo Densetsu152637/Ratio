@@ -4938,6 +4938,12 @@ taint/ok-harness-names.ratio@2/3 tokens=5fdf5b74d27acd43 tree=53c9848d89e16af1 d
   parse L0014 Span { start: 393, end: 393, line: 10, col: 54, end_line: 10, end_col: 54 } `{` is never closed
   parse L0014 Span { start: 496, end: 496, line: 13, col: 29, end_line: 13, end_col: 29 } `{` is never closed
   parse P0001 Span { start: 524, end: 525, line: 14, col: 27, end_line: 14, end_col: 28 } type arguments need at least one type
+taint/ok-meta-evaluate.ratio tokens=38a196b911a9df80 tree=28938bc4caff972b dump=000d8a2ecd28fe06 print=d3ec2947c88f554c
+taint/ok-meta-evaluate.ratio@1/3 tokens=cfe9a92c010019de tree=755a8c6e9594c813 dump=9ecb5f9cc8261608 print=123a9a9906ee144d
+  lex L0014 Span { start: 30, end: 30, line: 3, col: 10, end_line: 3, end_col: 10 } `(` is never closed
+  parse L0014 Span { start: 30, end: 30, line: 3, col: 10, end_line: 3, end_col: 10 } `(` is never closed
+taint/ok-meta-evaluate.ratio@2/3 tokens=1a00902b38c931b8 tree=fb6824645714b31f dump=dc2f65a0d1cb7e97 print=6415940ee75e46f6
+  parse P0001 Span { start: 64, end: 64, line: 3, col: 44, end_line: 3, end_col: 44 } expected `{` starting a block, found the end of the file
 taint/ok-meta-setting.ratio tokens=1c7253492b83e348 tree=fe4e48645da19d84 dump=347a624abc9f8387 print=68ec8a7182799c39
 taint/ok-meta-setting.ratio@1/3 tokens=5c7f694b497c2a99 tree=23b03b5d6e6ba6f4 dump=a6fa309a4bc144db print=cbf29ce484222325
 taint/ok-meta-setting.ratio@2/3 tokens=dd04f562999222d4 tree=184a9cac8082fdf1 dump=a00ef3bc1b3efc43 print=baea6b6ba204e8da
@@ -5701,6 +5707,11 @@ types/err-match-too-complex.ratio@2/3 tokens=51a843a118ee2906 tree=c9671109085e7
   parse L0014 Span { start: 216, end: 216, line: 4, col: 11, end_line: 4, end_col: 11 } `{` is never closed
   parse L0014 Span { start: 222, end: 222, line: 5, col: 5, end_line: 5, end_col: 5 } `(` is never closed
   parse L0014 Span { start: 337, end: 337, line: 5, col: 120, end_line: 5, end_col: 120 } `(` is never closed
+types/err-meta-evaluate-suite.ratio tokens=92c750af69051817 tree=56f1db0c7358c3b6 dump=fa101c52b0ff54e9 print=1d63d3c037830ffc
+types/err-meta-evaluate-suite.ratio@1/3 tokens=519e48d3ef1b1b0a tree=8f45b82b490f3f00 dump=a6fa309a4bc144db print=cbf29ce484222325
+  parse P0001 Span { start: 75, end: 76, line: 4, col: 1, end_line: 4, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `f`
+types/err-meta-evaluate-suite.ratio@2/3 tokens=3d42b03e6697460e tree=6ceb12aa6e948f1f dump=1f25373213c69a9a print=eedb815fae726747
+  parse P0001 Span { start: 151, end: 152, line: 8, col: 1, end_line: 8, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `f`
 types/err-mismatch.ratio tokens=2048e6680e75e26c tree=1c6fe9eda40b03b6 dump=fde9563e629d18ba print=1683f7005bba2180
 types/err-mismatch.ratio@1/3 tokens=45d71cda77053635 tree=b53d2f4aea066633 dump=a6fa309a4bc144db print=cbf29ce484222325
 types/err-mismatch.ratio@2/3 tokens=6297b2e211f52bfb tree=db4147f547de76e1 dump=bc6115215840299a print=91255987cbfebeae

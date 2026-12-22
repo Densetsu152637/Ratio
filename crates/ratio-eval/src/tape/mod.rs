@@ -2157,7 +2157,8 @@ pub struct ReplayOptions {
     /// it, a labelled request of a headless tape cannot be matched).
     pub redaction_key: Option<[u8; 32]>,
     /// Fall through to a live call on a request digest mismatch or a missing entry.
-    /// Private refinement operations and locked replies always require a usable tape entry.
+    /// Evaluations, private refinement operations, locked replies and portable delegation
+    /// require a usable tape entry.
     pub lenient: bool,
     /// Resolve effects in an order permuted by this seed (each answer waits a pseudo-random
     /// number of polls), to show replay does not depend on resolution order.
@@ -3133,6 +3134,8 @@ impl Host for TapeHost {
                 &*op.builtin == "agents.delegate" && loaded.portable_delegation_site(&cx.key);
             return match self.answer(&cx, &op.builtin, &args, extra) {
                 Some(r) => self.replayed(r),
+                // Evaluation may have run already, even if its result is unavailable here.
+                None if &*op.builtin == "meta.evaluate" => not_recorded(&op.builtin),
                 None if self.lenient()
                     && !crate::model::agent_reports::uses_reports(&op.builtin)
                     && &*op.builtin != "agents.reports_available"
@@ -3151,6 +3154,13 @@ impl Host for TapeHost {
         }
         if self.complete_resume {
             return not_recorded("a live user prompt in complete resume replay");
+        }
+        if &*op.builtin == "meta.evaluate" && !self.evaluation_issue_recorded(&cx.key) {
+            return Box::pin(async {
+                Err(HostError::unsupported(
+                    "the evaluation could not be recorded before dispatch",
+                ))
+            });
         }
         Arc::clone(self.resolved_host()).operate(frame, cx, op)
     }

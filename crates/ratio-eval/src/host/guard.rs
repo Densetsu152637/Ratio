@@ -357,7 +357,8 @@ impl Guard {
     ///
     /// # Errors
     ///
-    /// `Denied { by: secrecy }` when a labelled argument would reach a sink and
+    /// `Denied { by: secrecy }` when a labelled argument would reach a sink.
+    /// `Invalid` for a malformed `meta.evaluate` request.
     /// `Unsupported` for an operation containing rendered image parts.
     pub fn check_operation(op: &mut Operation) -> Result<(), HostError> {
         no_prompts(&op.builtin, named(&op.args))?;
@@ -369,6 +370,9 @@ impl Guard {
         if op.secret && operation_rule(&op.builtin) == SinkRule::Refuse {
             return Err(refusal(&format!("`{}`", op.builtin)));
         }
+        if &*op.builtin == "meta.evaluate" {
+            Self::evaluation_candidate(op)?;
+        }
         if op
             .rendered
             .iter()
@@ -379,6 +383,30 @@ impl Guard {
             ));
         }
         Ok(())
+    }
+
+    /// Extracts the sole argument allowed in a native `meta.evaluate` request.
+    ///
+    /// # Errors
+    ///
+    /// `Invalid` for another operation, any other argument shape, or a nonpositive handle.
+    /// `Denied { by: secrecy }` for a labelled handle.
+    pub fn evaluation_candidate(op: &Operation) -> Result<i64, HostError> {
+        if op.family == OpFamily::Meta
+            && &*op.builtin == "meta.evaluate"
+            && op.rendered.is_empty()
+            && let [(name, value)] = op.args.as_slice()
+            && &**name == "candidate"
+            && let Some(candidate) = value.as_int().filter(|id| *id > 0)
+        {
+            if op.secret || !value.labels().is_empty() {
+                return Err(refusal("`meta.evaluate`"));
+            }
+            return Ok(candidate);
+        }
+        Err(HostError::Invalid {
+            message: "`meta.evaluate` expects one positive candidate handle".to_owned(),
+        })
     }
 
     fn check_refinement(frame: &FrameCtx, op: &mut Operation) -> Result<(), HostError> {
