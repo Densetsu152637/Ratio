@@ -35,7 +35,7 @@ FULL_FILES = {"Cargo.lock", "Cargo.toml", "rust-toolchain.toml", "rust-toolchain
 FULL_PREFIXES = (".github/", "scripts/", ".cargo/", ".config/", "conformance/", "spec/", "std/")
 # Paths no Rust build or test reads. docs/ counts only for Markdown (other docs files are inputs).
 RUST_FREE_FILES = {"CHANGELOG.md", "CONTRIBUTING.md", "LICENSE", ".gitignore", ".markdownlint-cli2.jsonc"}
-RUST_FREE_PREFIXES = ()
+RUST_FREE_PREFIXES = ("changelog.d/",)
 # Tests and build scripts that read files outside their own package: a changed path (a prefix, or a
 # glob whose `*` stays within one directory level) also affects these packages. The path may sit
 # in another package (the owner is affected as well) or in a Rust-free area.
