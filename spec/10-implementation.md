@@ -14,7 +14,12 @@ and Imperium uses the engine it provides to run harnesses.
 | --- | --- | --- |
 | `ratio-lang` | `ratio` | The public facade: everything a host uses, re-exported from the crates below. The only crate Imperium depends on |
 | `ratio-syntax` | `ratio_syntax` | The token reader (stage 1) and, from stage 2, the parser, AST and canonical printer |
-| Later stages | | More crates as the stages land (for example a checker, the IR and interpreter, the standard library); each is an implementation detail behind the facade |
+| `ratio-names` | `ratio_names` | Modules and names (stage 3): sources, imports, source-qualified names and the registry trait |
+| `ratio-check` | `ratio_check` | The type checker with schemas and taint (stages 4 and 5) |
+| `ratio-ir` | `ratio_ir` | The Core IR (stage 6): lowering, site ids, the canonical form and the IR hash |
+| `ratio-eval` | `ratio_eval` | The core interpreter and built-ins, frames, the host boundary, the scheduler and the tape |
+| `ratio-lint` | `ratio_lint` | The lint rules behind `ratio lint` (stage L) |
+| `ratio-cli` | (binary `ratio`) | The `ratio` command |
 
 The built-in packages' sources (`std:default`, `std:consul_escalation` and the rest) live in
 `std/` at the root of this repository, one folder per package, and the facade embeds them in the
@@ -868,7 +873,7 @@ the limits; `C0031`, `C0032`, `C0039`, `C0053` and `C0063` are warnings):
 | `C0031` | Warning: a `let` that shadows an earlier binding (lint `shadowed_binding`) |
 | `C0032` | Warning: a local binding that shadows a standard module |
 | `C0033` | Type parameters on an enum a program declares (only functions and type aliases are generic) |
-| `C0034` | A standard built-in the checker has no signature for yet (its module's stage adds it) |
+| `C0034` | A member of a standard module the checker has no signature for |
 | `C0035` | Untrusted text, a `Brief` or an untrusted prompt where trusted text is required: an instruction position, a `task` section (a `Brief` only), any trusted type (a value that would fit but for its trust labels) |
 | `C0036` | `trust`, `as_task` or `declassify` at a type that is or holds a type parameter, or a built-in that may only be called, used as a function value |
 | `C0037` | A statically secret value (`Secret<T>`) where an unlabelled value is required, at a secrecy sink, or reaching a generic function that may reach a secrecy sink |

@@ -105,11 +105,6 @@ impl ResumeClock {
         self.elapsed_before
     }
 
-    /// The timestamp of the join and of buffered timer entries after the cut.
-    pub(crate) fn resume_us(&self) -> u64 {
-        u64::try_from(self.elapsed_before.as_micros()).unwrap_or(u64::MAX)
-    }
-
     pub(crate) fn timer_entered(&self, branch: &str, scope: u32) -> Option<Duration> {
         self.timers.get(branch)?.get(&scope).copied()
     }
@@ -172,14 +167,12 @@ mod tests {
         ];
         let skewed = ResumeClock::from_prefix(&events, us(5));
         assert_eq!(skewed.elapsed_before(), us(30));
-        assert_eq!(skewed.resume_us(), 30);
         assert_eq!(skewed.timer_entered("a", 1), Some(us(20)));
         assert_eq!(skewed.sleep_started("a", (0, 1)), Some(us(10)));
         assert_eq!(skewed.sleep_started("b", (0, 1)), None);
         let host = Duration::from_nanos(30_500);
         let resumed = ResumeClock::from_prefix(&events, host);
         assert_eq!(resumed.elapsed_before(), host);
-        assert_eq!(resumed.resume_us(), 30);
     }
 
     #[test]
