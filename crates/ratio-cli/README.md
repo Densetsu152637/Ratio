@@ -2,8 +2,9 @@
 
 The `ratio` command (stage C, "checker-complete"): it checks `.ratio` sources and packages on
 disk with the whole front end of the [`ratio` library](../ratio/README.md): the parser
-(`P` codes), modules and names (`N`), and the type checker with schemas and taint (`C`). It
-runs nothing. The crate is a binary only (`publish = false`) and depends on nothing outside
+(`P` codes), modules and names (`N`), and the type checker with schemas and taint (`C`).
+`check`, `lint` and `diff` run nothing; `test` and `eval` run a package's programs only against
+the testing host, scripted replies or tapes. The crate is a binary only (`publish = false`) and depends on nothing outside
 this repository; its arguments are parsed by hand.
 
 ## Install and run
@@ -17,7 +18,8 @@ cargo run -p ratio-cli -- check harness.ratio      # without installing
 ## Commands
 
 ```text
-ratio check [--json] <path>...  Check .ratio packages: parse, names, types and taint
+ratio check [--json] [--std] <path>...
+                                Check .ratio packages: parse, names, types and taint
 ratio lint [options] <path>...  Lint packages; `ratio help lint` lists options
 ratio lint --explain model_stated_gate
                                 Explain the model_stated_gate rule
@@ -28,6 +30,7 @@ ratio eval [options] <suite.json>
 ratio diff <base> <candidate>   Compare checked versions of the same package
 ratio diff <base> --overlay <overlay.json>
                                 Review tuning changes against the pinned base
+ratio doc --dialect lite        Print the Lite dialect's reference
 ratio help [<command>]          Show this help, or a command's
 ratio --version                 Show the ratio-lang version, spec draft and stage
 ```
@@ -58,7 +61,11 @@ and `removed` and `added` arrays. Every candidate-controlled value is a
 `{"untrusted":true,"text":"..."}` object. Render its text literally. The
 `tuning` array holds effective overlay changes with tagged `name`, `before`,
 and `after` values. The report includes `empty` and
-`protected_regions_touched` booleans. Use the latter to identify changes to
+`protected_regions_touched` booleans. It also has two lists that a reader must check.
+`uncovered` names each changed part that no group shows, as an `item` and a `part`
+(`configuration` with its `field`, `definition`, `dependency` or `other`). `lite_removed` names
+the modules whose change takes `dialect: lite` away, which widens what the program may do. Empty
+groups alone do not mean unchanged. Use `protected_regions_touched` to identify changes to
 invariants or obligations for review. A candidate eligible for promotion must
 leave those regions unchanged.
 
@@ -151,8 +158,9 @@ folder swapped for a link between the walk and the open is not detected; on Wind
 stable way to count a file's links, so hard links are not refused there; and the folders
 *above* the package root are the person's choice on the command line and are not checked (a
 temporary folder under a linked `/tmp` still works), though the root itself must not be a link.
-The command checks files its user chose on their own machine, and it runs nothing, so these
-were reviewed (stage C, security review round 1) and accepted for it. They would not be for a
+The command reads files its user chose on their own machine; `check`, `lint` and `diff` run
+nothing, and `test` and `eval` run programs only against the testing host, scripted replies or
+tapes. These residuals were reviewed (stage C, security review round 1) and accepted for it. They would not be for a
 host serving model-written or third-party packages: Imperium's registry (chapter 10, stage 18)
 keeps the trait's duties with the platform's own calls.
 
@@ -167,5 +175,5 @@ the root; packages importing each other and a `std:` import; links and hard link
 junctions and file links (Windows, made with `mklink /J`; skipped with a note where that is not
 possible); a file over the size limit; escape sequences and bidi controls in a source line, an
 import path, a path argument and (Unix) a file name, which never reach the terminal; and the eight example packages of chapter 09, which must check clean but
-for the built-ins stage 9 adds and the listed errata and lint warnings.
+for the listed errata and lint warnings.
 `src/render.rs` has unit tests of the two output forms and the JSON escaping.

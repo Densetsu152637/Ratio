@@ -152,7 +152,7 @@ to a self-hosted runner labelled `imperium-local`; every other event (forks and 
 `main`, merge groups) runs the whole workflow on GitHub-hosted runners. Each such `runs-on` is
 `(owner's own pull request && switch) && local label || hosted label`, and **the switch is
 opt-in**: the repository variable `IMPERIUM_LOCAL_RUNNERS` must be `on`. No runner is registered
-for this repository (the Imperium runners are registered on `Imperium-AI` only), and a job routed
+for this repository (the Imperium runners are registered on `Imperium-App` only), and a job routed
 to a label that nothing serves waits for a runner forever, so with the variable unset (the default,
 and any value but `on`) every job runs hosted. To use local runners, register a Windows runner for
 this repository with only the custom label `imperium-local` (no default labels) and Git Bash first

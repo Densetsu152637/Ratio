@@ -64,7 +64,7 @@ Some exposure remains:
 2. For a patch, the warning `instruction text changed` when R2 raises it or the behavioral diff lists an instruction change, then every item whose source changed, base against candidate. The source is in canonical form. The candidate keeps no comments except documentation, and the review says so.
 3. For a tool, its complete source.
 4. The machine-computed behavioral diff.
-5. For a patch or a tool, the limits of the behavioral diff: what functions, harnesses and tools compute, new uses of an effect or tool that the package already uses, constants, tunable defaults and type declarations, configuration other than `system` and `system_append`, and tests. Every changed part among these that the groups do not show is named in the diff's list of uncovered changes (below).
+5. For a patch or a tool, the limits of the behavioral diff: what functions, harnesses and tools compute, new uses of an effect or tool that the package already uses, constants, tunable defaults and type declarations, configuration other than `system`, `system_append`, the section policy, `budget` and `thinking`, and tests. Every changed part among these that the groups do not show is named in the diff's list of uncovered changes (below).
 6. The hypothesis and the predicted effect, marked untrusted.
 
 An empty behavioral diff never reads as an unchanged candidate. For a patch or a tool, the review says that nothing changed in the areas the diff covers. An overlay can change only declared tunables and its diff lists every value that differs from the default, so an empty one means that every proposed value equals its default.
