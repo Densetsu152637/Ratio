@@ -35,6 +35,7 @@ fn cx() -> EffectCtx {
         },
         cancel: CancelToken::new(),
         deadline: None,
+        compactor: ratio_eval::host::CompactorMeter::default(),
     }
 }
 

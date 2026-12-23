@@ -1,0 +1,13 @@
+// expect: check-error C0062 at 10:11
+
+obligation before(agents.merge(task: task)) requires critic_converged(task, verdicts)
+
+fn critic_converged(task: Task<Report>, verdicts: [CriticVerdict]) -> Bool {
+  not list.is_empty(verdicts) and list.all(verdicts, |v| v.task == task and v.decision == "pass")
+}
+
+fn land(task: Task<Report>, verdicts: [CriticVerdict]) -> () {
+  let _ = agents.merge(task)
+}
+
+type CriticVerdict = { task: Task<Report>, decision: Untrusted<Str> }

@@ -1,13 +1,58 @@
 # The Ratio specification
 
-Version: draft 0.53 (2026-12-20). Status: design; stages 1 to 10, 11a, 11b and 12 of the
+Version: draft 0.55 (2026-12-23). Status: design; stages 1 to 10, 11a, 11b and 12 of the
 implementation (the token reader, the parser, modules and names, the type checker, schemas and
 taint, the IR and core interpreter, the `text` and `re` built-ins with the offload pool, the
 `json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, the host, the tape and the scheduler, `control`, `rand`, `time` and `state`, and prompt rendering with `model` and `think`) and stage C (the checker's signatures for every built-in
-and `ratio check`) are built in this repository.
+and `ratio check`) are built in this repository, as are stage L (`ratio lint`), slices T and E
+(`ratio test` and `ratio eval`), stage 23 (the built-in packages) and Ratio's part of stage 21
+(authored harnesses). This draft lists 537 built-ins.
+
+**Changes in draft 0.55.** The loop watch (chapter 05): `model.generate_watched`, `C0071` and
+host API version 12. Loops without a step cap, unfinished tasks and section policies
+(R-HL/S7). Two further checker codes (`C0069`, `C0070`), two lint rules (`W0109`, `W0110`), one
+grammar clause from the latter; two test built-ins (below). Reserved words name fields (chapter 02); the
+testing host's scripting built-ins are test code only (`C0072`), `AgentCall.brief` is
+`Untrusted<Str>`, and a typed agent stopped at its step limit raises `Timeout` (chapter 06).
+
+- **Reason free, constrain late** (chapter 05). The structured `think` built-ins take
+  `lower: single | two_call` and `tokens`; the default is `single`. A `think.steps` whose answer
+  holds a `Quote` lowers as `two_call`.
+- **Scripted typed subagents** (chapter 06, `eval`). `eval.script_agent` answers
+  `agents.spawn_as`, `join_as` and `delegate_as` in `test` blocks, and `eval.agent_calls`
+  returns what each call asked. `HOST_API_VERSION` and `TAPE_VERSION` do not change: both are
+  ordinary operations only the testing host answers.
+- **Unfinished tasks** (chapter 06, `agents`). `TaskReport` and `Report` gain `unfinished?`: the
+  subagent stopped at a step cap or its loop guard with work left, and its dispatcher resumes the
+  same task. `std:default`'s `@task` entry sets it. `ratio lint` reports the same brief spawned
+  again (`W0109`).
+- **No step cap** (chapter 06, `model`). `model.loop`'s `max_steps` is `Int? = 50`, and `none` is no
+  cap, allowed only with a `guard` or a frame budget (`C0069`). `guard: { repeats, period }` stops
+  a loop that repeats itself (`LoopStop.looping`) and never counts progress as a loop.
+- **Section policies** (chapter 04). `context { manifest; memories <= 2k; …; turn }` after an
+  entry's configuration says which blocks its message is assembled from, in which order, and the
+  memory cap; the order and the cap take evolvable `tune` constants. `TaskInput` gains `keys?`.
+  `W0110` warns of an entry that never appends its turn.
+- Chapter 10: `HOST_API_VERSION` 11 (`Host::offers_context_policy`, the `policy` argument,
+  `Settings::sections`). `TAPE_VERSION` stays 10 and `IR_VERSION` 2.
+- **Compatibility.** Host API version 9 is the last released one. A host written for it, or for the
+  unreleased version 10, updates its version assertion and refuses
+  policies until it opts in. A `match` on `LoopStop` with no `_` arm needs one for `looping`. The
+  prelude grew, so closure and program hashes change, as does the hash of a package that uses one
+  of the grown types (`TaskInput`, `Report`, `HarnessConfig`), calls `model.loop` or imports
+  `std:default`.
+
+**Changes in draft 0.54.** Host API version 9 adds ordered image attachments (chapter 05),
+opt-in typed agent reports (chapters 06 and 10), and private commitment-refinement host
+operations (R-HL/S9). The tape format stays at version 10 and the IR at version 2.
+A host defaults to denying refinement, routes
+the private operations through a dedicated method rather than generic `operate`, and may expose
+read-only snapshot and commit-verification hooks. A trusted implementation binds evidence to its
+host-owned turn, frame and exact effect, checks exact targets and performs an atomic journalled
+compare-and-set. This is an API and runtime contract; it records no model experiment or training.
 
 **Changes in draft 0.53.** The `commitments` primitive (R-HL/S8): shared findings, decisions and
-questions on keys the interpreter derives. `HOST_API_VERSION` 8; four new built-ins (522 in all);
+questions on keys the interpreter derives. `HOST_API_VERSION` 8; four new built-ins;
 no new checker code (`C0058` covers a stated key target); `TAPE_VERSION` stays 10 and the IR
 version 2.
 
@@ -27,6 +72,15 @@ version 2.
   any standard-library addition; a `Sees` record holds one more optional field (24 bytes more
   heap where a program builds one).
 
+**Also in draft 0.53.** A loop guard for visible text (R-RT/LOOPV): `think.loop_guard(n, k)`, a
+pure built-in whose result is a function for `model.stream`'s `until`. The loop guard adds no grammar, host, tape or IR change.
+
+- Chapter 06, *think*, *The loop detector*: the one definition of a text loop (words, windows, the
+  trailing n-gram holding `k` times anywhere in the text), evaluated incrementally against the stream's own text buffer, with charges for scanned bytes
+  and exact window checks; LOOP-GUARD (Imperium-AI #523) is a separate
+  tool-call rule.
+- **Compatibility.** Additive: `think.loop_guard` is a new name; no existing program changes.
+
 **Changes in draft 0.52.** The Lite dialect (R-HL/S10A): `meta { dialect: lite }` admits 40
 built-ins and refuses every other with the new checker code `C0065`; `ratio doc --dialect lite`
 prints a reference of at most 2,000 tokens generated from the checker's tables. No grammar change
@@ -40,6 +94,22 @@ the engine reads to cut every Lite frame's tools to the read tools.
   tools are cut to the read tools; Lite only removes capability).
 - Chapter 10: `C0065`, and the `conformance/dialect/` corpus.
 - **Compatibility.** Additive: no existing program changes unless it has a `dialect` header field.
+
+**Also in draft 0.52.** The static effect class `model` (R-RT/EFFECT, thought-language T1):
+an `effects: model` clause on a `fn` or a harness, checked statically. New checker code `C0066`;
+`effects` is contextual in a declaration head; no IR, tape, host or built-in change.
+
+- Chapter 02: `effects_clause` (`effects: IDENT`) after the return type of `fn_decl`,
+  `harness_decl` and `tool_decl`.
+- Chapter 03, *Effect classes*: the allow-list (the model calls of `model` and `think`, except
+  `think.clarify`, `think.formalise` and `model.loop`; the `control` reads `retry`, `cancelled`,
+  `budget_left` and `spent`; pure computation), reach through closures, helpers and harnesses,
+  no callable parameters and no harness values, the exposed class, and R-T5: a thought's output is
+  model-derived for `C0039` and `C0053` and every obligation applies to it unchanged. The sentence
+  "there is no effect annotation" is replaced.
+- Chapter 10: `C0066`.
+- **Compatibility.** Additive: `effects` stays a name everywhere but before a `:` in a declaration
+  head, and no existing program, IR hash or tape changes.
 
 **Changes in draft 0.51.** Obligations and invariants (R-HL/R6): an obligation check, not a
 verification. New checker codes `C0061` to `C0064` (`C0063` a warning, lint `obligation_guard`);
@@ -132,7 +202,7 @@ shared type; `HOST_API_VERSION` stays 5 and the IR version 2, and no package has
   as before, it cannot be an input of a formal evaluation, `C0058`). `compact` is admitted for
   and charged one model call against the frame's budgets, the floor of its `model ×1..6`
   row; the compactor's further calls and its tokens are the host's and are not reported to the
-  evaluator. Neither counts as a `model` effect in a harness's effect summary any more; the
+  evaluator (since host API version 10 they are reported and charged, chapter 10). Neither counts as a `model` effect in a harness's effect summary any more; the
   guarded-effect lint is unchanged (`model` is not a guarded kind).
 - Compatibility: every closure hash changes, because it names the digest of the built-in table
   and the two declarations changed it, whether or not a package calls either built-in; every
@@ -225,8 +295,9 @@ the next free at the time of writing; it is assigned at merge.)
   `ratio-lint.json`, `--fix` and its hash rule, the command line and exit status, `conformance/lint/`).
 - Chapter 02: the naming sentence now says `ratio lint` warns on other spellings (`W0001`); the
   checker never did.
-- **Readings in this draft.** `W0201` (the rule about a model-stated number gating an accept
-  decision) is planned and not yet registered.
+- **Readings in this draft.** At draft 0.45, `W0201` (the rule about a model-stated value gating
+  an acceptance decision) was planned and not yet registered. It is now registered in chapter 10's
+  lint table; the historical status of this draft is retained here.
 - Stage L's second part is listed at the end of chapter 10's *Lint rules*: `W0006`'s fix, the
   `suggested` fixes, `W0901` for unused configuration entries and `--deny model_guard` over an
   `@allow(model_guard)` site.
@@ -1288,6 +1359,7 @@ engine seams and resized stages.
 | [08 Integration with Imperium](08-imperium.md) | Sources, selection and pinning, the default harness and parity, Consul, hooks, the Agents panel and live harness view, code mode, headless evals, protocol, which repository owns what |
 | [09 Examples](09-examples.md) | Nine complete programs |
 | [10 Implementation plan](10-implementation.md) | The crates of this repository, the 28 stages split between Ratio and Imperium, the `Host` boundary and its versions, engine seams, the conformance suite, testing |
+| [11 Candidate proposal tools](11-candidate-tools.md) | Session-scoped harness proposals, their untrusted rationale, limits, and the evidence a session can read |
 
 ## The repository
 
@@ -1347,8 +1419,8 @@ Each decision is argued, with the alternatives rejected, in the chapter named.
 | [`tools`](06-stdlib/tools.md) | 50 | [`data`](06-stdlib/data.md) (17 submodules) | 239 |
 | [`agents`](06-stdlib/agents.md) | 20 | [`control`](06-stdlib/control.md) | 30 |
 | [`memory`](06-stdlib/memory.md) | 12 | [`eval`](06-stdlib/eval.md) | 14 |
-| [`context`](06-stdlib/context.md) | 35 | [`meta`](06-stdlib/meta.md) | 21 |
-| | | **Total** | **506** |
+| [`context`](06-stdlib/context.md) | 35 | [`meta`](06-stdlib/meta.md) | 22 |
+| | | **Total** | **507** |
 
 The counts are maintained by hand; chapter 10's conformance suite checks, from a `builtins.txt`
 generated from these tables, that every built-in has a test, that no implemented built-in is

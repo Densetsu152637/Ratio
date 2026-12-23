@@ -1,0 +1,342 @@
+meta {
+  name: "std:workflow",
+  version: "1.0.0",
+  description: "Settled workflow branches, per-item pipelines, and workflow progress events",
+}
+
+pub type AgentOpts = {
+  run: Str,
+  phase: Str,
+  label: Str,
+  profile: Str,
+  tier?: Tier,
+  access?: Access,
+  budget?: Budget,
+}
+
+pub fn agent_options(opts: AgentOpts) -> SpawnOpts {
+  {
+    agent: "doctrine:{opts.profile}",
+    tier: opts.tier,
+    access: opts.access ?? read,
+    budget: opts.budget,
+    title: opts.label,
+    tags: ["wf:{opts.run}", "phase:{opts.phase}", "label:{opts.label}"],
+  }
+}
+
+pub fn parallel<T>(fs: [fn() -> T], limit: Int = 4) -> [Result<T>] {
+  par_map_settled(fs, |f| f(), limit: limit)
+}
+
+pub fn pipeline<T>(items: [T], stages: [fn(T) -> T], limit: Int = 4) -> [Result<T>] {
+  par_map_settled(items, |item| list.fold(stages, item, |value, stage| stage(value)), limit: limit)
+}
+
+pub fn phase(run: Str, phase: Str) -> () {
+  session.emit("workflow", json.encode({ schema: "workflow.event/1", run, kind: "phase", phase }))
+}
+
+pub fn log(run: Str, message: Str) -> () {
+  session.emit("workflow", json.encode({ schema: "workflow.event/1", run, kind: "log", text: message }))
+}
+
+pub fn agent_started(opts: AgentOpts) -> () {
+  session.emit("workflow", json.encode({
+    schema: "workflow.event/1",
+    kind: "agent_started",
+    run: opts.run,
+    phase: opts.phase,
+    label: opts.label,
+    profile: opts.profile,
+  }))
+}
+
+pub fn agent_finished(opts: AgentOpts, status: Str) -> () {
+  session.emit("workflow", json.encode({
+    schema: "workflow.event/1",
+    kind: "agent_finished",
+    run: opts.run,
+    phase: opts.phase,
+    label: opts.label,
+    profile: opts.profile,
+    status,
+  }))
+}
+
+
+// The limits of a `run` whose caller states none. They are the only copy of these numbers.
+// A frame only narrows its caller's caps, so an explicit value above a default still stays
+// within the enclosing run.
+const DEFAULT_WIDTH = 8
+const DEFAULT_MAX_AGENTS = 64
+const DEFAULT_TOKENS = 2_000_000
+const DEFAULT_WALL: Duration = 4h
+
+pub type RunOpts = {
+  budget?: Budget,
+  limit?: Int,
+  max_agents?: Int,
+  tools?: ToolSet,
+  permissions?: PermissionRequest,
+  sees?: Sees,
+}
+
+pub type Round<S> = { state: S, added: Int }
+
+pub fn run<T>(opts: RunOpts, body: fn() -> T) -> T {
+  let budget = opts.budget ?? {}
+  with {
+    budget: {
+      tokens: budget.tokens ?? DEFAULT_TOKENS, cost: budget.cost,
+      wall: budget.wall ?? DEFAULT_WALL,
+      steps: budget.steps, model_calls: budget.model_calls, tool_calls: budget.tool_calls,
+    },
+    limits: { width: opts.limit ?? DEFAULT_WIDTH },
+    max_agents: opts.max_agents ?? DEFAULT_MAX_AGENTS,
+    tools: opts.tools,
+    permissions: opts.permissions,
+    sees: opts.sees,
+  } {
+    body()
+  }
+}
+
+pub fn loop_until_dry<S>(
+  initial: S,
+  round: fn(Int, S) -> Round<S>,
+  max_rounds: Int = 3,
+  dry_after: Int = 1,
+) -> S {
+  if max_rounds < 1 or dry_after < 1 {
+    raise fail("Invalid", "max_rounds and dry_after must be positive")
+  }
+  var current = initial
+  var dry = 0
+  for index in 1..=max_rounds {
+    let next = round(index, current)
+    current = next.state
+    dry = if next.added == 0 { dry + 1 } else { 0 }
+    if dry >= dry_after {
+      return current
+    }
+  }
+  current
+}
+
+
+pub fn agent<T>(opts: AgentOpts, report: fn(SpawnOpts) -> T) -> T {
+  agent_started(opts)
+  let answer = try {
+    report(agent_options(opts))
+  } catch error {
+    agent_finished(opts, "failed")
+    raise error
+  }
+  agent_finished(opts, "done")
+  answer
+}
+
+pub type Disagreement<F> = { item: F, votes: [Bool] }
+pub type Verdict<F> = { item: F, accepted: Bool }
+pub type Ranked<C> = { item: C, score: Float }
+
+pub fn adversarial_verify<F>(
+  items: [F],
+  lenses: [fn([F]) -> [Bool]],
+  arbiter: fn([Disagreement<F>]) -> [Bool],
+  limit: Int = 4,
+) -> [Verdict<F>] {
+  if items.len() == 0 { return [] }
+  let votes = require_rows(par_map_settled(lenses, |lens| lens(items), limit: limit), items.len())
+  let records: [Disagreement<F>] = [
+    {item, votes: [row[i] for row in votes]} for (i, item) in list.enumerate(items)
+  ]
+  let split = [r for r in records if disagrees(r.votes)]
+  let resolved = if split.len() == 0 { [] } else { arbiter(split) }
+  if resolved.len() != split.len() {
+    raise fail("invalid-arbitration", "the arbiter must answer once per disagreement")
+  }
+  var verdicts: [Verdict<F>] = []
+  var next = 0
+  for record in records {
+    if disagrees(record.votes) {
+      verdicts = verdicts + [{item: record.item, accepted: resolved[next]}]
+      next = next + 1
+    } else {
+      verdicts = verdicts + [{item: record.item, accepted: record.votes[0]}]
+    }
+  }
+  verdicts
+}
+
+fn disagrees(votes: [Bool]) -> Bool {
+  list.any(votes, |vote| vote != votes[0])
+}
+
+pub fn judge_panel<C>(
+  candidates: [C],
+  judges: [fn([C]) -> [Float]],
+  limit: Int = 4,
+) -> [Ranked<C>] {
+  if candidates.len() == 0 { return [] }
+  let scores = require_rows(
+    par_map_settled(judges, |judge| judge(candidates), limit: limit), candidates.len(),
+  )
+  let ranked: [Ranked<C>] = [
+    {item, score: math.median([row[i] for row in scores]) ?? 0.0}
+    for (i, item) in list.enumerate(candidates)
+  ]
+  list.sort_by(ranked, |entry| entry.score, descending: true)
+}
+
+fn require_rows<T>(settled: [Result<[T]>], columns: Int) -> [[T]] {
+  if settled.len() == 0 {
+    raise fail("empty-panel", "the workflow requires at least one reviewer")
+  }
+  let rows = [either.or_raise(reply) for reply in settled]
+  if list.any(rows, |row| row.len() != columns) {
+    raise fail("incomplete-panel", "each reviewer must answer once per item")
+  }
+  rows
+}
+
+pub fn completeness_critic<F>(
+  coverage: [Str],
+  confirmed_titles: [Str],
+  critic: fn([Str], [Str]) -> [F],
+  lenses: [fn([F]) -> [Bool]],
+  arbiter: fn([Disagreement<F>]) -> [Bool],
+  limit: Int = 4,
+) -> [F] {
+  let findings = critic(coverage, confirmed_titles)
+  let verified = adversarial_verify(findings, lenses, arbiter, limit: limit)
+  [verdict.item for verdict in verified if verdict.accepted]
+}
+
+pub fn multi_modal_sweep<M, F>(
+  modes: [M],
+  sweep: fn(M) -> [F],
+  key: fn(F) -> Str,
+  limit: Int = 4,
+) -> [F] {
+  let settled = par_map_settled(modes, sweep, limit: limit)
+  let findings = list.flatten([either.or_raise(result) for result in settled])
+  list.unique_by(findings, key)
+}
+
+test "parallel binds each branch to its own reply and keeps the failed ones" {
+  eval.script_agent([
+    { label: "stuck", unfinished: true },
+    { label: "alpha", json: json.encode("A") },
+    { label: "denied", refused: rule },
+  ])
+  let opts = |label: Str| { let o: AgentOpts = {run: "r1", phase: "inspect", label, profile: "critic"}
+    o }
+  let ask = |label: Str| {
+    || agent(opts(label), |spawn| agents.delegate_as::<Str>("Look at {label}", opts: spawn))
+  }
+  let results = parallel([ask("alpha"), ask("stuck"), ask("denied")], limit: 3)
+  assert_eq(results.len(), 3)
+  assert_eq(either.or_raise(results[0]), "A")
+  let timed_out = match results[1] {
+    Err { error } => error.kind is Timeout,
+    Ok { .. } => false,
+  }
+  assert(timed_out, "the unfinished agent times out")
+  let denied = match results[2] {
+    Err { error } => match error.kind {
+      Denied { by } => by is rule,
+      _ => false,
+    },
+    Ok { .. } => false,
+  }
+  assert(denied, "the refused agent is denied")
+  let calls = eval.agent_calls()
+  assert_eq(calls.len(), 3)
+  eval.expect(list.all(calls, |c| c.group == "inspect"), "the phase groups the calls")
+  eval.expect(list.all(calls, |c| c.brief == "Look at {c.label ?? ""}"), "briefs")
+}
+
+test "pipeline runs each item through the stages in order" {
+  eval.script_agent([
+    { label: "draft-a", json: json.encode("a1") }, { label: "draft-b", json: json.encode("b1") },
+    { label: "review-a", json: json.encode("a2") }, { label: "review-b", json: json.encode("b2") },
+  ])
+  let stage = |name: Str, phase: Str| {
+    |item: (Str, Untrusted<Str>)| {
+      let (key, input) = item
+      let opts: AgentOpts = {run: "r2", phase, label: "{name}-{key}", profile: "implementer"}
+      let text = agent(opts, |spawn| agents.delegate_as::<Str>("{name} {input}", opts: spawn))
+      (key, text)
+    }
+  }
+  let results = pipeline([("a", "a"), ("b", "b")], [stage("draft", "build"), stage("review", "check")], limit: 2)
+  assert_eq([text for (_, text) in [either.or_raise(r) for r in results]], ["a2", "b2"])
+  let calls = eval.agent_calls()
+  assert_eq(calls.len(), 4)
+  let review = [c for c in calls if c.label == "review-b"]
+  assert_eq(review[0].brief, "review b1")
+  assert_eq(review[0].group, "check")
+  assert(review[0].agent == "doctrine:implementer", "the profile names the agent")
+}
+
+test "loop_until_dry stops after a dry round and at its round limit" {
+  let round = |index: Int, found: [Untrusted<Str>]| {
+    let opts: AgentOpts = {run: "r3", phase: "sweep", label: "round-{index}", profile: "explorer"}
+    let more = agent(opts, |spawn| agents.delegate_as::<[Str]>("round {index}", opts: spawn))
+    let next: Round<[Untrusted<Str>]> = {state: found + more, added: more.len()}
+    next
+  }
+  eval.script_agent([
+    { label: "round-1", json: json.encode(["x"]) }, { label: "round-2", json: json.parse("[]") },
+  ])
+  assert_eq(loop_until_dry([], round, max_rounds: 5), ["x"])
+  assert_eq(eval.agent_calls().len(), 2)
+  eval.script_agent([
+    { label: "round-1", json: json.encode(["y"]) }, { label: "round-2", json: json.encode(["z"]) },
+  ])
+  assert_eq(loop_until_dry([], round, max_rounds: 2), ["y", "z"])
+  assert_eq(eval.agent_calls().len(), 4)
+  let bad = try {
+    let _ = loop_until_dry([], round, max_rounds: 0)
+    false
+  } catch error {
+    true
+  }
+  assert(bad, "max_rounds must be positive")
+  assert_eq(eval.agent_calls().len(), 4)
+}
+
+test "parallel, pipeline and run keep their bounds" {
+  let ask = |label: Str| {
+    let opts: AgentOpts = {run: "r4", phase: "bounds", label, profile: "explorer"}
+    agent(opts, |spawn| agents.delegate_as::<Str>(label, opts: spawn))
+  }
+  let none_to_do = pipeline(["x"], [|item: Str| item], limit: 1)
+  assert_eq(none_to_do.len(), 1)
+  let no_width = try {
+    let _ = parallel([|| ask("a")], limit: 0)
+    false
+  } catch error {
+    true
+  }
+  assert(no_width, "a limit of 0 is refused")
+  let no_stage_width = try {
+    let _ = pipeline(["x"], [|item: Str| item], limit: 0)
+    false
+  } catch error {
+    true
+  }
+  assert(no_stage_width, "a limit of 0 is refused")
+  assert_eq(eval.agent_calls().len(), 0)
+  eval.script_agent([{ label: "a", json: json.encode("A") }, { label: "b", json: json.encode("B") }])
+  let capped = try {
+    let _ = run({max_agents: 1}, || [ask("a"), ask("b")])
+    false
+  } catch error {
+    true
+  }
+  assert(capped, "the second agent is over max_agents")
+  assert_eq(eval.agent_calls().len(), 1)
+}

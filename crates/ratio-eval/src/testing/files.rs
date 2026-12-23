@@ -414,6 +414,8 @@ pub fn write_golden(files: &TestFiles, name: &str, text: &str) -> Result<(), Hos
     if !folder(base)? {
         return Err(invalid(format!("`{}` is not a folder", base.display())));
     }
+    #[cfg(test)]
+    observe_write_attempt(base, name);
     let dir = base.join(golden);
     if !folder(&dir)? {
         fs::create_dir(&dir).map_err(|e| invalid(format!("`{}`: {e}", dir.display())))?;
@@ -448,6 +450,23 @@ pub fn write_golden(files: &TestFiles, name: &str, text: &str) -> Result<(), Hos
         return Err(invalid(format!("`{}`: {e}", target.display())));
     }
     Ok(())
+}
+
+#[cfg(test)]
+pub(super) const GOLDEN_WRITE_ATTEMPTS: &str = ".ratio-test-golden-write-attempts";
+
+#[cfg(test)]
+fn observe_write_attempt(base: &Path, name: &str) {
+    // The fixture opts in by creating its own log. Runner workers can append to it
+    // without shared test state, including before attempts that fail at the destination.
+    match OpenOptions::new()
+        .append(true)
+        .open(base.join(GOLDEN_WRITE_ATTEMPTS))
+    {
+        Ok(mut log) => writeln!(log, "{name}").expect("record golden write attempt"),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => panic!("open golden write attempt log: {error}"),
+    }
 }
 
 /// A line diff of `old` against `new` (`-` removed, `+` added, ` ` kept), cut at `max` lines.

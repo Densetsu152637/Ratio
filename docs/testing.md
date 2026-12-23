@@ -53,7 +53,7 @@ replay, advancing a millisecond per reading; timers fire at once.
 Models: a model named `local` or `local:<name>` is a local scripted model, which may take a
 labelled prompt; every other is hosted, and a labelled prompt to it is refused
 (`Denied { by: secrecy }`). All are priced at zero unless the script says what a reply cost.
-A routed reference (`model.route(location: local)`) cannot be told apart: under `HOST_API_VERSION` 4 it
+A routed reference (`model.route(location: local)`) cannot be told apart: it
 reaches every host as the frame's or the default model, with the route only in its options, so
 the guard treats it as hosted (see the deviations below).
 
@@ -78,6 +78,30 @@ test, naming the request's `model.prompt_hash` and its first 200 characters.
 `eval.script_tool(name, [ScriptedToolReply])` queues tool results: a call takes the first whose
 `when` its arguments contain (each key present with an equal value). No tool ever runs; a tool
 call with no scripted result fails the test.
+
+`eval.script_agent([ScriptedAgentReply])` answers typed subagents (`agents.spawn_as`,
+`join_as`, `delegate_as`): by `label` (the call's `SpawnOpts.title`), else in order, with a
+`json` report or `reports` (one per attempt), `refused`, `error` or `unfinished`. No agent
+runs. `eval.agent_calls()` returns the calls the host received: order, `phase:` group, label,
+brief and digest, model options, reply schema, attempts and repair feedback. An unscripted
+call fails the test, even if the program catches it:
+
+```ratio
+test "a report that breaks the schema is refused" {
+  eval.script_agent([{ label: "runtime", json: { ok: "yes" } }])
+  let answer = try {
+    let _ = agents.delegate_as::<Verdict>("Inspect", opts: { title: "runtime" }, repairs: 1)
+    "accepted"
+  } catch error {
+    "refused"
+  }
+  assert_eq(answer, "refused")
+  assert_eq(eval.agent_calls()[0].attempts, 2)
+}
+```
+
+The rules are in chapter 06 (`eval`, *Scripted agents*); `std/workflow/main.ratio` tests
+`parallel`, `pipeline` and `loop_until_dry` this way.
 
 In a concurrent branch (`par`, `race`, a built-in's samples) a script call raises `Invalid`,
 and a model or tool call takes only a reply that names it (`when`, `attempt` or `sample`); none
@@ -123,6 +147,56 @@ are updated only from the source folder.
 The recorded tape is replayed against a fresh testing host under a permuted completion order;
 the outcome, the step total and every recorded decision must agree, else the test fails as
 `nondeterministic` with the divergence.
+
+### Resume checks
+
+For each passing case, `ratio test` journals the recording and snapshots the testing host at the
+header, which is cut one, and after every unfinished tape line through ordinal eight, then after
+powers-of-two line ordinals. The terminal end line is not a cut. It resumes every sampled prefix
+with a fresh testing host restored from that cut's fixture state and typed effect history. The
+probe accepts a repeated start only when the scheduler reports a permitted reissue for the
+same typed effect and the continuation records the matching marker. It restores only scripted
+prompt answers completed by the cut and keeps pending prompts live. It checks resumed fixture
+scripts, expectations, and golden updates. A replay-equivalent cut must reproduce the original
+terminal reply digest.
+
+A cut immediately after a synthetic model admission can instead end in a budget refusal. The
+runner requires the exact typed retry, full settlement of its interrupted reservation, a refusal
+of that same retry in the charged budget dimension, and no new host starts. It verifies the
+joined terminal budget digest by permuted Complete replay and a second restart after the refusal.
+
+All joined tapes are replayed under a deterministic permutation with divergence checked before
+and after evaluation. For the first sampled prefix, the runner also samples the first new
+checkpoint in its continuation and resumes again. A complete recording or continuation is not
+itself treated as a restart. These are in-process synthetic checks of the Ratio library. They do not restart a
+daemon or use real models or external tools. Their presence in source does not establish a passing
+test run.
+
+The five replay conformance programs have explicit resume expectations in
+[`conformance/replay/resume-expectations.txt`](../conformance/replay/resume-expectations.txt).
+The list distinguishes all unfinished lines from boundary cuts and records expected terminal
+results and tool or operation start counts where applicable.
+
+Focused integration cases exercise boundaries that the runner sampler does not force. The
+[admission tests](../crates/ratio-eval/tests/resume_admissions.rs) cover a model waiting without a
+hold, an embed give-back before and after a wait, and a two-reservation tool refusal on each side
+of its give-back. They run three deterministic permutations and resume the joined tape again.
+The [cache tests](../crates/ratio-eval/tests/resume_cache_cuts.rs) cut after a cache wait, a
+waiter's leave, and a producer promotion. They check the cancelled waiter, promoted waiter, and a
+second resume after the first continuation appends a promotion. The
+[width tests](../crates/ratio-eval/tests/resume_width.rs) cover a nine-read fanout with widths
+one and two under seventeen odd permutation seeds, plus
+recorded race, parallel failure, and fold decisions under the same seed set. Separate runner unit
+fixtures cover wall-clock reads around cache work, an expired cache entry, and combined cache and
+clock events. These descriptions reflect the test code. Results remain unverified here.
+
+The [line-kind tests](../crates/ratio-eval/tests/resume_line_kinds.rs) cover sequential `frame`,
+`clock`, `reading`, cache, state, sleep, and output lines, then fit and select decisions, race and
+parallel decisions, skipped branches, and a timeout reached on a second resume. Dedicated cache
+and admission tests own `cache_wait`, `cache_leave`, `cache_promote`, `cap`, `refuse`, and `wait`
+contention boundaries. The model-wait, embed, tool-refusal, cache, width, and line-kind suites are
+focused integration coverage rather than a claim that every possible tape line or interleaving is
+covered. RH-16 daemon restart validation remains separate.
 
 ## `ratio eval`: scored suites
 
@@ -174,8 +248,8 @@ These were decided at review; draft 0.32 of the specification states them:
   tested; a test has no authority, so nothing widens.
 - A test runs as the entry of a session at `test@<index>` (an entry frame), not a frame of a new
   kind `test`, which would need a change to the machine.
-- `ScriptedReply.tool_calls` is refused (`Invalid`): `HOST_API_VERSION` 4 carries no tool calls in a model
-  reply (`ModelResponse` has no field for them); it waits for a later host API. `finish` takes `stop`, `length` and `cancelled` only;
+- `ScriptedReply.tool_calls` is refused (`Invalid`) unless empty: the testing host does not script
+  tool calls yet (`ScriptedHost` does, with `Scripted::with_tool_calls`). `finish` takes `stop`, `length` and `cancelled` only;
   `error` takes the kinds a host raises (`ModelFailed`, `SchemaMismatch` as `ModelFailed`,
   `ToolFailed`, `RateLimited`, `Timeout`, `NotFound`, `Invalid`, `Unsupported`, `Denied`).
 - In a concurrent branch a reply named by `attempt` or `sample` also names its call, not only
@@ -187,8 +261,8 @@ These were decided at review; draft 0.32 of the specification states them:
 - The testing host answers `trust` and `as_task` with the value; `eval.mode` is not answered
   (`Unsupported`).
 - Local models are named (`local`, `local:<name>`); a routed reference reaches no host as its
-  route under `HOST_API_VERSION` 4 (the bridge names it by the frame's or the default model), which
-  a later host API should carry.
+  route (the bridge names it by the frame's or the default model), which a later host API should
+  carry.
 - A suite's report gives each run's tokens as one total: a tape keeps no split of input and
   output, and a replay must report what the recording did. `cost_per_pass` is the total cost
   over the passing runs; a scorer's model calls are scripted from `ratio_fixtures.scorer_model`;

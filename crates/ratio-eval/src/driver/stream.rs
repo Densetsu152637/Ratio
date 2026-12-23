@@ -228,6 +228,28 @@ impl Scheduler {
         (!self.replaying()).then(|| self.bound_timer(self.abort_grace))
     }
 
+    /// Arm grace for cancellations made while the resume was still replaying.
+    pub(super) fn activate_stream_grace(&mut self) {
+        for id in 0..self.tasks.len() {
+            if self.tasks[id]
+                .stream
+                .as_ref()
+                .is_some_and(|stream| stream.cancelling && stream.bound.is_none())
+            {
+                let bound = self.stream_grace();
+                if let Some(stream) = &mut self.tasks[id].stream {
+                    stream.bound = bound;
+                }
+            }
+        }
+        for index in 0..self.abandoned.len() {
+            if self.abandoned[index].bound.is_none() {
+                let bound = self.stream_grace();
+                self.abandoned[index].bound = bound;
+            }
+        }
+    }
+
     /// Completes a closed stream's reservations with what it used.
     fn close_stream(&self, s: &OpenStream, usage: crate::host::Usage) {
         let actual = Amounts {

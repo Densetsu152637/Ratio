@@ -1,0 +1,30 @@
+// expect: check-error C0069 at 9:31
+// expect: check-error C0069 at 14:31
+// expect: check-error C0069 at 19:31
+// expect: check-error C0069 at 24:44
+
+// `max_steps: none` with nothing else that ends the loop (chapter 06, `model`).
+
+fn open_ended(conv: Conversation) -> LoopResult {
+  model.loop(conv, max_steps: none)
+}
+
+// `until` may never hold, so it is not a bound.
+fn until_only(conv: Conversation) -> LoopResult {
+  model.loop(conv, max_steps: none, until: |r| r.text.contains("DONE"))
+}
+
+// A cap that may be absent counts as absent, and so does a guard.
+fn maybe_capped(conv: Conversation, cap: Int?, guard: LoopGuard?) -> LoopResult {
+  model.loop(conv, max_steps: cap, guard: guard)
+}
+
+// The interpreter's own steps are always capped, so that budget bounds nothing new.
+harness step_budget() -> LoopResult with { budget: { steps: 1000 } } {
+  model.loop(context.current(), max_steps: none)
+}
+
+// The budget of one harness does not cover another function's loop.
+harness budgeted() -> LoopResult with { budget: { tokens: 10k } } {
+  open_ended(context.current())
+}

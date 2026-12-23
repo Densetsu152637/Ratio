@@ -325,14 +325,27 @@ fn max_id(p: &ratio_ir::Program) -> u32 {
 #[test]
 fn the_script_built_ins_are_refused_without_the_test_flag() {
     // An evaluation that is not a test's: the interpreter refuses before any host is asked.
-    let p = support::prepared(
-        "pub fn main() -> () { eval.script_model([{ text: \"x\" }]) }\npub fn tool() -> () { eval.script_tool(\"read_file\", []) }\n",
-    );
+    // The checker allows the calls in `test` blocks only, so the entries are test blocks,
+    // evaluated here without the runner's flag.
+    let loaded = support::load_files(&[(
+        "main.ratio",
+        "test \"main\" { eval.script_model([{ text: \"x\" }]) }\ntest \"tool\" { eval.script_tool(\"read_file\", []) }\n",
+    )]);
+    let checked = ratio_check::check(&loaded);
+    assert!(checked.is_clean(), "{:?}", checked.diagnostics);
+    let program = ratio_ir::lower_tests(&loaded, &checked).expect("lowers");
+    let p = ratio_eval::prepare(&program).expect("prepares");
     for name in ["main", "tool"] {
         let host = Arc::new(ScriptedHost::new("turn", Scope::session()));
         host.load(&p);
         let session = host.session();
-        let entry = p.find("main.ratio", name).unwrap();
+        let item = program
+            .modules
+            .iter()
+            .flat_map(|m| m.items.iter().flatten())
+            .find(|i| i.test.as_deref() == Some(name))
+            .expect("the test block");
+        let entry = p.find("main.ratio", &item.name).unwrap();
         let eval = ratio_eval::evaluate_with(
             Arc::clone(&p),
             entry,
@@ -864,6 +877,35 @@ fn a_live_host_gives_the_scripted_report() {
     for (t, i, s) in seeds.iter() {
         assert_eq!(*s, run_seed("live", t, *i));
     }
+
+    // Replaying the tapes keeps the `eval.score`s a `"self"` scorer reads.
+    let tapes: std::collections::HashMap<(String, u32), String> = live
+        .tasks
+        .iter()
+        .flat_map(|t| {
+            t.runs
+                .iter()
+                .map(|r| ((t.id.clone(), r.index), r.tape.clone().unwrap()))
+        })
+        .collect();
+    let replayed = run(
+        &harness,
+        "user:app",
+        [0; 32],
+        &suite,
+        tasks,
+        None,
+        &RunHost::Replay(Arc::new(move |id: &str, i: u32| {
+            tapes.get(&(id.to_owned(), i)).cloned()
+        })),
+    )
+    .unwrap();
+    assert!(
+        replayed.tasks[0].runs[0].pass,
+        "{}",
+        replayed.to_json(false)
+    );
+    assert_eq!(replayed.to_json(false), live.to_json(false));
 }
 
 /// A live host that cannot be made stops the suite, naming the run.
@@ -971,9 +1013,8 @@ pub harness turn(turn: Turn) -> Reply {
     assert_eq!(live.to_json(false), scripted.to_json(false));
 }
 
-/// The tapes of a live run replay, with no host of the caller's, to the same report. (A replay
-/// does not call the host again, so the run's `eval.score`s are not re-recorded: this suite
-/// scores with a package, not `"self"`.)
+/// The tapes of a live run replay, with no host of the caller's, to the same report, here
+/// with a scorer package.
 #[test]
 fn live_tapes_replay_to_the_same_report() {
     use ratio_eval::suite::{LiveHost, LiveRun, RunHost, Scorer, Suite, run};

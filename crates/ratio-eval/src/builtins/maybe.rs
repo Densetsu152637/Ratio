@@ -61,7 +61,9 @@ impl Task for Branch {
                 };
                 Ok(TaskStep::Done(out))
             }
-            Resume::Raised(_) | Resume::Charged => Err(task_out_of_order(cx)),
+            Resume::Raised(_) | Resume::Charged | Resume::RefinementBegan(_) => {
+                Err(task_out_of_order(cx))
+            }
         }
     }
 }

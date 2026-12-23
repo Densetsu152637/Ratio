@@ -1,0 +1,24 @@
+fn harness_knobs() -> Json { meta.harness_knobs("user:app") }
+
+fn propose_overlay() -> Int {
+  meta.propose_overlay("user:app", json.parse(r"""{"STEPS":17}"""),
+    "**kept as plain text**", "At least 8 of 10 held-out cases pass.")
+}
+
+fn propose_tool() -> Int {
+  meta.propose_tool("candidate_tool", r"""pub tool label() -> Int { 1 }""")
+}
+
+fn propose_patch() -> Int {
+  meta.propose_patch("user:app",
+    [{ at: "fn work", replace: r"""fn work() -> Str { "candidate" }""" }],
+    "**kept as plain text**", "At least 8 of 10 held-out cases pass.")
+}
+
+fn candidate_status(id: Int) -> Json { meta.candidate_status(id) }
+
+fn propose_in_turn() -> Str {
+  let first = propose_overlay()
+  let second = propose_patch()
+  "{first} {second}"
+}

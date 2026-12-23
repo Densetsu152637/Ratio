@@ -128,6 +128,15 @@ fn the_checker_diagnostics_are_unchanged_on_every_conformance_program() {
     let want = fs::read_to_string(&snapshot)
         .unwrap_or_default()
         .replace("\r\n", "\n");
+    if want != text
+        && let Some(dir) = std::env::var_os("RATIO_SNAPSHOT_DIR").filter(|dir| !dir.is_empty())
+    {
+        let candidate = Path::new(&dir).join("diagnostics_snapshot.txt");
+        if let Err(err) = fs::write(candidate, &text) {
+            eprintln!("could not save diagnostics snapshot candidate: {err}");
+        }
+        panic!("the diagnostics snapshot differs from the checked-in baseline");
+    }
     assert!(
         want == text,
         "the checker's diagnostics changed\n--- snapshot\n{want}\n--- now\n{text}"

@@ -69,6 +69,7 @@ them.
 | `sees` | `Sees` | What the frame may read of the session besides its arguments (below); default empty for `fresh` and `none` frames |
 | `system` | `TrustedPrompt` | The system prompt of the frame's conversation; trusted text only. On an entry with `context: main`, it replaces the main conversation's system prompt for the turn (the host applies it before the turn's first model call; its kind and digest are on the tape) |
 | `system_append` | `TrustedPrompt` | Only on an entry's own frame with `context: main`, and never with `system`: trusted text the host appends to the main conversation's system prompt for the turn, as a trusted section after its own assembled prompt (what `context.system_default` returns), before the turn's first model call; its kind and digest are on the tape. Never inherited. Anywhere else, or beside `system`, the checker refuses it (`C0046`) and the interpreter raises `Invalid`; labelled or untrusted text is refused as for `system` |
+| `sections` | `ContextPolicy` | Only on a `@turn` or `@task` entry's own frame with `context: main`: which blocks the entry's message is assembled from (*Section policies*, below), written as the clause `context { … }`. Anywhere else the checker refuses it (`C0070`) and the interpreter raises `Invalid` |
 | `title` | `Str` | Shown on the frame's events, in the transcript and in the Agents panel; defaults to the harness name |
 | `commitments` | `CommitmentView` | The commitment keys the frame may write (chapter 06, `commitments`): `all`, or `CommitmentView.Keys { keys }`; inherited from the caller when absent, and at most the caller's (a wider request is `Denied { by: attenuation }`) |
 | `attended` | `Bool` | `false` makes the frame treat the session as unattended (no questions to the user); `true` is refused if the caller is unattended (with `Denied { by: attenuation }`) |
@@ -170,6 +171,57 @@ Explicit passing is the other way to share context: `context.excerpt(conv, last_
 a `Transcript` value (an immutable snapshot of messages) that a callee takes as an argument and
 puts in a `context` prompt section. A transcript's message texts are `Untrusted`, except user
 messages from the session's own user, which keep their `UserText` status.
+
+**Section policies.** An entry on the main conversation may say which blocks the message of its
+`context.append_turn` or `context.append_task` is assembled from, in which order, and how many
+tokens the recalled memories may take:
+
+```ratio
+@task
+pub harness task(task: TaskInput) -> Report
+  with { context: main }
+  context { manifest; memories <= 2k; commitments(task.keys); pins; turn }
+{
+  let conv = context.main()
+  context.append_task(conv, task)
+  let r = model.loop(conv, max_steps: 20)
+  { text: r.text, ok: r.stopped is done, unfinished: r.stopped is max_steps }
+}
+```
+
+| Section | The block |
+| --- | --- |
+| `manifest` | The workflow manifest. Required |
+| `memories`, `memories <= n` | The recalled memories; with a cap, the best ones that fit in `n` tokens, each whole |
+| `commitments(keys)` | The commitments on these keys (`[KeyTarget]`, chapter 06), which the frame's `sees` must allow (`Denied { by: sees }`). `task.keys` holds the keys a dispatcher named |
+| `pins` | What the conversation pins |
+| `turn` | The turn or the task itself: the engine's other blocks, attachments, payloads and the user's text, or the brief. Required |
+
+The blocks come in the order written, or in the order `order EXPR` gives, a `[ContextPart]` that
+names each of the policy's sections once. An empty block is left out, except the manifest: a host
+with no manifest to give refuses the append (`Invalid`), so no turn is assembled without one.
+Without a policy the message is the native loop's.
+
+The clause is sugar for the configuration field `sections`, whose value is evaluated and checked
+with the rest of the configuration, before the frame opens. The checker refuses (`C0070`) a policy
+that is not an entry's own, that leaves out `manifest` or `turn`, that names a section twice or
+that takes an order which is not its own sections. **The order and the memory cap may be tuned:**
+both take an evolvable `tune` constant (chapter 07), which an approved overlay sets, though no
+other part of a configuration does. An overlay can only choose among the orders the declaration
+lists, so it cannot drop a section.
+
+```ratio
+tune(evolvable) MEMORY_TOKENS: Int in 0..=8000 = 2000
+tune(evolvable) ORDER: [ContextPart] in [
+  [manifest, memories, commitments, pins, turn],
+  [manifest, commitments, memories, pins, turn],
+] = [manifest, memories, commitments, pins, turn]
+
+// … context { order ORDER; manifest; memories <= MEMORY_TOKENS; commitments(task.keys); pins; turn }
+```
+
+The policy is not a call: the entry still appends its turn, and `ratio lint` warns when it never
+does (`W0110`). The policy is part of the append's request, so it is on the tape's digest.
 
 There is no shared mutable conversation between frames. Two writers on one conversation would
 break the pairing of tool calls and results and make prompts depend on timing.

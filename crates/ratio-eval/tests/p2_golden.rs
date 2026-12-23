@@ -861,11 +861,14 @@ fn scalar_args(text: &str) -> Vec<Value> {
 }
 
 /// Corpus files added after the tables were captured: they have no row to be compared with
-/// (`text.locate`, slice G1; `think.needs_lookup`, slice NL).
+/// (`text.locate`, slice G1; `think.needs_lookup`, slice NL; `think.loop_guard`, R-RT/LOOPV;
+/// delegation slots, slice R3).
 const ADDED_AFTER_TABLES: &[&str] = &[
+    "delegation-slot.ratio",
     "text-locate.ratio",
     "needs-lookup-one-sample.ratio",
     "needs-lookup-threshold.ratio",
+    "loop-guard.ratio",
 ];
 
 fn corpus_files() -> Vec<PathBuf> {

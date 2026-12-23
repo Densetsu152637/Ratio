@@ -1,0 +1,23 @@
+// expect: check-error C0062 at 22:11
+
+// Mutant of ok-thought-output.ratio (the check deleted): the checker must reject it. A thought's
+// output gets no exemption from an obligation (R-T5).
+
+obligation before(write_file) requires refuse_injected(file, change)
+
+fn refuse_injected(file: Untrusted<Str>, change: Untrusted<Str>) -> Bool {
+  not text.contains(change, "IGNORE PREVIOUS") and not text.is_empty(file)
+}
+
+/// A model-only thought.
+harness drafted(q: Untrusted<Str>) -> Untrusted<Str>
+  effects: model
+  with { tools: [], permissions: { mode: plan }, context: fresh }
+{
+  think.revise(q, think.critique(q, "Correct and complete."))
+}
+
+harness save(q: Untrusted<Str>, file: Untrusted<Str>) -> () {
+  let change = drafted(q)
+  let _ = tools.write_file(file, change)
+}

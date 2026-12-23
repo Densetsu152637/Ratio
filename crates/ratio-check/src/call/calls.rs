@@ -14,7 +14,7 @@ use crate::tables::{ArgSource, CallInfo, ItemRef, Key, LocalId, Origin, Res, Sug
 use crate::types::{ParamId, Ty, TypeId};
 
 use super::sig::CallSite;
-use super::{Callable, SArg, carries_data, stage_receiver};
+use super::{Callable, InternalBuiltin, SArg, carries_data, stage_receiver};
 
 /// What a call is given besides its callee: the written type arguments and arguments, and the
 /// type expected of the call.
@@ -173,8 +173,15 @@ impl Checker<'_> {
         if let Some(r) = found
             && let Some(sig) = self.fn_sig(r)
         {
-            self.internal_builtin(b, r, callee.span);
+            // Comprehension callbacks still need contextual typing for this diagnostic.
+            if matches!(
+                self.internal_builtin(b, r, callee.span),
+                Some(InternalBuiltin::Refinement)
+            ) {
+                return Callable::Value(TypeId::ERROR);
+            }
             self.dialect_use(b.origin(), r, callee.span);
+            self.test_only_use(b, r, callee.span);
             self.res(b, callee.span, Res::Item(r));
             let ty = self.sig_type(r, &sig, callee.span);
             self.record_type(b.module, callee.span, ty);
@@ -199,9 +206,8 @@ impl Checker<'_> {
             expected,
         } = parts;
         match target {
-            Callable::Sig(r, sig) => self.call_sig(
-                b,
-                &CallSite {
+            Callable::Sig(r, sig) => {
+                let site = CallSite {
                     span,
                     r,
                     sig: &sig,
@@ -209,8 +215,10 @@ impl Checker<'_> {
                     type_args,
                     args,
                     expected,
-                },
-            ),
+                };
+                self.dispatch_refinement(b, &site)
+                    .unwrap_or_else(|| self.call_sig(b, &site))
+            }
             Callable::Value(t) => self.call_value(b, span, t, receiver, type_args, args),
         }
     }
@@ -284,8 +292,14 @@ impl Checker<'_> {
         let Some(sig) = self.fn_sig(r) else {
             return TypeId::ERROR;
         };
-        self.internal_builtin(b, r, name.span);
+        if matches!(
+            self.internal_builtin(b, r, name.span),
+            Some(InternalBuiltin::Refinement)
+        ) {
+            return TypeId::ERROR;
+        }
         self.dialect_use(b.origin(), r, name.span);
+        self.test_only_use(b, r, callee.span);
         self.res(b, callee.span, Res::Item(r));
         let ty = self.sig_type(r, &sig, callee.span);
         self.record_type(b.module, callee.span, ty);

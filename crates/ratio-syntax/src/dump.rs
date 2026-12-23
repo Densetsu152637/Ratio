@@ -78,16 +78,19 @@
 //! In the table `LIT` is an expression literal form, and a literal in a pattern is
 //! `(pat-lit LIT)`. The dump is stable: a change to it is a change to the conformance suite.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
+use crate::review::{ReviewItem, ReviewModule, Shown};
 use crate::stack::{self, FALLBACK_DEPTH};
 
 use crate::ast::{
-    Arg, Arm, Attribute, Block, Catch, CompClauseKind, Condition, Doc, Else, EnumDecl, Expr,
-    ExprKind, FieldInit, FieldPattern, FieldType, FnDecl, HarnessDecl, Ident, Import, ImportPath,
-    Item, ItemKind, ListItem, ListPattern, Lit, Module, Param, Pattern, PatternKind, PromptBody,
-    PromptDecl, RecordLit, RecordPattern, Section, SectionKind, SourceName, StateDecl, Stmt,
-    StmtKind, StrPart, StringLit, TestDecl, Type, TypeDecl, TypeKind, UnaryOp, Variant,
+    Arg, Arm, Attribute, BinaryOp, Block, Catch, CompClauseKind, Condition, Doc, Else, EnumDecl,
+    Expr, ExprKind, FieldInit, FieldPattern, FieldType, FnDecl, HarnessDecl, Ident, Import,
+    ImportPath, Item, ItemKind, ListItem, ListPattern, Lit, Meta, Module, Param, Pattern,
+    PatternKind, PromptBody, PromptDecl, RecordLit, RecordPattern, Section, SectionKind,
+    SourceName, StateDecl, Stmt, StmtKind, StrPart, StringLit, TestDecl, Type, TypeDecl, TypeKind,
+    UnaryOp, Variant,
 };
 
 /// The span-free S-expression of `module` (the notation is described in the module documentation).
@@ -102,6 +105,11 @@ pub(crate) fn dump_on(module: &Module, big: bool) -> String {
         out: String::new(),
         depth: 0,
         max_depth: if big { usize::MAX } else { FALLBACK_DEPTH },
+        truncated: false,
+        review: None,
+        configs: 0,
+        in_prompt: false,
+        noting: Vec::new(),
     };
     d.module(module);
     d.out
@@ -112,7 +120,340 @@ struct Dump {
     /// The nesting of expressions, types and patterns being dumped, and the most allowed.
     depth: usize,
     max_depth: usize,
+    /// Whether something was left out because it was nested too deep.
+    truncated: bool,
+    /// The item being written for a review (see [`crate::review`]); `None` for a plain dump.
+    review: Option<ReviewItem>,
+    /// The configurations started in the item, to number them for a review.
+    configs: usize,
+    /// Whether a prompt declaration is being written for a review.
+    in_prompt: bool,
+    /// The keys of the notes being written (see [`Dump::note`]).
+    noting: Vec<String>,
 }
+
+/// The review form of `module`; `None` if part of it is nested too deep to write.
+#[must_use]
+pub fn review(module: &Module) -> Option<ReviewModule> {
+    stack::run(|big| review_on(module, big)).flatten()
+}
+
+fn review_on(module: &Module, big: bool) -> Option<ReviewModule> {
+    let new = |review| Dump {
+        out: String::new(),
+        depth: 0,
+        max_depth: if big { usize::MAX } else { FALLBACK_DEPTH },
+        truncated: false,
+        review,
+        configs: 0,
+        in_prompt: false,
+        noting: Vec::new(),
+    };
+    let mut whole = new(None);
+    whole.module(module);
+    let mut meta = new(None);
+    meta.meta(module.meta.as_ref());
+    let mut truncated = whole.truncated || meta.truncated;
+    let mut seen: BTreeMap<String, usize> = BTreeMap::new();
+    let mut items = Vec::with_capacity(module.items.len());
+    for item in &module.items {
+        let mut d = new(Some(ReviewItem::default()));
+        d.item(item);
+        truncated |= d.truncated;
+        let mut review = d.review.take()?;
+        review.definition = d.out;
+        let name = item_name(&item.kind, big);
+        let count = seen.entry(name.clone()).or_insert(0);
+        *count += 1;
+        review.name = if *count == 1 {
+            name
+        } else {
+            format!("{name} #{count}")
+        };
+        items.push(review);
+    }
+    (!truncated).then_some(ReviewModule {
+        meta: meta.out,
+        items,
+        full: whole.out,
+    })
+}
+
+fn item_name(kind: &ItemKind, big: bool) -> String {
+    let name = match kind {
+        ItemKind::Import(import) => {
+            let mut d = Dump {
+                out: String::new(),
+                depth: 0,
+                max_depth: if big { usize::MAX } else { FALLBACK_DEPTH },
+                truncated: false,
+                review: None,
+                configs: 0,
+                in_prompt: false,
+                noting: Vec::new(),
+            };
+            d.import(import);
+            return d.out;
+        }
+        ItemKind::Type(decl) => &decl.name,
+        ItemKind::Enum(decl) => &decl.name,
+        ItemKind::Const(decl) => &decl.name,
+        ItemKind::Fn(decl) => &decl.name,
+        ItemKind::Harness(decl) => &decl.name,
+        ItemKind::Protocol(decl) => &decl.name,
+        ItemKind::Slot(decl) => &decl.name,
+        ItemKind::Prompt(decl) => &decl.name,
+        ItemKind::State(_) => return "state".to_owned(),
+        ItemKind::Test(decl) => {
+            let text: String = decl
+                .name
+                .parts
+                .iter()
+                .filter_map(|part| match part {
+                    StrPart::Text(text) => Some(text.as_str()),
+                    StrPart::Interp { .. } => None,
+                })
+                .collect();
+            return format!("test {text}");
+        }
+        ItemKind::Obligation(decl) => return format!("obligation {}", decl.check.name),
+    };
+    name.name.clone()
+}
+
+/// Whether the callee is `model.generate_watched`, which watches a call's hidden reasoning for a
+/// loop. The watch bounds what a looping call spends and can repeat the request.
+fn watches_loops(callee: &Expr) -> bool {
+    matches!(&callee.kind, ExprKind::Member { name, .. } | ExprKind::Name(name)
+        if name.name == "generate_watched")
+}
+
+/// Whether the callee is a built-in tool that reaches the network.
+fn reaches_network(callee: &Expr) -> bool {
+    matches!(&callee.kind, ExprKind::Member { object, name, .. }
+        if matches!(&object.kind, ExprKind::Name(object) if object.name == "tools")
+            && (name.name == "install_extension"
+                || ["web_", "mcp_", "browser_", "media_"]
+                    .iter()
+                    .any(|prefix| name.name.starts_with(prefix))))
+}
+
+/// Whether the canonical form of a behavioral diff writes the whole expression: it holds no
+/// type, pattern, block or scope, and no call or pipe, whose effects and type arguments it does
+/// not show. Every kind is listed, so a new one has to be decided.
+fn plain(expr: &Expr) -> bool {
+    let fields = |record: &RecordLit| {
+        record.fields.iter().all(|field| match field {
+            FieldInit::Field { value, .. } | FieldInit::Spread(value) => plain(value),
+            FieldInit::Shorthand(_) => true,
+        })
+    };
+    match &expr.kind {
+        ExprKind::Lit(Lit::Str(lit)) => lit.parts.iter().all(|part| match part {
+            StrPart::Text(_) => true,
+            StrPart::Interp { expr, .. } => plain(expr),
+        }),
+        ExprKind::Lit(_) | ExprKind::Name(_) => true,
+        ExprKind::Paren(inner)
+        | ExprKind::Member { object: inner, .. }
+        | ExprKind::Unary { operand: inner, .. } => plain(inner),
+        ExprKind::Tuple(values) => values.iter().all(plain),
+        ExprKind::List(items) => items.iter().all(|item| plain(&item.expr)),
+        ExprKind::Record(record) | ExprKind::Variant { fields: record, .. } => fields(record),
+        ExprKind::Index { object, index } => plain(object) && plain(index),
+        ExprKind::Binary { op, lhs, rhs } => *op != BinaryOp::Pipe && plain(lhs) && plain(rhs),
+        ExprKind::Call { .. }
+        | ExprKind::Error
+        | ExprKind::Block(_)
+        | ExprKind::Placeholder
+        | ExprKind::Implicit { .. }
+        | ExprKind::Receiver
+        | ExprKind::Propagate(_)
+        | ExprKind::Comprehension { .. }
+        | ExprKind::WithOverride { .. }
+        | ExprKind::If { .. }
+        | ExprKind::Match { .. }
+        | ExprKind::For { .. }
+        | ExprKind::While { .. }
+        | ExprKind::Loop(_)
+        | ExprKind::Repeat { .. }
+        | ExprKind::Try { .. }
+        | ExprKind::Par(_)
+        | ExprKind::Race(_)
+        | ExprKind::WithTimeout { .. }
+        | ExprKind::With { .. }
+        | ExprKind::Do(_)
+        | ExprKind::Closure { .. }
+        | ExprKind::FnExpr { .. }
+        | ExprKind::Prompt(_)
+        | ExprKind::Return(_)
+        | ExprKind::Break(_)
+        | ExprKind::Continue
+        | ExprKind::Raise(_) => false,
+    }
+}
+
+/// Every field of every node struct, named: a new one does not compile here until somebody
+/// has decided how the dump writes it. Of these, only spans are left out.
+const _: () = {
+    use crate::ast;
+    let _ = |ast::Module {
+                 meta: _,
+                 items: _,
+                 span: _,
+             }: ast::Module| {};
+    let _ = |ast::Meta { fields: _, span: _ }: ast::Meta| {};
+    let _ = |ast::Ident { name: _, span: _ }: ast::Ident| {};
+    let _ = |ast::Doc { text: _, span: _ }: ast::Doc| {};
+    let _ = |ast::Attribute {
+                 name: _,
+                 args: _,
+                 span: _,
+             }: ast::Attribute| {};
+    let _ = |ast::Item {
+                 docs: _,
+                 attrs: _,
+                 public: _,
+                 kind: _,
+                 span: _,
+             }: ast::Item| {};
+    let _ = |ast::Import {
+                 path: _,
+                 alias: _,
+                 names: _,
+             }: ast::Import| {};
+    let _ = |ast::SourceName {
+                 source: _,
+                 parts: _,
+                 version: _,
+                 span: _,
+             }: ast::SourceName| {};
+    let _ = |ast::TypeDecl {
+                 name: _,
+                 params: _,
+                 ty: _,
+             }: ast::TypeDecl| {};
+    let _ = |ast::EnumDecl {
+                 name: _,
+                 params: _,
+                 variants: _,
+             }: ast::EnumDecl| {};
+    let _ = |ast::Variant {
+                 name: _,
+                 fields: _,
+                 span: _,
+             }: ast::Variant| {};
+    let _ = |ast::ConstDecl {
+                 name: _,
+                 ty: _,
+                 value: _,
+                 tune: _,
+             }: ast::ConstDecl| {};
+    let _ = |ast::TuneDecl {
+                 evolvable: _,
+                 range: _,
+             }: ast::TuneDecl| {};
+    let _ = |ast::FnDecl {
+                 name: _,
+                 type_params: _,
+                 params: _,
+                 ret: _,
+                 effects: _,
+                 body: _,
+                 where_: _,
+             }: ast::FnDecl| {};
+    let _ = |ast::ProtocolDecl {
+                 name: _,
+                 method: _,
+                 params: _,
+                 ret: _,
+             }: ast::ProtocolDecl| {};
+    let _ = |ast::SlotDecl {
+                 name: _,
+                 protocol: _,
+                 default: _,
+             }: ast::SlotDecl| {};
+    let _ = |ast::HarnessDecl {
+                 name: _,
+                 params: _,
+                 ret: _,
+                 effects: _,
+                 config: _,
+                 body: _,
+                 where_: _,
+                 tool: _,
+             }: ast::HarnessDecl| {};
+    let _ = |ast::PromptDecl {
+                 name: _,
+                 params: _,
+                 body: _,
+             }: ast::PromptDecl| {};
+    let _ = |ast::StateDecl { ty: _, value: _ }: ast::StateDecl| {};
+    let _ = |ast::ObligationDecl {
+                 dominates: _,
+                 kinds: _,
+                 roles: _,
+                 check: _,
+                 args: _,
+             }: ast::ObligationDecl| {};
+    let _ = |ast::TestDecl { name: _, body: _ }: ast::TestDecl| {};
+    let _ = |ast::Param {
+                 name: _,
+                 ty: _,
+                 default: _,
+                 span: _,
+             }: ast::Param| {};
+    let _ = |ast::Type { kind: _, span: _ }: ast::Type| {};
+    let _ = |ast::FieldType {
+                 docs: _,
+                 attrs: _,
+                 name: _,
+                 optional: _,
+                 ty: _,
+                 description: _,
+                 span: _,
+             }: ast::FieldType| {};
+    let _ = |ast::Block { stmts: _, span: _ }: ast::Block| {};
+    let _ = |ast::Stmt { kind: _, span: _ }: ast::Stmt| {};
+    let _ = |ast::Expr { kind: _, span: _ }: ast::Expr| {};
+    let _ = |ast::CompClause { kind: _, span: _ }: ast::CompClause| {};
+    let _ = |ast::StringLit {
+                 long: _,
+                 raw: _,
+                 parts: _,
+                 span: _,
+             }: ast::StringLit| {};
+    let _ = |ast::ListItem { spread: _, expr: _ }: ast::ListItem| {};
+    let _ = |ast::RecordLit { fields: _, span: _ }: ast::RecordLit| {};
+    let _ = |ast::Arg { name: _, value: _ }: ast::Arg| {};
+    let _ = |ast::Arm {
+                 pattern: _,
+                 guard: _,
+                 body: _,
+                 span: _,
+             }: ast::Arm| {};
+    let _ = |ast::ClosureParam { pattern: _, ty: _ }: ast::ClosureParam| {};
+    let _ = |ast::Pattern { kind: _, span: _ }: ast::Pattern| {};
+    let _ = |ast::RecordPattern {
+                 fields: _,
+                 rest: _,
+                 span: _,
+             }: ast::RecordPattern| {};
+    let _ = |ast::FieldPattern {
+                 name: _,
+                 pattern: _,
+             }: ast::FieldPattern| {};
+    let _ = |ast::PromptBody {
+                 sections: _,
+                 span: _,
+             }: ast::PromptBody| {};
+    let _ = |ast::Section {
+                 kind: _,
+                 priority: _,
+                 span: _,
+             }: ast::Section| {};
+    let _ = |ast::Priority { at: _, value: _ }: ast::Priority| {};
+};
 
 impl Dump {
     /// A space, unless the output is at its start or just after an opening delimiter.
@@ -193,6 +534,7 @@ impl Dump {
         if self.depth >= self.max_depth {
             self.sep();
             self.out.push_str("(too-deep)");
+            self.truncated = true;
             return false;
         }
         self.depth += 1;
@@ -201,10 +543,14 @@ impl Dump {
 
     fn module(&mut self, module: &Module) {
         self.node("module", |d| {
-            d.opt(module.meta.as_ref(), |d, meta| {
-                d.node("meta", |d| d.seq(&meta.fields, Self::field_init));
-            });
+            d.meta(module.meta.as_ref());
             d.seq(&module.items, Self::item);
+        });
+    }
+
+    fn meta(&mut self, meta: Option<&Meta>) {
+        self.opt(meta, |d, meta| {
+            d.node("meta", |d| d.seq(&meta.fields, Self::field_init));
         });
     }
 
@@ -223,10 +569,45 @@ impl Dump {
         });
     }
 
+    /// Lists, for a review, something that says how far a program may go and that stands
+    /// outside a configuration: a step bound, a timeout, a network call or a loop watch. It stays in the
+    /// definition as well.
+    fn note(&mut self, key: &str, write: impl FnOnce(&mut Self)) {
+        // Written once, in place, and copied. A note inside a note of the same key is part of
+        // that one's text, so no byte is copied twice for one key however deep the nesting.
+        if self.review.is_none() || self.noting.iter().any(|active| active == key) {
+            write(self);
+            return;
+        }
+        let start = self.out.len();
+        self.noting.push(key.to_owned());
+        write(self);
+        self.noting.pop();
+        let text = self.out[start..].trim_start().to_owned();
+        if let Some(review) = &mut self.review {
+            review.config.entry(key.to_owned()).or_default().push(text);
+        }
+    }
+
+    /// The value of a named argument or field, noted when the name is a bound.
+    fn bound(&mut self, name: &str, value: &Expr) {
+        if matches!(
+            name,
+            "max_steps" | "timeout" | "thinking" | "effort" | "budget"
+        ) {
+            self.note(name, |d| d.expr(value));
+        } else {
+            self.expr(value);
+        }
+    }
+
     fn arg(&mut self, arg: &Arg) {
         self.node("arg", |d| {
             d.opt(arg.name.as_ref(), Self::name_ref);
-            d.expr(&arg.value);
+            match &arg.name {
+                Some(name) => d.bound(&name.name, &arg.value),
+                None => d.expr(&arg.value),
+            }
         });
     }
 
@@ -251,10 +632,26 @@ impl Dump {
             ItemKind::Const(decl) => self.node("const", |d| {
                 d.name(&decl.name);
                 d.opt(decl.ty.as_ref(), Self::ty);
+                if let Some(tune) = &decl.tune {
+                    d.node(if tune.evolvable { "evolvable" } else { "tune" }, |d| {
+                        d.expr(&tune.range);
+                    });
+                }
                 d.expr(&decl.value);
             }),
             ItemKind::Fn(decl) => self.fn_decl(decl),
             ItemKind::Harness(decl) => self.harness_decl(decl),
+            ItemKind::Protocol(decl) => self.node("protocol", |d| {
+                d.name(&decl.name);
+                d.name(&decl.method);
+                d.seq(&decl.params, Self::param);
+                d.ty(&decl.ret);
+            }),
+            ItemKind::Slot(decl) => self.node("slot", |d| {
+                d.name(&decl.name);
+                d.name(&decl.protocol);
+                d.names(&decl.default);
+            }),
             ItemKind::Prompt(decl) => self.prompt_decl(decl),
             ItemKind::State(decl) => self.state_decl(decl),
             ItemKind::Test(decl) => self.test_decl(decl),
@@ -328,8 +725,17 @@ impl Dump {
             d.names(&decl.type_params);
             d.seq(&decl.params, Self::param);
             d.opt(decl.ret.as_ref(), Self::ty);
+            d.effects(decl.effects.as_ref());
             d.body(&decl.body, decl.where_.as_ref());
         });
+    }
+
+    /// `(effects CLASS)` for an item with an effect class (R-RT/EFFECT); nothing for one
+    /// without, so the dumps of programs that write none are unchanged.
+    fn effects(&mut self, class: Option<&Ident>) {
+        if let Some(class) = class {
+            self.node("effects", |d| d.name(class));
+        }
     }
 
     /// An item's body: its block, or `(where BLOCK WHERE-BLOCK)` when it has a `where`.
@@ -348,7 +754,8 @@ impl Dump {
             d.name(&decl.name);
             d.seq(&decl.params, Self::param);
             d.opt(decl.ret.as_ref(), Self::ty);
-            d.opt(decl.config.as_ref(), Self::record);
+            d.effects(decl.effects.as_ref());
+            d.harness_config(decl.config.as_ref());
             d.body(&decl.body, decl.where_.as_ref());
         });
     }
@@ -357,7 +764,9 @@ impl Dump {
         self.node("prompt", |d| {
             d.name(&decl.name);
             d.seq(&decl.params, Self::param);
+            d.in_prompt = d.review.is_some();
             d.prompt_body(&decl.body);
+            d.in_prompt = false;
         });
     }
 
@@ -502,17 +911,97 @@ impl Dump {
         });
     }
 
+    fn harness_config(&mut self, config: Option<&RecordLit>) {
+        if self.review.is_none() {
+            self.opt(config, Self::record);
+        } else if let Some(config) = config {
+            self.config(config);
+        }
+    }
+
+    /// A configuration. For a review its fields are kept apart from the definition, by name,
+    /// and a value that a group shows is replaced by `*`.
+    fn config(&mut self, record: &RecordLit) {
+        if self.review.is_none() {
+            self.record(record);
+            return;
+        }
+        // Configurations are numbered in the order they start, so that a field moved from one
+        // to another differs.
+        self.configs += 1;
+        let number = self.configs;
+        for field in &record.fields {
+            let (name, value) = match field {
+                FieldInit::Field { name, value } => (name.name.clone(), Some(value)),
+                FieldInit::Shorthand(name) => (name.name.clone(), None),
+                FieldInit::Spread(value) => ("spread".to_owned(), Some(value)),
+            };
+            let before = std::mem::take(&mut self.out);
+            let noting = std::mem::take(&mut self.noting);
+            match (field, value) {
+                (FieldInit::Shorthand(ident), _) => self.name(ident),
+                (_, Some(value)) => self.expr(value),
+                (_, None) => {}
+            }
+            let text = std::mem::replace(&mut self.out, before);
+            self.noting = noting;
+            let group = Shown::of_field(&name).filter(|_| value.is_none_or(plain));
+            if let Some(review) = &mut self.review {
+                // A shown value is compared apart, against what its group reports.
+                let text = format!("{number}: {text}");
+                match group {
+                    Some(group) => review.shown.entry((group, name)).or_default().push(text),
+                    None => review.config.entry(name).or_default().push(text),
+                }
+            }
+        }
+    }
+
+    /// The text of a prompt section: replaced by `*` in a review of a prompt declaration.
+    fn section_text(&mut self, expr: &Expr) {
+        if !self.in_prompt || !plain(expr) {
+            self.expr(expr);
+            return;
+        }
+        let before = std::mem::take(&mut self.out);
+        let noting = std::mem::take(&mut self.noting);
+        self.expr(expr);
+        let text = std::mem::replace(&mut self.out, before);
+        self.noting = noting;
+        if let Some(review) = &mut self.review {
+            review
+                .shown
+                .entry((Shown::Prompts, String::new()))
+                .or_default()
+                .push(text);
+            self.atom("*");
+        }
+    }
+
     fn record(&mut self, record: &RecordLit) {
         self.node("record", |d| d.seq(&record.fields, Self::field_init));
     }
 
     fn field_init(&mut self, field: &FieldInit) {
         match field {
-            FieldInit::Field { name, value } => self.node("field", |d| {
-                d.name(name);
-                d.expr(value);
-            }),
-            FieldInit::Shorthand(name) => self.node("shorthand", |d| d.name(name)),
+            FieldInit::Field { name, value } => {
+                self.node("field", |d| {
+                    d.name(name);
+                    d.bound(&name.name, value);
+                });
+            }
+            FieldInit::Shorthand(name) => {
+                self.node("shorthand", |d| {
+                    if matches!(
+                        name.name.as_str(),
+                        "max_steps" | "timeout" | "thinking" | "effort" | "budget"
+                    ) {
+                        d.note(&name.name, |d| d.name(name));
+                    } else {
+                        d.name(name);
+                    }
+                });
+            }
             FieldInit::Spread(expr) => self.node("spread", |d| d.expr(expr)),
         }
     }
@@ -601,11 +1090,22 @@ impl Dump {
                 callee,
                 type_args,
                 args,
-            } => self.node("call", |d| {
-                d.expr(callee);
-                d.seq(type_args, Self::ty);
-                d.seq(args, Self::arg);
-            }),
+            } => {
+                let call = |d: &mut Self| {
+                    d.node("call", |d| {
+                        d.expr(callee);
+                        d.seq(type_args, Self::ty);
+                        d.seq(args, Self::arg);
+                    });
+                };
+                if reaches_network(callee) {
+                    self.note("network calls", call);
+                } else if watches_loops(callee) {
+                    self.note("loop watch", call);
+                } else {
+                    call(self);
+                }
+            }
             ExprKind::Member {
                 object,
                 name,
@@ -620,7 +1120,7 @@ impl Dump {
             }),
             ExprKind::WithOverride { call, config } => self.node("with-override", |d| {
                 d.expr(call);
-                d.record(config);
+                d.config(config);
             }),
             kind => self.expr_control(kind),
         }
@@ -675,13 +1175,15 @@ impl Dump {
                 duration,
                 body,
                 else_,
-            } => self.node("with-timeout", |d| {
-                d.expr(duration);
-                d.block(body);
-                d.opt(else_.as_ref(), Self::block);
-            }),
+            } => {
+                self.node("with-timeout", |d| {
+                    d.note("timeout", |d| d.expr(duration));
+                    d.block(body);
+                    d.opt(else_.as_ref(), Self::block);
+                });
+            }
             ExprKind::With { config, body } => self.node("with", |d| {
-                d.record(config);
+                d.config(config);
                 d.block(body);
             }),
             ExprKind::Do(body) => self.node("do", |d| d.block(body)),
@@ -835,26 +1337,26 @@ impl Dump {
 
     fn section_kind(&mut self, kind: &SectionKind) {
         match kind {
-            SectionKind::System(e) => self.node("system", |d| d.expr(e)),
-            SectionKind::Instruct(e) => self.node("instruct", |d| d.expr(e)),
-            SectionKind::Task(e) => self.node("task", |d| d.expr(e)),
+            SectionKind::System(e) => self.node("system", |d| d.section_text(e)),
+            SectionKind::Instruct(e) => self.node("instruct", |d| d.section_text(e)),
+            SectionKind::Task(e) => self.node("task", |d| d.section_text(e)),
             SectionKind::Data { value, label } => self.node("data", |d| {
-                d.expr(value);
+                d.section_text(value);
                 d.opt(label.as_ref(), Self::expr_ref);
             }),
             SectionKind::Image { value, label } => self.node("image", |d| {
-                d.expr(value);
+                d.section_text(value);
                 d.opt(label.as_ref(), Self::expr_ref);
             }),
             SectionKind::Example { input, output } => self.node("example", |d| {
-                d.expr(input);
-                d.expr(output);
+                d.section_text(input);
+                d.section_text(output);
             }),
             SectionKind::Format(ty) => self.node("format", |d| d.ty(ty)),
-            SectionKind::Steps(e) => self.node("steps", |d| d.expr(e)),
-            SectionKind::Context(e) => self.node("context", |d| d.expr(e)),
-            SectionKind::Note(e) => self.node("note", |d| d.expr(e)),
-            SectionKind::Include(e) => self.node("include", |d| d.expr(e)),
+            SectionKind::Steps(e) => self.node("steps", |d| d.section_text(e)),
+            SectionKind::Context(e) => self.node("context", |d| d.section_text(e)),
+            SectionKind::Note(e) => self.node("note", |d| d.section_text(e)),
+            SectionKind::Include(e) => self.node("include", |d| d.section_text(e)),
             SectionKind::Examples { pool, args } => self.node("examples", |d| {
                 d.expr(pool);
                 d.seq(args, Self::arg);

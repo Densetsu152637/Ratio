@@ -211,7 +211,9 @@ pub(crate) enum Haystack {
 pub(crate) fn haystack(module: &str, name: &str) -> Option<Haystack> {
     Some(match (module, name) {
         ("text", "locate") => Haystack::Arg("source"),
-        ("model", "generate_as" | "generate_rated" | "cascade") => Haystack::Sections,
+        ("model", "generate_as" | "generate_rated" | "generate_watched" | "cascade") => {
+            Haystack::Sections
+        }
         ("model", "extract") => Haystack::Arg("input"),
         ("think", "answer_from") => Haystack::Arg("passages"),
         _ => return None,
@@ -361,7 +363,7 @@ pub(crate) fn callbacks(module: &str, name: &str) -> Option<Row> {
         // `context.compact` is the engine's model summarising: neither declares the `model`
         // effect (the bridge sends those to the model path), so their results are stated here.
         ("context", "safe_point" | "compact")
-        | ("model", "stream" | "loop" | "rank")
+        | ("model", "stream" | "loop" | "rank" | "generate_refined")
         | (
             "think",
             "consensus" | "refine" | "vote" | "self_consistency" | "best_of" | "debate"

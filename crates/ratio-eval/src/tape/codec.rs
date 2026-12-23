@@ -10,7 +10,8 @@
 //! the prepared program's own, so names are what a later run of the program reads back. Writing
 //! and reading one needs that program ([`encode_in`], [`decode_in`]); without it a variant is
 //! refused, so a digest (which never has the program) is that of earlier versions. Other kinds
-//! (functions, maps) never come from a host and are not written.
+//! (functions, maps) never come from a host and are not written. Image arguments contribute
+//! only their content identifiers and metadata to digests. Images cannot be stored as answers.
 
 use std::sync::Arc;
 
@@ -51,6 +52,18 @@ pub(crate) fn encode_in(v: &Value, labels: bool, program: Option<&Prepared>) -> 
         Repr::Duration(d) => tag("d", [J::Int(*d)]),
         Repr::Money(m) => tag("m", [J::Int(*m)]),
         Repr::Str(s) => tag("s", [J::Str(s.as_str().to_owned())]),
+        Repr::Image(image) if !labels => tag(
+            "image",
+            [
+                J::Str(image.sha256().to_owned()),
+                J::Str(image.mime().to_owned()),
+                J::Int(i64::from(image.width())),
+                J::Int(i64::from(image.height())),
+            ],
+        ),
+        Repr::Image(_) => {
+            return Err("image values must be supplied again as current-run input".to_owned());
+        }
         Repr::List(l) => {
             let mut xs = Vec::new();
             let mut err = None;
@@ -531,6 +544,30 @@ pub(crate) fn request_text(builtin: &str, args: &[(Arc<str>, Value)]) -> String 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn image_digests_bind_the_payload_and_order_without_storing_images() {
+        // The codec has no decoder. These opaque inputs have a PNG signature and distinct
+        // payloads at the same size and dimensions.
+        let image = |payload: &[u8]| {
+            let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+            bytes.extend_from_slice(payload);
+            Value::image(&Heap::unmetered(), "image/png", 1, 1, bytes).unwrap()
+        };
+        let first = image(b"first-payload");
+        let second = image(b"other-payload");
+        let args = |items| {
+            let attachments = Value::list(items).unwrap();
+            request_text("example", &[(Arc::from("images"), attachments)])
+        };
+        let ordered = args(vec![first.clone(), second.clone()]);
+        assert_ne!(ordered, args(vec![second.clone(), first.clone()]));
+        assert_ne!(ordered, args(vec![second.clone(), second]));
+        assert!(!ordered.contains("first-payload"));
+        assert!(!ordered.contains("other-payload"));
+        assert!(encode(&first, true).is_err());
+        assert!(decode(&encode(&first, false).unwrap()).is_err());
+    }
 
     /// A `Verified` is written as a fixed token: the digest, keyed per process, never reaches a
     /// tape's request digests (which cover an effect's arguments with this encoding), and the

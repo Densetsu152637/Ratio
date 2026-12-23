@@ -1,0 +1,19 @@
+// expect: check-warning C0063 at 13:6
+// expect: check-warning C0039 at 17:13
+
+obligation before(agents.merge(task: task)) requires critic_converged(task, verified)
+
+fn critic_converged(task: Task<Report>, verified: Bool) -> Bool {
+  verified
+}
+
+type Verdict = { decision: Str }
+fn land(task: Task<Report>, verified: Bool) -> () {
+  let report = agents.delegate_as::<Verdict>("Review the evidence")
+  if report.decision != "pass" {
+    return
+  }
+  if critic_converged(task, verified) {
+    let _ = agents.merge(task)
+  }
+}

@@ -17,6 +17,7 @@
 //! The arguments the interpreter adds to a request (the derived keys, the writable keys and
 //! the taint) are named by [`injected`]; they are part of the request's tape digest.
 
+pub mod refinement;
 pub mod store;
 
 use std::collections::BTreeSet;
@@ -250,7 +251,10 @@ fn path_form(text: &str) -> Result<String, String> {
 }
 
 /// A variant value's variant name and payload.
-fn variant_parts<'a>(p: &'a Prepared, v: &Value) -> Option<(&'a str, &'a str, Option<Value>)> {
+pub(crate) fn variant_parts<'a>(
+    p: &'a Prepared,
+    v: &Value,
+) -> Option<(&'a str, &'a str, Option<Value>)> {
     let (e, i, payload) = match &v.repr {
         Repr::Variant(e, i, _) => (*e, *i, None),
         Repr::VariantP(d) => (d.enum_, d.index, Some(d.payload.clone())),
@@ -288,7 +292,7 @@ pub(crate) fn target_key(p: &Prepared, v: &Value) -> Result<String, String> {
 }
 
 /// The keys of a list of `KeyTarget` values.
-fn target_keys(p: &Prepared, list: &Value) -> Result<KeySet, String> {
+pub(crate) fn target_keys(p: &Prepared, list: &Value) -> Result<KeySet, String> {
     let items = list.elements().ok_or("commitment key targets are a list")?;
     if items.len() > MAX_KEYS {
         return Err(format!("at most {MAX_KEYS} commitment keys"));

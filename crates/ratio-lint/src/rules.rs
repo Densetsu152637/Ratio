@@ -3,6 +3,11 @@
 //! finds the patterns. Rules are told apart by their code; levels and suppression are applied
 //! afterwards (see `lib.rs`).
 
+mod decisions;
+mod entry;
+mod gates;
+mod respawn;
+
 use std::collections::{HashMap, HashSet};
 
 use ratio_check::{Checked, Key, LocalId, ModuleTable, Res, Ty};
@@ -161,6 +166,7 @@ struct Rules<'r, 'a> {
     work: u64,
     spent: bool,
     seen_reasons: HashSet<String>,
+    seen_model_stated_gates: HashSet<Key>,
 }
 
 impl<'a> Rules<'_, 'a> {
@@ -346,6 +352,49 @@ pub(crate) fn remove_allow_arg(source: &str, attr: &Attribute, index: usize) -> 
 }
 
 impl Rules<'_, '_> {
+    fn model_stated_gate(&mut self, span: Span) {
+        let key = Key::from(span);
+        if self
+            .input
+            .table
+            .is_some_and(|table| table.model_guard_spans.contains(&key))
+            || !self.seen_model_stated_gates.insert(key)
+        {
+            return;
+        }
+        self.push(
+            "W0201",
+            span,
+            "a model-stated value decides an acceptance gate. Route it through `think.formalise` or add `@allow(model_stated_gate)` with the reason in a nearby `///` comment"
+                .to_owned(),
+            None,
+        );
+    }
+
+    /// `W0109` and `W0110`: how an item starts its agents, and how an entry starts its turn.
+    fn agent_rules(&mut self, item: &Item) {
+        for span in respawn::respawns(self.input, item) {
+            self.push(
+                "W0109",
+                span,
+                "this starts a second agent on the brief of a task that stopped unfinished: \
+                 continue the first one with `agents.resume(report.task, …)`"
+                    .to_owned(),
+                None,
+            );
+        }
+        if let Some(span) = entry::turn_not_appended(self.input, item, &mut self.work) {
+            self.push(
+                "W0110",
+                span,
+                "this entry takes the main conversation and never appends its turn: call \
+                 `context.append_turn` or `context.append_task` before the first model call"
+                    .to_owned(),
+                None,
+            );
+        }
+    }
+
     fn item_rules(&mut self, item: &Item) {
         match &item.kind {
             ItemKind::Import(import) => self.import(item, import),
@@ -392,7 +441,11 @@ impl Rules<'_, '_> {
                 }
             }
             ItemKind::Const(c) => self.unused_item(item, &c.name, &[]),
-            ItemKind::State(_) | ItemKind::Test(_) | ItemKind::Obligation(_) => {}
+            ItemKind::State(_)
+            | ItemKind::Test(_)
+            | ItemKind::Protocol(_)
+            | ItemKind::Slot(_)
+            | ItemKind::Obligation(_) => {}
         }
     }
 
@@ -902,6 +955,9 @@ impl Visit for Rules<'_, '_> {
             return false;
         }
         self.expr_rules(e);
+        if let Some(span) = gates::gate(self.input, e) {
+            self.model_stated_gate(span);
+        }
         true
     }
 
@@ -918,7 +974,9 @@ pub(crate) fn run(input: &Input<'_>) -> (Vec<Raw>, bool) {
         work: 0,
     };
     visit::walk_module(&mut collect, input.module);
-    let mut spent = collect.work > MAX_WORK;
+    if collect.work > MAX_WORK {
+        return (Vec::new(), true);
+    }
     let facts = collect.facts;
     let uses = input
         .table
@@ -941,21 +999,34 @@ pub(crate) fn run(input: &Input<'_>) -> (Vec<Raw>, bool) {
         item: None,
         depth: 0,
         work: 0,
-        spent,
+        spent: false,
         seen_reasons: HashSet::new(),
+        seen_model_stated_gates: HashSet::new(),
     };
-    if !spent {
-        for (i, item) in input.module.items.iter().enumerate() {
-            rules.item = Some(i);
-            rules.depth = 0;
-            rules.item_rules(item);
-            visit::walk_item(&mut rules, item);
+    for (i, item) in input.module.items.iter().enumerate() {
+        rules.item = Some(i);
+        rules.depth = 0;
+        rules.item_rules(item);
+        visit::walk_item(&mut rules, item);
+        if rules.spent {
+            break;
         }
-        rules.item = None;
+        for span in decisions::decisions(input, item, &mut rules.work) {
+            rules.model_stated_gate(span);
+        }
+        rules.agent_rules(item);
+        if rules.work > MAX_WORK {
+            rules.spent = true;
+            break;
+        }
+    }
+    rules.item = None;
+    if !rules.spent {
         rules.locals();
     }
-    spent |= rules.spent;
     let mut out = rules.out;
     out.sort_by_key(|r| (r.span.start, r.span.end, r.code));
+    // Callback exhaustion leaves some gate facts missing, but the available findings still apply.
+    let spent = rules.spent || input.table.is_some_and(|table| table.gate_budget_exhausted);
     (out, spent)
 }

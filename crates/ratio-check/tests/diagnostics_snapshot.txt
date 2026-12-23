@@ -82,13 +82,36 @@ dialect/err-lite-trust.ratio main.ratio C0065 12:11 `declassify` is not in the L
 dialect/err-lite-value.ratio main.ratio C0065 10:28 `text.upper` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
 dialect/err-lite-value.ratio main.ratio C0065 11:37 `text.upper` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
 dialect/err-lite-value.ratio main.ratio C0065 12:24 `list.reverse` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+effects/T1-thought-output-is-model-derived.ratio main.ratio C0039 34:13 this effect (write) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
+effects/T1-thought-output-is-model-derived.ratio main.ratio C0053 42:12 this `trust` is guarded only by a condition derived from model or tool output                      (a model's confidence or answer decides the conversion); check the                      decision is meant to be the model's (`@allow(model_guard)` on the item                      silences this)
+effects/T3-signal-labels.ratio main.ratio C0039 12:13 this effect (write) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
+effects/T3-signal-labels.ratio main.ratio C0053 20:14 this `trust` is guarded only by a condition derived from model or tool output                      (a model's confidence or answer decides the conversion); check the                      decision is meant to be the model's (`@allow(model_guard)` on the item                      silences this)
+effects/err-agents-spawn.ratio main.ratio C0066 7:3 `agents.spawn` makes delegate effects, outside the effect class `model` declared by `effects: model`
+effects/err-clarify.ratio main.ratio C0066 7:3 `think.clarify` asks the person, outside the effect class `model` declared by `effects: model`
+effects/err-memory-remember.ratio main.ratio C0066 8:3 `memory.remember` makes write effects, outside the effect class `model` declared by `effects: model`
+effects/err-model-class-reach.ratio main.ratio C0066 29:3 `wrapped` makes an effect outside the effect class `model` (it uses `note`, which reaches `memory.remember`), so a body declared `effects: model` may not use it
+effects/err-model-class-reach.ratio main.ratio C0066 33:3 `streams` makes an effect outside the effect class `model` (it reaches `session.stream`), so a body declared `effects: model` may not use it
+effects/err-model-class-reach.ratio main.ratio C0066 37:62 `session.stream` makes an effect that is not a model call, outside the effect class `model` declared by `effects: model`
+effects/err-model-class-reach.ratio main.ratio C0066 40:16 the parameter `f` holds a function or a harness, which a body declared `effects: model` may not take (calling it could make any effect)
+effects/err-model-class-reach.ratio main.ratio C0066 44:20 the parameter `r` holds a function or a harness, which a body declared `effects: model` may not take (calling it could make any effect)
+effects/err-model-class-reach.ratio main.ratio C0066 48:21 the parameter `h` holds a function or a harness, which a body declared `effects: model` may not take (calling it could make any effect)
+effects/err-model-class-reach.ratio main.ratio C0066 49:3 calling a harness value, whose effects are not known, in a body declared `effects: model`
+effects/err-model-class-reach.ratio main.ratio C0066 53:3 `model.loop` may run tools, outside the effect class `model` declared by `effects: model`
+effects/err-model-class-reach.ratio main.ratio C0066 56:28 unknown effect class `tools`: the only effect class is `model`
+effects/err-session-stream.ratio main.ratio C0066 7:3 `session.stream` makes an effect that is not a model call, outside the effect class `model` declared by `effects: model`
+effects/err-state-write.ratio main.ratio C0066 10:3 `state.set` makes an effect that is not a model call, outside the effect class `model` declared by `effects: model`
+effects/err-state-write.ratio main.ratio C0066 15:3 `state.update` makes an effect that is not a model call, outside the effect class `model` declared by `effects: model`
 lint/config/blocked-by-error.ratio main.ratio C0004 4:3 expected `Int` in the result, found `Str`
+lint/stated-gate/guard-dedupe.ratio main.ratio C0039 10:13 this effect (write) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
+lint/stated-gate/guard-dedupe.ratio main.ratio C0053 26:16 this `trust` is guarded only by a condition derived from model or tool output                      (a model's confidence or answer decides the conversion); check the                      decision is meant to be the model's (`@allow(model_guard)` on the item                      silences this)
 obligations/err-canary.ratio main.ratio C0064 7:50 `canary` names a suite with a plain, non-empty string
 obligations/err-dominance.ratio main.ratio C0062 18:11 `tools.write_file` is an effect the obligation `before(write_file) requires refuse_injected(file, content)` covers, and no gate of `refuse_injected(file, content)` dominates it
 obligations/err-dominance.ratio main.ratio C0062 26:11 `tools.write_file` is an effect the obligation `before(write_file) requires refuse_injected(file, content)` covers, and no gate of `refuse_injected(file, content)` dominates it
 obligations/err-dominance.ratio main.ratio C0062 34:13 `tools.write_file` is an effect the obligation `before(write_file) requires refuse_injected(file, content)` covers, and no gate of `refuse_injected(file, content)` dominates it
 obligations/err-dominance.ratio main.ratio C0062 40:14 `tools.write_file` is an effect the obligation `before(write_file) requires refuse_injected(file, content)` covers, and no gate of `refuse_injected(file, content)` dominates it
 obligations/err-dominance.ratio main.ratio C0062 48:11 `tools.dispatch` is an effect the obligation `before(write_file) requires refuse_injected(file, content)` covers, and no gate of `refuse_injected(file, content)` dominates it
+obligations/err-harness-as-fn.ratio main.ratio C0062 21:27 `a harness value` is an effect the obligation `before(write_file) requires refuse_injected(file, content)` covers, and no gate of `refuse_injected(file, content)` dominates it
+obligations/err-harness-as-fn.ratio main.ratio C0062 27:9 `a harness value` is an effect the obligation `before(write_file) requires refuse_injected(file, content)` covers, and no gate of `refuse_injected(file, content)` dominates it
 obligations/err-no-handler.ratio main.ratio C0062 19:12 the check `refuse_injected` of an obligation is inside a `try` body: a handler could swallow its failure, so it gates nothing
 obligations/err-no-handler.ratio main.ratio C0062 22:13 `tools.write_file` is an effect the obligation `before(write_file) requires refuse_injected(file, change)` covers, and no gate of `refuse_injected(file, change)` dominates it
 obligations/err-no-handler.ratio main.ratio C0062 31:11 `tools.write_file` is an effect the obligation `before(write_file) requires refuse_injected(file, change)` covers, and no gate of `refuse_injected(file, change)` dominates it
@@ -142,12 +165,17 @@ obligations/mut-spawn-knowledge.ratio main.ratio C0062 17:13 `agents.spawn` is a
 obligations/mut-spawn-tags.ratio main.ratio C0062 17:13 `agents.spawn` is an effect the obligation `before(agents.spawn(brief: brief)) requires reviewed(brief)` covers, and no gate of `reviewed(brief)` dominates it: its operands are not the values the check read (each must be a pinned root or a field of one, a pinned literal, or a value with no text)
 obligations/mut-spawn-tier.ratio main.ratio C0062 17:13 `agents.spawn` is an effect the obligation `before(agents.spawn(brief: brief)) requires reviewed(brief)` covers, and no gate of `reviewed(brief)` dominates it: its operands are not the values the check read (each must be a pinned root or a field of one, a pinned literal, or a value with no text)
 obligations/mut-spawn-title.ratio main.ratio C0062 17:13 `agents.spawn` is an effect the obligation `before(agents.spawn(brief: brief)) requires reviewed(brief)` covers, and no gate of `reviewed(brief)` dominates it: its operands are not the values the check read (each must be a pinned root or a field of one, a pinned literal, or a value with no text)
+obligations/mut-thought-output-ungated.ratio main.ratio C0062 22:11 `tools.write_file` is an effect the obligation `before(write_file) requires refuse_injected(file, change)` covers, and no gate of `refuse_injected(file, change)` dominates it
+obligations/mut-workflow-merge-removed.ratio main.ratio C0062 10:11 `agents.merge` is an effect the obligation `before(agents.merge(task: task)) requires critic_converged(task, verdicts)` covers, and no gate of `critic_converged(task, verdicts)` dominates it
+obligations/ok-workflow-merge.ratio main.ratio C0039 11:13 this effect (write) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
 obligations/warn-lint-control-dependence.ratio main.ratio C0063 26:6 a constant decides this gate (a skip, a `raise`, a `tools.refuse` or an effect): a patch or an overlay could change it without touching a protected region; make the check an obligation
 obligations/warn-lint-control-dependence.ratio main.ratio C0063 33:6 a constant decides this gate (a skip, a `raise`, a `tools.refuse` or an effect): a patch or an overlay could change it without touching a protected region; make the check an obligation
 obligations/warn-lint-control-dependence.ratio main.ratio C0063 41:6 a constant decides this gate (a skip, a `raise`, a `tools.refuse` or an effect): a patch or an overlay could change it without touching a protected region; make the check an obligation
 obligations/warn-lint-control-dependence.ratio main.ratio C0063 48:6 a constant decides this gate (a skip, a `raise`, a `tools.refuse` or an effect): a patch or an overlay could change it without touching a protected region; make the check an obligation
 obligations/warn-lint-control-dependence.ratio main.ratio C0063 56:6 a closure that captures a constant decides this gate: a patch or an overlay could change the constant without touching a protected region
-obligations/warn-lint-control-dependence.ratio main.ratio C0063 64:6 a model call decides this gate: the prompt text is the check, which no static rule can read; cover the effects it guards with an effect-kind obligation
+obligations/warn-lint-control-dependence.ratio main.ratio C0063 64:6 a model or agent result decides this gate: the instructions are the check, which no static rule can read; cover the effects it guards with an effect-kind obligation
+obligations/warn-workflow-agent-gate.ratio main.ratio C0063 13:6 a model or agent result decides this gate: the instructions are the check, which no static rule can read; cover the effects it guards with an effect-kind obligation
+obligations/warn-workflow-agent-gate.ratio main.ratio C0039 17:13 this effect (write) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
 suites/harness main.ratio C0032 8:7 `text` shadows the standard module `text`
 syntax/attribute-lines.ratio main.ratio C0004 9:3 expected `()` in the result, found `Int`
 syntax/catch-arms.ratio main.ratio C0001 5:5 no value named `a` is in scope
@@ -238,6 +266,8 @@ syntax/parse-collections.ratio main.ratio C0001 25:15 no value named `v` is in s
 syntax/parse-collections.ratio main.ratio C0007 26:11 `Verdict` has no variant `Fail`
 syntax/parse-collections.ratio main.ratio C0007 27:3 no enum in scope has a variant `Empty`
 syntax/parse-collections.ratio main.ratio C0007 28:3 `a.b` is not an enum
+syntax/parse-effects-clause.ratio main.ratio C0066 19:61 unknown effect class `other`: the only effect class is `model`
+syntax/parse-effects-clause.ratio main.ratio C0032 22:7 `model` shadows the standard module `model`
 syntax/parse-generic-enum.ratio main.ratio C0033 7:14 the enum `Verdict` cannot take type parameters: only functions and type aliases are generic
 syntax/parse-if.ratio main.ratio C0001 4:6 no value named `a` is in scope
 syntax/parse-if.ratio main.ratio C0001 5:6 no value named `a` is in scope
@@ -471,6 +501,7 @@ syntax/parse-prompts.ratio main.ratio C0001 29:17 no value named `pairs` is in s
 syntax/parse-prompts.ratio main.ratio C0001 40:3 `data` is a module, not a value; use one of its members
 syntax/parse-prompts.ratio main.ratio C0019 40:3 `data` is not a local `var`
 syntax/parse-prompts.ratio main.ratio C0001 41:3 no value named `note` is in scope
+syntax/parse-protocol-slot.ratio main.ratio C0064 9:6 a package with a delegation slot must name a canary suite
 syntax/parse-statements.ratio main.ratio C0001 7:18 no value named `point` is in scope
 syntax/parse-statements.ratio main.ratio C0001 8:25 no value named `items` is in scope
 syntax/parse-statements.ratio main.ratio C0001 16:3 no value named `point` is in scope
@@ -510,6 +541,9 @@ syntax/prompt-body.ratio main.ratio C0001 5:8 no value named `body` is in scope
 syntax/prompt-body.ratio main.ratio C0001 6:6 no value named `flag` is in scope
 syntax/prompt-body.ratio main.ratio C0002 11:10 no type named `Note`
 syntax/propagate.ratio main.ratio C0026 10:11 `??` needs an option on its left, not `[Int]`
+syntax/reserved-field-names.ratio main.ratio C0038 17:3 `@x` is not a schema attribute (a field takes `@len`, `@range`, `@pattern` and `@example`)
+syntax/reserved-field-names.ratio main.ratio C0011 20:7 `none` cannot match a value of type `Int`
+syntax/reserved-field-names.ratio main.ratio C0010 20:7 this pattern does not match every value (not `_`); use `if let` or `match`
 syntax/rule-1-blocks-and-records.ratio main.ratio C0004 46:3 expected `()` in the result, found `Int`
 syntax/rule-1-blocks-and-records.ratio main.ratio C0004 51:3 expected `()` in the result, found `Int`
 syntax/rule-1-blocks-and-records.ratio main.ratio C0001 58:26 no value named `work` is in scope
@@ -651,6 +685,14 @@ syntax/rule-9-arguments.ratio main.ratio C0001 23:8 no value named `g` is in sco
 syntax/rule-9-arguments.ratio main.ratio C0001 24:3 no value named `f` is in scope
 syntax/rule-9-arguments.ratio main.ratio C0001 24:8 no value named `y` is in scope
 syntax/rule-9-arguments.ratio main.ratio C0001 24:13 no value named `z` is in scope
+syntax/section-policy.ratio main.ratio C0004 6:138 expected `{ ok: Bool, question?: Untrusted<Str>, text: Untrusted<Str>, unfinished?: Bool }` in the result, found `{ access: Access, brief: Brief, follow_up: Bool, keys?: [KeyTarget], profile?: { file_instructions?: TrustedPrompt, n…`
+syntax/section-policy.ratio main.ratio C0001 12:11 no value named `ORDER` is in scope
+syntax/section-policy.ratio main.ratio C0004 18:3 expected `{ ok: Bool, question?: Untrusted<Str>, text: Untrusted<Str>, unfinished?: Bool }` in the result, found `{ access: Access, brief: Brief, follow_up: Bool, keys?: [KeyTarget], profile?: { file_instructions?: TrustedPrompt, n…`
+syntax/section-policy.ratio main.ratio C0070 21:32 a section policy is only for a `@turn` or `@task` entry that sets `context: main`: it assembles that entry's message
+syntax/section-policy.ratio main.ratio C0004 21:61 expected `{ status: ReplyStatus, text: Untrusted<Str> }` in the result, found `{ attachments: [{ bytes: Int, image?: Image, kind: Untrusted<Str>, name: Untrusted<Str>, path?: Untrusted<Str>, text?…`
+syntax/section-policy.ratio main.ratio C0002 23:20 no type named `context`
+syntax/section-policy.ratio main.ratio C0001 23:30 `context` is a module, not a value; use one of its members
+syntax/section-policy.ratio main.ratio C0032 25:9 `context` shadows the standard module `context`
 syntax/semicolons-in-a-block.ratio main.ratio C0004 5:3 expected `()` in the result, found `Int`
 syntax/variant-literals.ratio main.ratio C0008 4:11 the variant `Denied` is in several enums (`Outcome`, `ErrorKind`); qualify it
 syntax/variant-literals.ratio main.ratio C0008 5:11 the variant `Denied` is in several enums (`Outcome`, `ErrorKind`); qualify it
@@ -903,6 +945,7 @@ taint/warn-model-trust.ratio main.ratio C0039 36:13 this effect (write) is guard
 taint/warn-needs-lookup-guard.ratio main.ratio C0053 13:12 this `trust` is guarded only by a condition derived from model or tool output                      (a model's confidence or answer decides the conversion); check the                      decision is meant to be the model's (`@allow(model_guard)` on the item                      silences this)
 taint/warn-needs-lookup-guard.ratio main.ratio C0039 21:13 this effect (write) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
 taint/warn-stated-guard.ratio main.ratio C0039 10:15 this effect (write) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
+tests/script-in-const.ratio main.ratio C0072 6:22 `eval.script_model` is test code only: call it inside a `test` block. A helper returns the replies or takes the calls as a parameter, and the `test` block makes this call
 tests/script-in-const.ratio main.ratio C0016 6:22 calling `eval.script_model` makes effects, which a constant expression may not do
 tools/err-tool-collision lib.ratio C0060 4:10 the tool `find` is offered as `ratio__app__find`, which a tool in `user:app main.ratio` is offered as too
 tools/err-tool-config.ratio main.ratio C0060 20:10 the tool `read_file` has the name of an engine tool: in a `ToolSet` the bare name would mean this tool, not the engine's; rename it
@@ -933,6 +976,10 @@ tools/err-tool-params.ratio main.ratio C0060 39:17 the tool `secret` cannot be o
 tools/err-tool-params.ratio main.ratio C0060 41:19 the tool `function` cannot be offered to models: its parameter `f` has no JSON form a model could write (it is a function or harness)
 tools/err-tool-params.ratio main.ratio C0060 43:16 the tool `quote` cannot be offered to models: its parameter `q` holds a `Quote`, which a model's JSON cannot give: only checking a reply against its evidence makes one
 tools/err-tool-transitive main.ratio C0060 8:79 `seek` is not in scope, but `user:app sub.ratio` declares a tool `seek`: write its path (`<module>.seek`) or import the name; a bare name here would mean an engine tool
+types/T3-nudge-literal-only.ratio main.ratio C0071 24:50 `nudge` must be a string literal without interpolation or a `const`
+types/T3-nudge-literal-only.ratio main.ratio C0071 29:50 `nudge` must be a string literal without interpolation or a `const`
+types/T3-nudge-literal-only.ratio main.ratio C0071 34:11 `model.generate_watched` must be called directly, not used as a value: its `nudge` is read where it is written
+types/T3-nudge-refuses-computed-trusted.ratio main.ratio C0071 19:50 `nudge` must be a string literal without interpolation or a `const`
 types/constants-scheduler.ratio main.ratio C0016 10:11 calling `par` makes effects, which a constant expression may not do
 types/constants-scheduler.ratio main.ratio C0016 11:11 calling `timeout` makes effects, which a constant expression may not do
 types/constants-scheduler.ratio main.ratio C0016 13:20 calling `timeout` makes effects, which a constant expression may not do
@@ -998,6 +1045,14 @@ types/err-constant-cycle.ratio main.ratio C0017 7:7 the constant `B` depends on 
 types/err-constant-cycle.ratio main.ratio C0017 8:7 the constant `C` depends on itself
 types/err-constant-cycle.ratio main.ratio C0017 14:7 the constant `SELF` depends on itself
 types/err-context-mode.ratio main.ratio C0009 4:3 this `match` does not cover `ContextMode.none`
+types/err-context-policy.ratio main.ratio C0070 15:48 a section policy is only for a `@turn` or `@task` entry that sets `context: main`: it assembles that entry's message
+types/err-context-policy.ratio main.ratio C0070 19:46 a section policy is only for a `@turn` or `@task` entry that sets `context: main`: it assembles that entry's message
+types/err-context-policy.ratio main.ratio C0070 24:75 a section policy keeps `manifest`
+types/err-context-policy.ratio main.ratio C0070 29:71 a section policy keeps `turn`
+types/err-context-policy.ratio main.ratio C0070 34:69 the policy names `pins` twice
+types/err-context-policy.ratio main.ratio C0070 39:104 the memory cap is below 0
+types/err-context-policy.ratio main.ratio C0070 45:87 an order names each section of the policy once, and no other
+types/err-context-policy.ratio main.ratio C0070 50:10 a section policy belongs to an entry's own declaration, not to a call's override or a `with` block
 types/err-duplicate.ratio main.ratio C0030 7:16 the variant `a` is declared twice
 types/err-duplicate.ratio main.ratio C0030 9:20 the field `x` is declared twice
 types/err-duplicate.ratio main.ratio C0030 11:14 the parameter `a` is declared twice
@@ -1010,6 +1065,10 @@ types/err-effect-in-constant.ratio main.ratio C0016 20:26 `reads` makes effects,
 types/err-effect-in-harness-default.ratio main.ratio C0016 7:35 calling `tools.read_file` makes effects, which a constant expression may not do
 types/err-effect-in-harness-default.ratio main.ratio C0016 14:68 calling a function value, which may make effects, in a harness's configuration or defaults
 types/err-effect-in-harness-default.ratio main.ratio C0016 18:57 calling a function value, which may make effects, in a harness's configuration or defaults
+types/err-eval-scripting-outside-tests.ratio main.ratio C0072 8:3 `eval.script_model` is test code only: call it inside a `test` block. A helper returns the replies or takes the calls as a parameter, and the `test` block makes this call
+types/err-eval-scripting-outside-tests.ratio main.ratio C0072 12:11 `eval.script_tool` is test code only: call it inside a `test` block. A helper returns the replies or takes the calls as a parameter, and the `test` block makes this call
+types/err-eval-scripting-outside-tests.ratio main.ratio C0072 16:11 `eval.agent_calls` is test code only: call it inside a `test` block. A helper returns the replies or takes the calls as a parameter, and the `test` block makes this call
+types/err-eval-scripting-outside-tests.ratio main.ratio C0035 30:11 expected `Str`, found `Untrusted<Str>`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
 types/err-examples-framed-needs-text.ratio main.ratio C0004 5:3 `examples_framed` takes text for `S`, not `Int`
 types/err-examples-section-untrusted-pool.ratio main.ratio C0035 9:17 expected `TrustedPrompt`, found `Prompt`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
 types/err-examples-untrusted-pool.ratio main.ratio C0035 8:18 expected `{ examples: [{ input: Str, output: Str, tags: [Str], verified?: Verified }], model?: Str, vectors?: [[Float]] }`, found `{ examples: [{ input: Untrusted<Str>, output: Untrusted<Str>, tags: [Untrusted<Str>], verified?: Verified }], model?:…`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
@@ -1034,9 +1093,15 @@ types/err-launder-nested-generic.ratio main.ratio C0035 16:9 expected `fn(Untrus
 types/err-launder-pipe.ratio main.ratio C0035 12:3 expected `fn(Untrusted<Str>) -> Str`, found `fn(Str) -> Str`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
 types/err-launder-return-closure.ratio main.ratio C0035 12:38 expected `fn(Untrusted<Str>) -> Str`, found `fn(Str) -> Str`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
 types/err-launder-two-closures.ratio main.ratio C0035 8:7 expected `fn(Untrusted<Str>) -> Str`, found `fn(Str) -> Str`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+types/err-loop-no-step-cap.ratio main.ratio C0069 9:31 `max_steps: none` sets no step cap, so this loop needs a `guard` (such as `guard: {}`) or a frame whose `budget` caps `tokens`, `cost`, `wall`, `model_calls` or `tool_calls`
+types/err-loop-no-step-cap.ratio main.ratio C0069 14:31 `max_steps: none` sets no step cap, so this loop needs a `guard` (such as `guard: {}`) or a frame whose `budget` caps `tokens`, `cost`, `wall`, `model_calls` or `tool_calls`
+types/err-loop-no-step-cap.ratio main.ratio C0069 19:31 `max_steps: none` sets no step cap, so this loop needs a `guard` (such as `guard: {}`) or a frame whose `budget` caps `tokens`, `cost`, `wall`, `model_calls` or `tool_calls`
+types/err-loop-no-step-cap.ratio main.ratio C0069 24:44 `max_steps: none` sets no step cap, so this loop needs a `guard` (such as `guard: {}`) or a frame whose `budget` caps `tokens`, `cost`, `wall`, `model_calls` or `tool_calls`
 types/err-map-key.ratio main.ratio C0027 4:9 `Float` cannot be a map key (keys are `Str`, `Untrusted<Str>`, `Int`, `Bool` or a unit-only enum)
 types/err-map-key.ratio main.ratio C0027 8:9 `[Str]` cannot be a map key (keys are `Str`, `Untrusted<Str>`, `Int`, `Bool` or a unit-only enum)
 types/err-match-too-complex.ratio main.ratio C0023 4:3 this `match` is too large to check for exhaustiveness
+types/err-meta-evaluate-suite.ratio main.ratio C0012 5:20 too many arguments: `evaluate` takes 1
+types/err-meta-evaluate-suite.ratio main.ratio C0012 9:20 `evaluate` has no parameter `suite`
 types/err-mismatch.ratio main.ratio C0004 11:3 expected `Int` in the result, found `Str`
 types/err-mismatch.ratio main.ratio C0004 19:5 expected `Int`, found `Bool`
 types/err-mismatch.ratio main.ratio C0035 23:3 expected `Str` in the result, found `Untrusted<Str>`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
@@ -1108,7 +1173,7 @@ types/err-quote-generic-more.ratio main.ratio C0054 25:3 a generic function that
 types/err-quote-generic.ratio main.ratio C0054 13:3 a generic function that may pass a value of its type parameter to `cached`, `memo`, `once` or `json.decode`                          cannot be instantiated at `Quote?`, which holds a `Quote`: nothing there                          can check one
 types/err-quote-generic.ratio main.ratio C0054 21:3 a generic function that may pass a value of its type parameter to `cached`, `memo`, `once` or `json.decode`                          cannot be instantiated at `Quote?`, which holds a `Quote`: nothing there                          can check one
 types/err-quote-no-evidence.ratio main.ratio C0055 10:3 `model.chat_as` cannot take `{ note: Str, quote: Quote }`, which holds a `Quote`: a conversation's messages are not evidence a `Quote` can be checked against
-types/err-quote-no-evidence.ratio main.ratio C0055 14:3 `think.steps` cannot take `{ note: Str, quote: Quote }`, which holds a `Quote`: the steps' notes are not evidence a `Quote` can be checked against
+types/err-quote-no-evidence.ratio main.ratio C0055 14:3 `think.steps` cannot take `{ note: Str, quote: Quote }`, which holds a `Quote`: `lower: single` cannot check a `Quote`; write `lower: two_call` or omit `lower`
 types/err-quote-state.ratio main.ratio C0054 5:1 a package's `state` cannot hold a `Quote`: it is read back from a store, which cannot check one
 types/err-quote-unchecked.ratio main.ratio C0054 14:11 `json.decode` cannot take `{ q: Quote }`, which holds a `Quote`: a `Quote` is made only by checking a model's reply against its evidence, never decoded from JSON
 types/err-quote-unchecked.ratio main.ratio C0054 15:11 `json.decode` cannot take `Quote`, which holds a `Quote`: a `Quote` is made only by checking a model's reply against its evidence, never decoded from JSON
@@ -1155,6 +1220,7 @@ types/err-system-append.ratio main.ratio C0046 22:47 `system_append` is allowed 
 types/err-system-append.ratio main.ratio C0046 24:58 `system_append` is allowed only in a harness's declared configuration that sets `context: main` (an entry's own frame)
 types/err-system-append.ratio main.ratio C0046 27:25 `system_append` is allowed only in a harness's declared configuration that sets `context: main` (an entry's own frame)
 types/err-system-append.ratio main.ratio C0046 31:18 `system_append` is allowed only in a harness's declared configuration that sets `context: main` (an entry's own frame)
+types/err-tune-default.ratio main.ratio C0067 3:1 a tune needs a compatible literal range containing its default
 types/err-tuple-arity.ratio main.ratio C0028 4:9 a tuple has at most 8 elements, this one 9
 types/err-tuple-arity.ratio main.ratio C0028 9:11 a tuple has at most 8 elements, this one 9
 types/err-type-arguments.ratio main.ratio C0015 6:3 `len` takes 1 type argument(s), not 2
@@ -1163,6 +1229,7 @@ types/err-type-arguments.ratio main.ratio C0015 15:3 a function value takes no t
 types/err-type-arity.ratio main.ratio C0003 5:9 `Map` takes 2 type arguments, not 1
 types/err-type-arity.ratio main.ratio C0003 9:9 `Result` takes 1 type argument(s), not 0
 types/err-type-arity.ratio main.ratio C0003 15:9 `Pair` takes 1 type argument(s), not 2
+types/err-type-too-deep-signature.ratio main.ratio C0022 131:1 this type is nested deeper than 128 levels
 types/err-type-too-deep.ratio main.ratio C0022 131:13 this type is nested deeper than 128 levels
 types/err-unknown-name.ratio main.ratio C0001 8:3 no value named `missing` is in scope
 types/err-unknown-name.ratio main.ratio C0001 12:11 `Str` is a type, not a value
@@ -1187,6 +1254,8 @@ types/err-verified-spread.ratio main.ratio C0056 7:54 a `Verified` cannot be spr
 types/err-where-effect.ratio main.ratio C0016 8:11 calling a function value, which may make effects, in a `where` binding (it is evaluated before the body)
 types/err-where-effect.ratio main.ratio C0016 9:11 calling `log.info` makes effects, which a `where` binding may not do (it is evaluated before the body)
 types/err-where-effect.ratio main.ratio C0016 10:11 `noisy` makes effects, so a `where` binding may not use it (it is evaluated before the body)
+types/slot-incompatible.ratio main.ratio C0068 6:6 the default harness does not implement the protocol
+types/slot-needs-canary.ratio main.ratio C0064 5:6 a package with a delegation slot must name a canary suite
 types/warn-bind-not-at-top.ratio main.ratio C0051 7:12 `<-` binds only at the top of a `do` block; here this is a comparison of `<` and `-` (write `x < -y` if that is meant)
 types/warn-shadowed-binding.ratio main.ratio C0031 4:7 `n` shadows an earlier binding
 types/warn-shadows-module.ratio main.ratio C0032 4:7 `text` shadows the standard module `text`

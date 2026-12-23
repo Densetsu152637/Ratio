@@ -1,0 +1,5 @@
+// expect: check-ok
+
+fn review(candidate: Int) -> Untrusted<Str> {
+  meta.evaluate(candidate)
+}

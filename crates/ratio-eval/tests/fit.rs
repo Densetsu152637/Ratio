@@ -12,6 +12,9 @@
 
 mod support;
 
+#[path = "image_prompt/pixels.rs"]
+mod pixels;
+
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -68,6 +71,7 @@ struct CountHost {
     count: Counts,
     calls: AtomicUsize,
     seen: Mutex<Vec<String>>,
+    image_requests: Mutex<Vec<ModelRequest>>,
 }
 
 impl Host for CountHost {
@@ -78,6 +82,16 @@ impl Host for CountHost {
         req: ModelRequest,
     ) -> HostFuture<Result<ModelResponse, HostError>> {
         Arc::clone(&self.inner).generate(frame, cx, req)
+    }
+
+    fn generate_images(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        req: ModelRequest,
+    ) -> HostFuture<Result<ModelResponse, HostError>> {
+        self.image_requests.lock().unwrap().push(req.clone());
+        Arc::clone(&self.inner).generate_images(frame, cx, req)
     }
 
     fn stream(
@@ -121,6 +135,20 @@ impl Host for CountHost {
 
     fn resolve_model(&self, frame: &FrameCtx, model: &ModelRef) -> Result<ModelCard, HostError> {
         self.inner.resolve_model(frame, model)
+    }
+
+    fn count_image_tokens(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: Option<EffectCtx>,
+        model: ModelRef,
+        what: Countable,
+    ) -> HostFuture<Result<TokenCount, HostError>> {
+        Arc::clone(&self.inner).count_image_tokens(frame, cx, model, what)
+    }
+
+    fn supports_images(&self, frame: &FrameCtx, model: &ModelRef) -> bool {
+        self.inner.supports_images(frame, model)
     }
 
     fn call_tool(
@@ -254,6 +282,7 @@ fn env(count: Counts, replies: &[Scripted]) -> Env {
         count,
         calls: AtomicUsize::new(0),
         seen: Mutex::new(Vec::new()),
+        image_requests: Mutex::new(Vec::new()),
     });
     Env { scripted, counting }
 }
@@ -821,6 +850,66 @@ fn truncation_cuts_at_a_line_and_the_marker_stays_inside_the_frame() {
     // The cut is at a line boundary: what is kept ends with a whole line.
     let before = &sent[..marker];
     assert!(before.trim_end().ends_with(line), "{before}");
+}
+
+#[test]
+fn fitting_truncates_text_without_changing_dispatched_images() {
+    let prepared = program(
+        r#"
+fn main(left: Image, right: Image) -> [Str] {
+  let p = prompt {
+    instruct "Inspect the left image."
+    image left
+    task "Now inspect the right image."
+    image right
+    data text.repeat("a line of notes\n", 128) as "notes"
+    instruct "Return the visible region labels."
+  }
+  let fit = model.fit(p, 240, model: "local:m", truncate: true)
+  let _ = model.generate(fit.fitted, opts: { model: "local:m" })
+  show(fit)
+}
+"#,
+    );
+    let env = env(|what| per_byte(what).div_ceil(4), &[ok("ok")]);
+    env.scripted.enable_images();
+    env.scripted.load(&prepared);
+    let [left, right] = pixels::images();
+    let ids =
+        [&left, &right].map(|value| value.as_image().expect("fixture image").sha256().to_owned());
+    let eval = start(
+        &prepared,
+        vec![left.with_labels(support::SECRET), right],
+        Arc::clone(&env.counting) as Arc<dyn Host>,
+        &env.session(),
+    );
+    let finished = ratio_eval::block_on(eval);
+    assert_eq!(shown(&prepared, &finished), r#"["2:truncated"]"#);
+
+    let requests = env.counting.image_requests.lock().unwrap();
+    let [request] = requests.as_slice() else {
+        panic!("expected one image generation request");
+    };
+    assert!(request.secret);
+    let rendered = &request.rendered;
+    assert!(!rendered.system.iter().any(|part| part.image.is_some()));
+    let [message] = rendered.messages.as_slice() else {
+        panic!("expected a single user message");
+    };
+    assert_eq!(message.role, Role::User);
+    let [before, left, between, right, notes, after] = message.parts.as_slice() else {
+        panic!("expected two images interleaved with four text parts");
+    };
+    assert_eq!(before.text, "Inspect the left image.");
+    assert_eq!(between.text, "Now inspect the right image.");
+    assert_eq!(after.text, "Return the visible region labels.");
+    assert!(notes.text.contains("characters omitted by model.fit]"));
+    for (part, id) in [(left, &ids[0]), (right, &ids[1])] {
+        let image = part.image.as_ref().expect("fitted image");
+        assert_eq!(image.sha256(), id.as_str());
+        assert!(!part.trusted);
+        assert!(part.labels.contains(support::SECRET));
+    }
 }
 
 /// A text with no line to cut at is dropped, not cut to nothing.
