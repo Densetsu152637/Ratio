@@ -34,14 +34,45 @@ pub struct Uncovered {
     pub part: UncoveredPart,
 }
 
+/// The fields and bounds that say what a program may do or spend. A change of one is named as
+/// widening: which way it goes is not worked out.
+const RIGHTS: [&str; 16] = [
+    "budget",
+    "thinking",
+    "sections",
+    "permissions",
+    "limits",
+    "sees",
+    "tools",
+    "model",
+    "effort",
+    "context",
+    "attended",
+    "max_agents",
+    "commitments",
+    "max_steps",
+    "timeout",
+    "network calls",
+];
+
 impl fmt::Display for Uncovered {
+    /// The part, with its name escaped, so that candidate text stays on one literal line.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.part {
             UncoveredPart::Configuration(field) => {
-                write!(formatter, "configuration `{field}` of ")?;
+                formatter.write_str(if RIGHTS.contains(&field.as_str()) {
+                    "widening: "
+                } else {
+                    "may widen: "
+                })?;
+                match field.as_str() {
+                    "network calls" => formatter.write_str("network calls of ")?,
+                    "max_steps" | "timeout" => write!(formatter, "`{field}` of ")?,
+                    _ => write!(formatter, "configuration `{}` of ", field.escape_debug())?,
+                }
             }
-            UncoveredPart::Definition => formatter.write_str("definition of ")?,
-            UncoveredPart::Dependency => formatter.write_str("dependency ")?,
+            UncoveredPart::Definition => formatter.write_str("may widen: ")?,
+            UncoveredPart::Dependency => formatter.write_str("may widen: dependency ")?,
         }
         write!(formatter, "{}", self.item.text.escape_debug())
     }
@@ -76,7 +107,7 @@ pub(super) fn compare(
     let entry = compared(after)?;
     let (old_modules, new_modules) = (modules(before), modules(after));
     let mut parts = Vec::new();
-    let mut dependencies = BTreeSet::new();
+    let mut listed = BTreeSet::new();
     for key in old_modules
         .keys()
         .chain(new_modules.keys())
@@ -87,15 +118,22 @@ pub(super) fn compare(
             None => Some(None),
         };
         let (was, now) = (form(old_modules.get(key))?, form(new_modules.get(key))?);
-        if key.0 != entry {
-            if was.as_ref().map(|m| &m.full) != now.as_ref().map(|m| &m.full) {
-                dependencies.insert(key.0.clone());
-            }
-            continue;
-        }
+        // The groups cover the compared package alone: nothing of a dependency is shown.
+        let dependency = key.0 != entry;
+        let none = BehaviorSnapshot::default();
+        let (old, new) = if dependency {
+            (&none, &none)
+        } else {
+            (old, new)
+        };
         let (was, now) = (was.unwrap_or_default(), now.unwrap_or_default());
-        let path = &key.1;
-        let mut definition = |name: &str| {
+        let path = &if dependency {
+            format!("{} {}", key.0, key.1)
+        } else {
+            key.1.clone()
+        };
+        let found = parts.len();
+        let definition = |parts: &mut Vec<Uncovered>, name: &str| {
             parts.push(Uncovered {
                 item: UntrustedText::new(format!("{path}::{name}")),
                 part: UncoveredPart::Definition,
@@ -104,7 +142,7 @@ pub(super) fn compare(
         // A module that is absent on one side has no header either (`-`, as dumped).
         let header = |meta: &str| if meta.is_empty() { "-" } else { meta }.to_owned();
         if header(&was.meta) != header(&now.meta) {
-            definition("meta");
+            definition(&mut parts, "meta");
         }
         let by_name = |items: &[ReviewItem]| -> BTreeMap<String, ReviewItem> {
             items
@@ -121,7 +159,7 @@ pub(super) fn compare(
                 .collect::<Vec<_>>()
         };
         if order(&was.items, &new_items) != order(&now.items, &old_items) {
-            definition("item order");
+            definition(&mut parts, "item order");
         }
         let absent = ReviewItem::default();
         for name in old_items
@@ -135,15 +173,19 @@ pub(super) fn compare(
             let key = (path.clone(), name.clone());
             item(&mut parts, &key, one_side, was, now, old, new);
         }
+        if dependency && parts.len() > found {
+            listed.insert(key.0.clone());
+        }
     }
     // A package's lowered form can change although no source in it did.
     let (old_hashes, new_hashes) = (hashes(before), hashes(after));
+    let mut unlisted = BTreeSet::new();
     for name in old_hashes.keys().chain(new_hashes.keys()) {
         if old_hashes.get(name) != new_hashes.get(name) {
-            dependencies.insert((*name).to_owned());
+            unlisted.insert((*name).to_owned());
         }
     }
-    parts.extend(dependencies.into_iter().map(|name| Uncovered {
+    parts.extend(unlisted.difference(&listed).cloned().map(|name| Uncovered {
         item: UntrustedText::new(name),
         part: UncoveredPart::Dependency,
     }));
@@ -166,7 +208,6 @@ fn item(
         let fragments = |snapshot: &BehaviorSnapshot| -> Option<Vec<String>> {
             let group: &ItemFragments = match group {
                 Shown::Instructions => &snapshot.instructions,
-                Shown::Budgets => &snapshot.budgets,
                 Shown::Prompts => &snapshot.prompts,
             };
             group.get(key).cloned()

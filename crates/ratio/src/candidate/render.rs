@@ -23,7 +23,7 @@ const NOT_COVERED: &str = concat!(
     "    - what functions, harnesses and tools compute\n",
     "    - new uses of an effect or tool that the package already uses\n",
     "    - constants, tunable defaults and type declarations\n",
-    "    - configuration other than system, system_append, sections, budget and thinking\n",
+    "    - configuration other than system and system_append\n",
     "    - tests\n",
 );
 
@@ -72,6 +72,10 @@ fn write_target(out: &mut impl Write, candidate: &Candidate) -> fmt::Result {
         Some(hash) => writeln!(out, "  {}", crate::checker::hex(&hash)),
         None => writeln!(out, "  None, because this is a new tool."),
     }?;
+    if let Some(hash) = candidate.base_source_hash() {
+        writeln!(out, "Base source hash")?;
+        writeln!(out, "  {}", crate::checker::hex(&hash))?;
+    }
     writeln!(out, "Candidate source hash")?;
     match candidate.source_hash() {
         Some(hash) => writeln!(out, "  {}", crate::checker::hex(&hash)),

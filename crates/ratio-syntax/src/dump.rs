@@ -85,11 +85,12 @@ use crate::review::{ReviewItem, ReviewModule, Shown};
 use crate::stack::{self, FALLBACK_DEPTH};
 
 use crate::ast::{
-    Arg, Arm, Attribute, Block, Catch, CompClauseKind, Condition, Doc, Else, EnumDecl, Expr,
-    ExprKind, FieldInit, FieldPattern, FieldType, FnDecl, HarnessDecl, Ident, Import, ImportPath,
-    Item, ItemKind, ListItem, ListPattern, Lit, Meta, Module, Param, Pattern, PatternKind,
-    PromptBody, PromptDecl, RecordLit, RecordPattern, Section, SectionKind, SourceName, StateDecl,
-    Stmt, StmtKind, StrPart, StringLit, TestDecl, Type, TypeDecl, TypeKind, UnaryOp, Variant,
+    Arg, Arm, Attribute, BinaryOp, Block, Catch, CompClauseKind, Condition, Doc, Else, EnumDecl,
+    Expr, ExprKind, FieldInit, FieldPattern, FieldType, FnDecl, HarnessDecl, Ident, Import,
+    ImportPath, Item, ItemKind, ListItem, ListPattern, Lit, Meta, Module, Param, Pattern,
+    PatternKind, PromptBody, PromptDecl, RecordLit, RecordPattern, Section, SectionKind,
+    SourceName, StateDecl, Stmt, StmtKind, StrPart, StringLit, TestDecl, Type, TypeDecl, TypeKind,
+    UnaryOp, Variant,
 };
 
 /// The span-free S-expression of `module` (the notation is described in the module documentation).
@@ -215,8 +216,16 @@ fn item_name(kind: &ItemKind, big: bool) -> String {
     name.name.clone()
 }
 
+/// Whether the callee is a function of a built-in module that reaches the network.
+fn reaches_network(callee: &Expr) -> bool {
+    matches!(&callee.kind, ExprKind::Member { object, .. }
+        if matches!(&object.kind, ExprKind::Name(name)
+            if matches!(name.name.as_str(), "web" | "mcp" | "browser" | "media")))
+}
+
 /// Whether the canonical form of a behavioral diff writes the whole expression: it holds no
-/// type, pattern, block or scope. Every kind is listed, so a new one has to be decided.
+/// type, pattern, block or scope, and no call or pipe, whose effects and type arguments it does
+/// not show. Every kind is listed, so a new one has to be decided.
 fn plain(expr: &Expr) -> bool {
     let fields = |record: &RecordLit| {
         record.fields.iter().all(|field| match field {
@@ -237,11 +246,9 @@ fn plain(expr: &Expr) -> bool {
         ExprKind::List(items) => items.iter().all(|item| plain(&item.expr)),
         ExprKind::Record(record) | ExprKind::Variant { fields: record, .. } => fields(record),
         ExprKind::Index { object, index } => plain(object) && plain(index),
-        ExprKind::Binary { lhs, rhs, .. } => plain(lhs) && plain(rhs),
-        ExprKind::Call { callee, args, .. } => {
-            plain(callee) && args.iter().all(|arg| plain(&arg.value))
-        }
-        ExprKind::Error
+        ExprKind::Binary { op, lhs, rhs } => *op != BinaryOp::Pipe && plain(lhs) && plain(rhs),
+        ExprKind::Call { .. }
+        | ExprKind::Error
         | ExprKind::Block(_)
         | ExprKind::Placeholder
         | ExprKind::Implicit { .. }
@@ -547,7 +554,34 @@ impl Dump {
         });
     }
 
+    /// Lists, for a review, something that says how far a program may go and that stands
+    /// outside a configuration: a step bound, a timeout or a network call. It stays in the
+    /// definition as well.
+    fn note(&mut self, key: &str, write: impl FnOnce(&mut Self)) {
+        if self.review.is_none() {
+            return;
+        }
+        let before = std::mem::take(&mut self.out);
+        write(self);
+        let text = std::mem::replace(&mut self.out, before);
+        if let Some(review) = &mut self.review {
+            review.config.entry(key.to_owned()).or_default().push(text);
+        }
+    }
+
+    fn note_bound(&mut self, name: &str, value: &Expr) {
+        if matches!(
+            name,
+            "max_steps" | "timeout" | "thinking" | "effort" | "budget"
+        ) {
+            self.note(name, |d| d.expr(value));
+        }
+    }
+
     fn arg(&mut self, arg: &Arg) {
+        if let Some(name) = &arg.name {
+            self.note_bound(&name.name, &arg.value);
+        }
         self.node("arg", |d| {
             d.opt(arg.name.as_ref(), Self::name_ref);
             d.expr(&arg.value);
@@ -923,11 +957,22 @@ impl Dump {
 
     fn field_init(&mut self, field: &FieldInit) {
         match field {
-            FieldInit::Field { name, value } => self.node("field", |d| {
-                d.name(name);
-                d.expr(value);
-            }),
-            FieldInit::Shorthand(name) => self.node("shorthand", |d| d.name(name)),
+            FieldInit::Field { name, value } => {
+                self.note_bound(&name.name, value);
+                self.node("field", |d| {
+                    d.name(name);
+                    d.expr(value);
+                });
+            }
+            FieldInit::Shorthand(name) => {
+                if matches!(
+                    name.name.as_str(),
+                    "max_steps" | "timeout" | "thinking" | "effort" | "budget"
+                ) {
+                    self.note(&name.name, |d| d.name(name));
+                }
+                self.node("shorthand", |d| d.name(name));
+            }
             FieldInit::Spread(expr) => self.node("spread", |d| d.expr(expr)),
         }
     }
@@ -1016,11 +1061,19 @@ impl Dump {
                 callee,
                 type_args,
                 args,
-            } => self.node("call", |d| {
-                d.expr(callee);
-                d.seq(type_args, Self::ty);
-                d.seq(args, Self::arg);
-            }),
+            } => {
+                let call = |d: &mut Self| {
+                    d.node("call", |d| {
+                        d.expr(callee);
+                        d.seq(type_args, Self::ty);
+                        d.seq(args, Self::arg);
+                    });
+                };
+                if reaches_network(callee) {
+                    self.note("network calls", call);
+                }
+                call(self);
+            }
             ExprKind::Member {
                 object,
                 name,
@@ -1090,11 +1143,14 @@ impl Dump {
                 duration,
                 body,
                 else_,
-            } => self.node("with-timeout", |d| {
-                d.expr(duration);
-                d.block(body);
-                d.opt(else_.as_ref(), Self::block);
-            }),
+            } => {
+                self.note("timeout", |d| d.expr(duration));
+                self.node("with-timeout", |d| {
+                    d.expr(duration);
+                    d.block(body);
+                    d.opt(else_.as_ref(), Self::block);
+                });
+            }
             ExprKind::With { config, body } => self.node("with", |d| {
                 d.config(config);
                 d.block(body);

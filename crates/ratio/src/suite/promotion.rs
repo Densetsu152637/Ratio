@@ -39,7 +39,7 @@ impl fmt::Display for PromotionRefusal {
             Self::Uncovered(parts) => {
                 formatter.write_str(
                     "a host or owner decision is needed: \
-                     the behavioral diff does not cover a change to ",
+                     the behavioral diff does not cover: ",
                 )?;
                 for (index, part) in parts.iter().enumerate() {
                     if index != 0 {

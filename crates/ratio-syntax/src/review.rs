@@ -10,18 +10,17 @@ use std::collections::BTreeMap;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Shown {
     Instructions,
-    Budgets,
     Prompts,
 }
 
 impl Shown {
     /// The group that shows the configuration field, if one shows it in full. A field that is
-    /// not here, a new one included, is shown by no group.
+    /// not here, a new one included, is listed whether or not a group also reports it: so is
+    /// every field that says what a program may do or spend.
     #[must_use]
     pub fn of_field(field: &str) -> Option<Self> {
         match field {
-            "system" | "system_append" | crate::policy::FIELD => Some(Self::Instructions),
-            "budget" | "thinking" => Some(Self::Budgets),
+            "system" | "system_append" => Some(Self::Instructions),
             _ => None,
         }
     }

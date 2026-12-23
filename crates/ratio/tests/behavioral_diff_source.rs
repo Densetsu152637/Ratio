@@ -176,6 +176,150 @@ fn a_configuration_keeps_its_number_after_a_nested_one() {
     assert!(!added.contains("configuration "), "{added}");
 }
 
+/// The parts the change lists, as the review and the refusal name them.
+fn listed(before: &str, after: &str) -> Vec<String> {
+    let diff = diff(before, after);
+    diff.uncovered.iter().map(ToString::to_string).collect()
+}
+
+fn assert_names(before: &str, after: &str, expected: &str) {
+    let names = listed(before, after);
+    assert!(
+        names.iter().any(|name| name == expected),
+        "{expected} is not in {names:?}"
+    );
+}
+
+fn run(config: &str) -> String {
+    format!("harness run() -> Int with {{ context: main, {config} }} {{ 1 }}\n")
+}
+
+#[test]
+fn a_raised_budget_is_named_as_widening() {
+    assert_names(
+        &run("budget: { tokens: 100 }"),
+        &run("budget: { tokens: 200 }"),
+        "widening: configuration `budget` of main.ratio::run",
+    );
+}
+
+#[test]
+fn raised_thinking_is_named_as_widening() {
+    assert_names(
+        &run("thinking: { budget_tokens: 64 }"),
+        &run("thinking: { budget_tokens: 512 }"),
+        "widening: configuration `thinking` of main.ratio::run",
+    );
+}
+
+#[test]
+fn a_raised_section_cap_is_named_as_widening() {
+    let entry = |cap: u32| {
+        format!(
+            "@task\npub harness task(task: TaskInput) -> Report\n  with {{ context: main }}\n  \
+             context {{ manifest; memories <= {cap}; turn }}\n{{\n  \
+             context.append_task(context.main(), task)\n  {{ text: \"a\", ok: true }}\n}}\n"
+        )
+    };
+    assert_names(
+        &entry(100),
+        &entry(200),
+        "widening: configuration `sections` of main.ratio::task",
+    );
+}
+
+#[test]
+fn a_harness_that_gains_a_tool_the_package_uses_is_named_as_widening() {
+    let package = |second: &str| {
+        format!(
+            "harness a() -> Int with {{ tools: [read_file] }} {{ 1 }}\n\
+             harness b() -> Int with {{ {second} }} {{ 1 }}\n"
+        )
+    };
+    assert_names(
+        &package("tools: []"),
+        &package("tools: [read_file]"),
+        "widening: configuration `tools` of main.ratio::b",
+    );
+}
+
+#[test]
+fn a_new_use_of_a_used_effect_in_a_prompt_section_is_listed() {
+    let package = |section: &str| {
+        format!(
+            "fn read() -> Untrusted<Str> {{ tools.read_file(\"a\").text }}\n\
+             prompt rules() {{\n  instruct \"Read.\"\n  data {section} as \"file\"\n}}\n"
+        )
+    };
+    assert_names(
+        &package("\"b\""),
+        &package("tools.read_file(\"b\").text"),
+        "may widen: main.ratio::rules",
+    );
+}
+
+#[test]
+fn a_type_argument_is_not_hidden_beside_another_change() {
+    let package = |of: &str, text: &str| {
+        format!(
+            "type A = {{ a: Str }}\ntype B = {{ b: Str }}\n\
+             prompt ask() {{ instruct \"Ask.\" }}\n\
+             prompt rules() {{\n  instruct \"{text}\"\n  \
+             data model.generate_as::<{of}>(ask()) as \"answer\"\n}}\n"
+        )
+    };
+    assert_names(
+        &package("A", "Read."),
+        &package("B", "Read it."),
+        "may widen: main.ratio::rules",
+    );
+}
+
+#[test]
+fn bounds_outside_a_configuration_are_named() {
+    let package = |body: &str| format!("fn work() -> () {{\n  {body}\n}}\n");
+    assert_names(
+        &package("with timeout 1s { () }"),
+        &package("with timeout 2s { () }"),
+        "widening: `timeout` of main.ratio::work",
+    );
+    assert_names(
+        &package("let _ = web.search(\"a\")"),
+        &package("let _ = web.search(\"b\")"),
+        "widening: network calls of main.ratio::work",
+    );
+}
+
+/// A version whose one module belongs to a package the groups do not cover.
+fn with_dependency(source: &str) -> Program {
+    let (mut program, _) = parsed("").unwrap();
+    let mut module = parsed(source).unwrap().0.sources.remove(0);
+    module.package = "user:dep".to_owned();
+    program.sources.push(module);
+    program
+}
+
+#[test]
+fn a_changed_dependency_names_the_package_and_the_parts() {
+    let summary = HarnessCheck {
+        clean: true,
+        ..HarnessCheck::default()
+    };
+    let before = with_dependency(&run("budget: { tokens: 100 }"));
+    let after = with_dependency(&run("budget: { tokens: 200 }"));
+    let version = |program| Version {
+        program,
+        package: 0,
+        summary: &summary,
+    };
+    let diff = behavioral_diff(version(&before), version(&after)).unwrap();
+    let names: Vec<_> = diff.uncovered.iter().map(ToString::to_string).collect();
+    assert_eq!(
+        names,
+        ["widening: configuration `budget` of user:dep main.ratio::run"]
+    );
+}
+
 /// A version that holds only parsed source, so that no group shows anything.
 fn parsed(source: &str) -> Option<(Program, String)> {
     let parsed = ratio_syntax::parse(source);

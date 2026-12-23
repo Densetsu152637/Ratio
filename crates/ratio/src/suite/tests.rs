@@ -638,8 +638,8 @@ fn the_gate_refuses_a_change_the_diff_does_not_show() {
         );
         assert_eq!(
             refusal.to_string(),
-            "a host or owner decision is needed: the behavioral diff does not cover a change \
-             to definition of main.ratio::main"
+            "a host or owner decision is needed: the behavioral diff does not cover: \
+             may widen: main.ratio::main"
         );
         let reviewed = evidence.reviewed();
         let (base, candidate) = reviewed.pins;
