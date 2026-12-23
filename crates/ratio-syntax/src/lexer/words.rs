@@ -94,8 +94,9 @@ impl Lexer<'_> {
         // `let none: T = …` annotates a literal pattern, and a name after `var`, `const` or in a
         // closure's parameters declares a variable: those words stay keywords.
         let declares = match self.prev_kind() {
-            Some(TokenKind::Keyword(Keyword::Let | Keyword::Var | Keyword::Const)) => true,
-            Some(TokenKind::Pipe) => true,
+            Some(
+                TokenKind::Keyword(Keyword::Let | Keyword::Var | Keyword::Const) | TokenKind::Pipe,
+            ) => true,
             Some(TokenKind::Comma) => self.closure_params == Some(self.stack.len()),
             _ => false,
         };
