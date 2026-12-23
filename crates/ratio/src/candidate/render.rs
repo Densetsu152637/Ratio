@@ -23,7 +23,7 @@ const NOT_COVERED: &str = concat!(
     "    - what functions, harnesses and tools compute\n",
     "    - new uses of an effect or tool that the package already uses\n",
     "    - constants, tunable defaults and type declarations\n",
-    "    - configuration other than system, system_append, budget and thinking\n",
+    "    - configuration other than system, system_append, sections, budget and thinking\n",
     "    - tests\n",
 );
 
@@ -123,6 +123,12 @@ fn write_diff(out: &mut impl Write, diff: &BehavioralDiff, when_empty: &str) -> 
         write_literal(out, &change.before.text)?;
         writeln!(out, "  After")?;
         write_literal(out, &change.after.text)?;
+    }
+    if !diff.uncovered.is_empty() {
+        writeln!(out, "Changed, and shown by no group above")?;
+        for part in &diff.uncovered {
+            write_literal(out, &part.to_string())?;
+        }
     }
     if diff.is_empty() {
         out.write_str(when_empty)?;
@@ -228,6 +234,7 @@ mod tests {
                 added: Vec::new(),
             }),
             tuning: Vec::new(),
+            uncovered: Vec::new(),
         }
     }
 

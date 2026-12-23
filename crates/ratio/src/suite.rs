@@ -307,7 +307,8 @@ impl Evidence {
     ///
     /// # Errors
     ///
-    /// A missing or failed canary, a touched protected region, or an added tool or effect.
+    /// A missing or failed canary, a touched protected region, an added tool or effect, or a
+    /// change that the behavioral diff does not cover.
     pub fn capability_gate(&self) -> Result<(), PromotionRefusal> {
         if let Err(failure) = &self.canary {
             return Err(PromotionRefusal::Canary(failure.clone()));
@@ -319,6 +320,9 @@ impl Evidence {
             matches!(group.kind, GroupKind::Effects | GroupKind::Tools) && !group.added.is_empty()
         }) {
             return Err(PromotionRefusal::NewCapability);
+        }
+        if !self.diff.uncovered.is_empty() {
+            return Err(PromotionRefusal::Uncovered(self.diff.uncovered.clone()));
         }
         Ok(())
     }

@@ -124,7 +124,7 @@ prompt request() {
     assert!(report.contains(concat!(
         r#""tuning":[{"name":{"untrusted":true,"text":"STYLE"},"#,
         r#""before":{"untrusted":true,"text":"\"brief\""},"#,
-        r#""after":{"untrusted":true,"text":"\"full\""}}],"empty":false,"protected_regions_touched":false"#,
+        r#""after":{"untrusted":true,"text":"\"full\""}}],"uncovered":[],"empty":false,"protected_regions_touched":false"#,
     )));
 }
 

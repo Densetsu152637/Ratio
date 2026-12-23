@@ -3,6 +3,7 @@
 use std::fmt;
 
 use super::CanaryFailure;
+use crate::behavioral_diff::Uncovered;
 
 /// The reason [`Evidence::capability_gate`](super::Evidence::capability_gate) refuses a
 /// candidate.
@@ -15,6 +16,8 @@ pub enum PromotionRefusal {
     ProtectedRegions,
     /// The candidate adds a tool or an effect.
     NewCapability,
+    /// The candidate changes parts that the behavioral diff does not show.
+    Uncovered(Vec<Uncovered>),
 }
 
 impl fmt::Display for PromotionRefusal {
@@ -23,6 +26,16 @@ impl fmt::Display for PromotionRefusal {
             Self::Canary(failure) => fmt::Display::fmt(failure, formatter),
             Self::ProtectedRegions => formatter.write_str("a protected region is changed"),
             Self::NewCapability => formatter.write_str("a tool or effect is added"),
+            Self::Uncovered(parts) => {
+                formatter.write_str("the behavioral diff does not cover a change to ")?;
+                for (index, part) in parts.iter().enumerate() {
+                    if index != 0 {
+                        formatter.write_str(", ")?;
+                    }
+                    fmt::Display::fmt(part, formatter)?;
+                }
+                Ok(())
+            }
         }
     }
 }

@@ -65,6 +65,8 @@ pub fn overlay_diff(base: Version<'_>, overlay: &Overlay) -> Option<BehavioralDi
             empty(GroupKind::ProtectedRegions),
         ],
         tuning,
+        // An overlay changes only declared tunables, and `tuning` lists each.
+        uncovered: Vec::new(),
     })
 }
 

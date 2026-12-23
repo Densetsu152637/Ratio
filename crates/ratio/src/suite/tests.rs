@@ -582,6 +582,54 @@ fn answer_and_steps(source: &str, canary: Option<CanaryEvidence>) -> (String, u1
     )
 }
 
+/// The gate's answer for `candidate` against `base`, with a passing canary.
+fn gate(base: &str, candidate: &str) -> Result<(), PromotionRefusal> {
+    let (base_program, base_summary) = checked(base);
+    let (program, summary) = checked(candidate);
+    let config = spec(InputKind::None, vec![example("held-out", "", "a")]);
+    let lab = EvaluationLab::load(
+        config.hashes,
+        Version {
+            program: &base_program,
+            package: 0,
+            summary: &base_summary,
+        },
+        |_| Ok(config),
+        HostLabServices::new(|_| Some(passing_canary())),
+    )
+    .unwrap();
+    let candidate = LabCandidate {
+        checked: Version {
+            program: &program,
+            package: 0,
+            summary: &summary,
+        },
+        overlay: None,
+        prediction: None,
+    };
+    let binding = EvaluationBinding::new("owner-session".to_owned(), 23, candidate, lab).unwrap();
+    let key = evaluation_key(9);
+    binding
+        .operate("owner-session", &key, &native_request(23))
+        .unwrap();
+    binding
+        .evidence("owner-session", 23, &key)
+        .expect("the host keeps the evidence")
+        .capability_gate()
+}
+
+#[test]
+fn the_gate_refuses_a_change_the_diff_does_not_show() {
+    const BASE: &str = "fn main() -> Str { \"a\" }";
+    assert_eq!(gate(BASE, BASE), Ok(()));
+    let refusal = gate(BASE, "fn main() -> Str { \"b\" }").unwrap_err();
+    assert!(matches!(refusal, PromotionRefusal::Uncovered(_)), "{refusal}");
+    assert_eq!(
+        refusal.to_string(),
+        "the behavioral diff does not cover a change to definition of main.ratio::main"
+    );
+}
+
 #[test]
 fn a_small_step_difference_does_not_change_the_answer() {
     let (short, short_steps) =

@@ -1,6 +1,8 @@
 //! Behavioral diff through the checked and lowered library path.
 
-use ratio::behavioral_diff::{GroupKind, Version, behavioral_diff, overlay_diff};
+use ratio::behavioral_diff::{
+    BehavioralDiff, GroupKind, UncoveredPart, Version, behavioral_diff, overlay_diff,
+};
 use ratio::checker::HarnessCheck;
 use ratio::ir::Program;
 use ratio::overlay::Overlay;
@@ -95,7 +97,7 @@ fn review_ignores_whitespace() {
     let base = compile(SOURCE);
     let spaced = compile(&format!("\n {SOURCE}\n"));
     let diff = behavioral_diff(version(&base), version(&spaced)).unwrap();
-    assert!(diff.is_empty());
+    assert!(diff.is_empty(), "{diff:?}");
     assert_eq!(diff.groups[0].kind, GroupKind::InstructionText);
 }
 
@@ -161,7 +163,8 @@ fn a_change_to_system_append_is_an_instruction_change() {
 }
 
 /// Every configuration field with two configurations that differ in it, and the group that
-/// reports the difference. `None` lists the field as one the diff does not cover.
+/// reports the difference. `None` lists the field as one no group covers, which the diff then
+/// lists as uncovered.
 const CONFIGURATION: [(&str, &str, &str, Option<GroupKind>); 16] = [
     ("model", r#"model: "first""#, r#"model: "second""#, None),
     ("effort", "effort: low", "effort: high", None),
@@ -279,20 +282,127 @@ fn every_configuration_field_is_covered_or_listed_as_not_covered() {
                 assert!(!group.removed.is_empty(), "{name}: {diff:?}");
                 assert!(!group.added.is_empty(), "{name}: {diff:?}");
             }
-            None => assert!(diff.is_empty(), "{name} is covered: {diff:?}"),
+            None => assert!(
+                diff.groups
+                    .iter()
+                    .all(|group| group.removed.is_empty() && group.added.is_empty()),
+                "{name} is covered: {diff:?}"
+            ),
         }
+        let fields = uncovered_fields(&diff);
+        let covered = matches!(name, "system" | "system_append" | "budget" | "thinking");
+        assert_eq!(fields.contains(&name), !covered, "{name}: {diff:?}");
     }
+}
 
-    let entry = |sections: &str| {
-        compile(&format!(
-            "@task\npub harness task(task: TaskInput) -> Report\n  with {{ context: main }}\n  \
-             context {{ {sections} }}\n{{\n  context.append_task(context.main(), task)\n  \
-             {{ text: \"appended\", ok: true }}\n}}\n"
-        ))
-    };
-    let (before, after) = (entry("manifest; pins; turn"), entry("manifest; turn"));
+fn uncovered_fields(diff: &BehavioralDiff) -> Vec<&str> {
+    diff.uncovered
+        .iter()
+        .filter_map(|part| match &part.part {
+            UncoveredPart::Configuration(field) => Some(field.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// An entry with this section policy, or with none.
+fn entry(policy: &str) -> (Program, HarnessCheck) {
+    compile(&format!(
+        "@task\npub harness task(task: TaskInput) -> Report\n  with {{ context: main }}\n  \
+         {policy}\n{{\n  context.append_task(context.main(), task)\n  \
+         {{ text: \"appended\", ok: true }}\n}}\n"
+    ))
+}
+
+#[test]
+fn a_change_to_the_section_policy_alone_is_shown() {
+    let none = entry("");
+    let short = entry("context { manifest; turn }");
+    let pins = entry("context { manifest; pins; turn }");
+    let capped = entry("context { manifest; memories <= 100; turn }");
+    let recapped = entry("context { manifest; memories <= 200; turn }");
+    for (before, after) in [
+        (&none, &short),
+        (&short, &pins),
+        (&pins, &short),
+        (&short, &none),
+        (&capped, &recapped),
+    ] {
+        let diff = behavioral_diff(version(before), version(after)).unwrap();
+        let group = &diff.groups[0];
+        assert!(diff.instruction_text_changed(), "{diff:?}");
+        assert!(
+            group
+                .removed
+                .iter()
+                .chain(&group.added)
+                .all(|text| text.text.contains("sections")),
+            "{diff:?}"
+        );
+        assert!(diff.uncovered.is_empty(), "{diff:?}");
+    }
+}
+
+/// The parts `after` changes and no group shows, as the refusal names them.
+fn uncovered(before: &str, after: &str) -> Vec<String> {
+    let (before, after) = (compile(before), compile(after));
     let diff = behavioral_diff(version(&before), version(&after)).unwrap();
-    assert!(diff.is_empty(), "sections is covered: {diff:?}");
+    diff.uncovered.iter().map(ToString::to_string).collect()
+}
+
+#[test]
+fn a_change_no_group_shows_is_listed() {
+    const BASE: &str = r#"
+const LIMIT: Int = 1
+prompt rules() { instruct "Be brief." }
+fn helper() -> Int { LIMIT }
+harness run() -> Int with { model: "first" } { helper() }
+"#;
+    for (old, new, expected) in [
+        (
+            "fn helper() -> Int { LIMIT }",
+            "fn helper() -> Int { LIMIT + 1 }",
+            "definition of main.ratio::helper",
+        ),
+        (
+            "LIMIT: Int = 1",
+            "LIMIT: Int = 2",
+            "definition of main.ratio::LIMIT",
+        ),
+        (
+            r#"model: "first""#,
+            r#"model: "second""#,
+            "configuration `model` of main.ratio::run",
+        ),
+        (
+            "harness run()",
+            "fn extra() -> Int { 2 }\nharness run()",
+            "definition of main.ratio::extra",
+        ),
+    ] {
+        assert_eq!(uncovered(BASE, &BASE.replace(old, new)), [expected]);
+    }
+    let prompt = BASE.replace("Be brief.", "Explain each step.");
+    assert!(uncovered(BASE, &prompt).is_empty());
+}
+
+#[test]
+fn a_covered_field_moved_between_configurations_is_not_hidden() {
+    let source = |first: &str, second: &str| {
+        format!(
+            "prompt short_rules() {{ system \"Be brief.\" }}\n\
+             fn one() -> Int {{ 1 }}\n\
+             harness run() -> Int {{\n  let a = with {{ {first} }} {{ one() }}\n  \
+             let b = with {{ {second} }} {{ one() }}\n  a + b\n}}\n"
+        )
+    };
+    let field = "system: short_rules()";
+    let (before, after) = (
+        compile(&source(field, "title: \"a\"")),
+        compile(&source("", &format!("title: \"a\", {field}"))),
+    );
+    let diff = behavioral_diff(version(&before), version(&after)).unwrap();
+    assert!(!diff.is_empty(), "{diff:?}");
 }
 
 const TUNED: &str = r#"

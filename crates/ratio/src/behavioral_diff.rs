@@ -2,17 +2,21 @@
 //!
 //! The six groups always appear in display order. The report describes static IR and
 //! check-summary changes. Clients should render every `UntrustedText` literally.
+//! The groups do not show every change; [`BehavioralDiff::uncovered`] lists the parts that
+//! changed and that no group shows.
 //! The protected-regions group is diagnostic data. Promotion still applies its own
 //! policy checks before storing or running an approved version.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ratio_check::HarnessCheck;
 use ratio_ir::Program;
-use ratio_ir::canon::{ItemFragments, behavior_snapshot};
+use ratio_ir::canon::{ItemFragments, Residual, behavior_snapshot};
 
 mod overlay;
+mod uncovered;
 pub use overlay::{TuningChange, overlay_diff};
+pub use uncovered::{Uncovered, UncoveredPart};
 
 /// The checked IR and report for the same package version.
 #[derive(Clone, Copy)]
@@ -70,6 +74,9 @@ pub struct Group {
 pub struct BehavioralDiff {
     pub groups: [Group; 6],
     pub tuning: Vec<TuningChange>,
+    /// The changed parts that neither the groups nor `tuning` show. A change is safe to judge
+    /// from this diff only when this is empty.
+    pub uncovered: Vec<Uncovered>,
 }
 
 impl BehavioralDiff {
@@ -77,6 +84,7 @@ impl BehavioralDiff {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.tuning.is_empty()
+            && self.uncovered.is_empty()
             && self
                 .groups
                 .iter()
@@ -138,6 +146,7 @@ pub fn behavioral_diff(before: Version<'_>, after: Version<'_>) -> Option<Behavi
             ),
         ],
         tuning: Vec::new(),
+        uncovered: uncovered::compare(before, after, &old.residual, &new.residual),
     })
 }
 
