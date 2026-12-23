@@ -151,6 +151,10 @@ impl Structured {
 /// What an admission reads from a model's card, with the decoding capabilities a structured
 /// request is checked against (slice D).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent capabilities of one backend"
+)]
 pub struct Card {
     /// The most output tokens the model gives.
     pub max_output: Option<u64>,

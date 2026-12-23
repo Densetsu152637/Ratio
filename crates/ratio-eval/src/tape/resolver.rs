@@ -179,7 +179,6 @@ mod tests {
             secret: false,
             tools: None,
             thinking_cap: None,
-            loop_watch: None,
             ratio_tools: Vec::new(),
         };
         let operation = Operation {
