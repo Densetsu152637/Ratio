@@ -308,7 +308,9 @@ impl Evidence {
     /// # Errors
     ///
     /// A missing or failed canary, a touched protected region, an added tool or effect, or a
-    /// change that the behavioral diff does not cover.
+    /// change that the behavioral diff does not cover. The last one,
+    /// [`PromotionRefusal::Uncovered`], asks for a decision:
+    /// [`capability_gate_accepting`](Self::capability_gate_accepting) takes it.
     pub fn capability_gate(&self) -> Result<(), PromotionRefusal> {
         if let Err(failure) = &self.canary {
             return Err(PromotionRefusal::Canary(failure.clone()));
@@ -325,5 +327,22 @@ impl Evidence {
             return Err(PromotionRefusal::Uncovered(self.diff.uncovered.clone()));
         }
         Ok(())
+    }
+
+    /// The gate after the host or its owner read the source of the parts that
+    /// [`PromotionRefusal::Uncovered`] names and accepted them. `reviewed` is the baseline and
+    /// candidate they read, as [`pins`](Self::pins) gives them; a decision holds for that
+    /// change on that base only. Call it only for a decision that was really taken, never for
+    /// the proposer's own. It waives no other refusal.
+    ///
+    /// # Errors
+    ///
+    /// As [`capability_gate`](Self::capability_gate); an uncovered change stays refused when
+    /// `reviewed` is not the pair that was evaluated.
+    pub fn capability_gate_accepting(&self, reviewed: (Pin, Pin)) -> Result<(), PromotionRefusal> {
+        match self.capability_gate() {
+            Err(PromotionRefusal::Uncovered(_)) if reviewed == self.pins() => Ok(()),
+            result => result,
+        }
     }
 }

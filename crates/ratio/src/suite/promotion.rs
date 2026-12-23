@@ -16,7 +16,8 @@ pub enum PromotionRefusal {
     ProtectedRegions,
     /// The candidate adds a tool or an effect.
     NewCapability,
-    /// The candidate changes parts that the behavioral diff does not show.
+    /// The candidate changes parts that the behavioral diff does not show, so the host or its
+    /// owner has to decide from the source.
     Uncovered(Vec<Uncovered>),
 }
 
@@ -27,7 +28,10 @@ impl fmt::Display for PromotionRefusal {
             Self::ProtectedRegions => formatter.write_str("a protected region is changed"),
             Self::NewCapability => formatter.write_str("a tool or effect is added"),
             Self::Uncovered(parts) => {
-                formatter.write_str("the behavioral diff does not cover a change to ")?;
+                formatter.write_str(
+                    "a host or owner decision is needed: \
+                     the behavioral diff does not cover a change to ",
+                )?;
                 for (index, part) in parts.iter().enumerate() {
                     if index != 0 {
                         formatter.write_str(", ")?;

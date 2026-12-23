@@ -17,10 +17,11 @@ use crate::{
 
 use super::{
     BuiltinCanary, CanaryEvidence, CanaryFailure, CanaryFixtureOutcome, CanaryRun, CaseVisibility,
-    DeterministicGrader, EvaluationBinding, EvaluationLab, HostLabServices, InputKind, JudgePrompt,
-    JudgeRequest, LabCandidate, LabCase, LabConfig, LabEntry, LabError, LabOverlay, LabRun,
-    LabServices, LabSpec, LabVersions, Prediction, PromotionRefusal, REQUIRED_CANARY_FIXTURES,
-    ReplayError, Side, SuiteHashes, check_canary, evaluate, evaluate_cancellable,
+    DeterministicGrader, EvaluationBinding, EvaluationLab, Evidence, HostLabServices, InputKind,
+    JudgePrompt, JudgeRequest, LabCandidate, LabCase, LabConfig, LabEntry, LabError, LabOverlay,
+    LabRun, LabServices, LabSpec, LabVersions, Prediction, PromotionRefusal,
+    REQUIRED_CANARY_FIXTURES, ReplayError, Side, SuiteHashes, check_canary, evaluate,
+    evaluate_cancellable,
 };
 
 const TUNED: &str = r#"
@@ -582,8 +583,13 @@ fn answer_and_steps(source: &str, canary: Option<CanaryEvidence>) -> (String, u1
     )
 }
 
-/// The gate's answer for `candidate` against `base`, with a passing canary.
-fn gate(base: &str, candidate: &str) -> Result<(), PromotionRefusal> {
+/// What `decide` makes of the evidence for `candidate` against `base`.
+fn gate<R>(
+    base: &str,
+    candidate: &str,
+    canary: Option<CanaryEvidence>,
+    decide: impl FnOnce(&Evidence) -> R,
+) -> R {
     let (base_program, base_summary) = checked(base);
     let (program, summary) = checked(candidate);
     let config = spec(InputKind::None, vec![example("held-out", "", "a")]);
@@ -595,7 +601,7 @@ fn gate(base: &str, candidate: &str) -> Result<(), PromotionRefusal> {
             summary: &base_summary,
         },
         |_| Ok(config),
-        HostLabServices::new(|_| Some(passing_canary())),
+        HostLabServices::new(move |_| canary.clone()),
     )
     .unwrap();
     let candidate = LabCandidate {
@@ -612,25 +618,49 @@ fn gate(base: &str, candidate: &str) -> Result<(), PromotionRefusal> {
     binding
         .operate("owner-session", &key, &native_request(23))
         .unwrap();
-    binding
+    let evidence = binding
         .evidence("owner-session", 23, &key)
-        .expect("the host keeps the evidence")
-        .capability_gate()
+        .expect("the host keeps the evidence");
+    decide(&evidence)
 }
 
 #[test]
 fn the_gate_refuses_a_change_the_diff_does_not_show() {
     const BASE: &str = "fn main() -> Str { \"a\" }";
-    assert_eq!(gate(BASE, BASE), Ok(()));
-    let refusal = gate(BASE, "fn main() -> Str { \"b\" }").unwrap_err();
-    assert!(
-        matches!(refusal, PromotionRefusal::Uncovered(_)),
-        "{refusal}"
-    );
-    assert_eq!(
-        refusal.to_string(),
-        "the behavioral diff does not cover a change to definition of main.ratio::main"
-    );
+    const CHANGED: &str = "fn main() -> Str { \"b\" }";
+    let strict = |evidence: &Evidence| evidence.capability_gate();
+    assert_eq!(gate(BASE, BASE, Some(passing_canary()), strict), Ok(()));
+    gate(BASE, CHANGED, Some(passing_canary()), |evidence| {
+        let refusal = evidence.capability_gate().unwrap_err();
+        assert!(
+            matches!(refusal, PromotionRefusal::Uncovered(_)),
+            "{refusal}"
+        );
+        assert_eq!(
+            refusal.to_string(),
+            "a host or owner decision is needed: the behavioral diff does not cover a change \
+             to definition of main.ratio::main"
+        );
+        let (base, candidate) = evidence.pins();
+        assert_eq!(
+            evidence.capability_gate_accepting((base, candidate)),
+            Ok(())
+        );
+        for other in [(base, base), (candidate, candidate)] {
+            assert_eq!(
+                evidence.capability_gate_accepting(other),
+                Err(refusal.clone())
+            );
+        }
+    });
+    // A decision waives no other refusal.
+    gate(BASE, CHANGED, None, |evidence| {
+        let refusal = evidence.capability_gate_accepting(evidence.pins());
+        assert!(
+            matches!(refusal, Err(PromotionRefusal::Canary(_))),
+            "{refusal:?}"
+        );
+    });
 }
 
 #[test]
