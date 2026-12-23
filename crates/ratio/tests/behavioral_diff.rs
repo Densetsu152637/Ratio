@@ -290,8 +290,9 @@ fn every_configuration_field_is_covered_or_listed_as_not_covered() {
             ),
         }
         let fields = uncovered_fields(&diff);
-        let covered = matches!(name, "system" | "system_append" | "budget" | "thinking");
-        assert_eq!(fields.contains(&name), !covered, "{name}: {diff:?}");
+        // Every change needs a decision, shown or not: what says how far a program may go, and
+        // a prompt given by a call.
+        assert!(fields.contains(&name), "{name}: {diff:?}");
     }
 }
 
@@ -339,7 +340,12 @@ fn a_change_to_the_section_policy_alone_is_shown() {
                 .all(|text| text.text.contains("sections")),
             "{diff:?}"
         );
-        assert!(diff.uncovered.is_empty(), "{diff:?}");
+        // The policy caps what memories may take, so it is listed as well as shown.
+        let listed: Vec<_> = diff.uncovered.iter().map(ToString::to_string).collect();
+        assert_eq!(
+            listed,
+            ["widening: configuration `sections` of main.ratio::task"]
+        );
     }
 }
 
@@ -362,22 +368,22 @@ harness run() -> Int with { model: "first" } { helper() }
         (
             "fn helper() -> Int { LIMIT }",
             "fn helper() -> Int { LIMIT + 1 }",
-            "definition of main.ratio::helper",
+            "may widen: main.ratio::helper",
         ),
         (
             "LIMIT: Int = 1",
             "LIMIT: Int = 2",
-            "definition of main.ratio::LIMIT",
+            "may widen: main.ratio::LIMIT",
         ),
         (
             r#"model: "first""#,
             r#"model: "second""#,
-            "configuration `model` of main.ratio::run",
+            "widening: configuration `model` of main.ratio::run",
         ),
         (
             "harness run()",
             "fn extra() -> Int { 2 }\nharness run()",
-            "definition of main.ratio::extra",
+            "may widen: main.ratio::extra",
         ),
     ] {
         assert_eq!(uncovered(BASE, &BASE.replace(old, new)), [expected]);

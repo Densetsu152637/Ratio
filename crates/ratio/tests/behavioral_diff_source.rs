@@ -277,16 +277,16 @@ fn a_type_argument_is_not_hidden_beside_another_change() {
 
 #[test]
 fn bounds_outside_a_configuration_are_named() {
-    let package = |body: &str| format!("fn work() -> () {{\n  {body}\n}}\n");
+    let package = |body: &str| format!("harness run() -> Int {{\n  {body}\n}}\n");
     assert_names(
-        &package("with timeout 1s { () }"),
-        &package("with timeout 2s { () }"),
-        "widening: `timeout` of main.ratio::work",
+        &package("with timeout 1s { 1 }"),
+        &package("with timeout 2s { 1 }"),
+        "widening: `timeout` of main.ratio::run",
     );
     assert_names(
-        &package("let _ = web.search(\"a\")"),
-        &package("let _ = web.search(\"b\")"),
-        "widening: network calls of main.ratio::work",
+        &package("let _ = tools.web_search(\"a\")\n  1"),
+        &package("let _ = tools.web_search(\"b\")\n  1"),
+        "widening: network calls of main.ratio::run",
     );
 }
 
@@ -294,7 +294,7 @@ fn bounds_outside_a_configuration_are_named() {
 fn with_dependency(source: &str) -> Program {
     let (mut program, _) = parsed("").unwrap();
     let mut module = parsed(source).unwrap().0.sources.remove(0);
-    module.package = "user:dep".to_owned();
+    "user:dep".clone_into(&mut module.package);
     program.sources.push(module);
     program
 }

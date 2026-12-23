@@ -36,12 +36,12 @@ const PATCH_REVIEW: &str = concat!(
     "  The candidate keeps no comments except documentation.\n",
     "Behavioral diff\n",
     "Changed, and shown by no group above\n",
-    "    | definition of main.ratio::work\n",
+    "    | may widen: main.ratio::work\n",
     "  Not covered by this diff, so read the source above:\n",
     "    - what functions, harnesses and tools compute\n",
     "    - new uses of an effect or tool that the package already uses\n",
     "    - constants, tunable defaults and type declarations\n",
-    "    - configuration other than system, system_append, sections, budget and thinking\n",
+    "    - configuration other than system and system_append\n",
     "    - tests\n",
     "\nHypothesis (untrusted)\n",
     "    | **kept as plain text**\n",
@@ -62,12 +62,12 @@ const TOOL_REVIEW: &str = concat!(
     "  Added\n",
     "    | ratio__candidate_tool__label\n",
     "Changed, and shown by no group above\n",
-    "    | definition of main.ratio::label\n",
+    "    | may widen: main.ratio::label\n",
     "  Not covered by this diff, so read the source above:\n",
     "    - what functions, harnesses and tools compute\n",
     "    - new uses of an effect or tool that the package already uses\n",
     "    - constants, tunable defaults and type declarations\n",
-    "    - configuration other than system, system_append, sections, budget and thinking\n",
+    "    - configuration other than system and system_append\n",
     "    - tests\n",
     "\nHypothesis (untrusted)\n",
     "    | The proposed tool may help complete the task.\n",
@@ -83,15 +83,20 @@ fn review_head(base: [u8; 32]) -> String {
     )
 }
 
-/// The expected review with the candidate's source hash in its place under the base hash.
+/// The expected review with the source hashes in their place under the base closure hash.
 fn with_source_hash(expected: &str, candidate: &ratio::candidate::Candidate) -> String {
-    let hash = ratio::checker::hex(&candidate.source_hash().unwrap());
+    let hex = |hash: [u8; 32]| ratio::checker::hex(&hash);
+    let mut hashes = String::new();
+    if let Some(base) = candidate.base_source_hash() {
+        hashes = format!("Base source hash\n  {}\n", hex(base));
+    }
+    let hash = hex(candidate.source_hash().unwrap());
     let next = expected
         .match_indices('\n')
         .nth(3)
         .map_or(0, |(end, _)| end + 1);
     format!(
-        "{}Candidate source hash\n  {hash}\n{}",
+        "{}{hashes}Candidate source hash\n  {hash}\n{}",
         &expected[..next],
         &expected[next..]
     )

@@ -216,11 +216,14 @@ fn item_name(kind: &ItemKind, big: bool) -> String {
     name.name.clone()
 }
 
-/// Whether the callee is a function of a built-in module that reaches the network.
+/// Whether the callee is a built-in tool that reaches the network.
 fn reaches_network(callee: &Expr) -> bool {
-    matches!(&callee.kind, ExprKind::Member { object, .. }
-        if matches!(&object.kind, ExprKind::Name(name)
-            if matches!(name.name.as_str(), "web" | "mcp" | "browser" | "media")))
+    matches!(&callee.kind, ExprKind::Member { object, name, .. }
+        if matches!(&object.kind, ExprKind::Name(object) if object.name == "tools")
+            && (name.name == "install_extension"
+                || ["web_", "mcp_", "browser_", "media_"]
+                    .iter()
+                    .any(|prefix| name.name.starts_with(prefix))))
 }
 
 /// Whether the canonical form of a behavioral diff writes the whole expression: it holds no
