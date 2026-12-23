@@ -6,7 +6,11 @@ on:
   merge_group:
     types: [checks_requested]
   push:
-    branches: [main, experimental, 'release/**', 'train/**']
+    # Merge-train branches only: nothing runs on a push to main, experimental or a release branch.
+    branches: ['train/**']
+  # The nightly run on the default branch fills the caches pull requests read.
+  schedule:
+    - cron: "23 3 * * *"
 
 permissions:
   contents: read
@@ -85,7 +89,10 @@ jobs:
       # The affected-packages script's tests, as changed by this pull request, and its guard that
       # every source read across a package boundary is covered by a rule.
       - name: Test the affected-packages script
-        run: bash scripts/ci/test-affected.sh
+        run: |
+          bash scripts/ci/test-affected.sh
+          bash scripts/ci/test-ci-os-status.sh
+          bash scripts/ci/test-stable-markers.sh
       - name: Documentation only, on a green base?
         id: decide
         if: ${{ steps.classify.outputs.scope == 'existing' }}
@@ -518,33 +525,3 @@ jobs:
             export FAMILIES=rust
           fi
           bash scripts/ci/gate-any-os.sh
-
-  # Per-platform stability markers (scripts/ci/stable-markers.sh): after a push to experimental
-  # (never a pull request, a fork or a self-hosted runner), the lightweight tag
-  # `experimental-stable-<os>` moves to this commit for each OS (windows, linux, macos) whose legs
-  # all passed; an OS that failed or did not run keeps its tag on the last commit that passed. The
-  # run summary tabulates it. Only this job holds `contents: write`; it runs on a GitHub-hosted
-  # runner and cannot fail the run (continue-on-error): a tag ruleset that refuses the move shows as
-  # an error annotation. (The release tag rulesets cover `v*` only.)
-  stable-markers:
-    name: stable-markers
-    needs: [gate]
-    if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/experimental' && !github.event.repository.fork }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    continue-on-error: true
-    permissions:
-      contents: write
-      actions: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Move the markers of the platforms that passed
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          RUN_ID: ${{ github.run_id }}
-          SHA: ${{ github.sha }}
-          SELF: stable-markers
-        run: bash scripts/ci/stable-markers.sh
