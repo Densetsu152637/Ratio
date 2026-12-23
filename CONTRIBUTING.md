@@ -21,7 +21,7 @@ what changed at the top of `spec/README.md`.
 
 ## Checks
 
-CI (`.github/workflows/ci.yml`) runs on every pull request and on pushes to `main` and `experimental`:
+CI (`.github/workflows/ci.yml`) runs on every pull request and nightly, not on pushes:
 
 | Job | What it runs |
 | --- | --- |
@@ -34,9 +34,9 @@ CI (`.github/workflows/ci.yml`) runs on every pull request and on pushes to `mai
 | `CI gate` | Passes when every job above passed (on a pull request into `experimental`, `rust` needs one green OS leg), or was skipped by the documentation fast path or because no Rust package is affected |
 
 **One OS leg suffices on a pull request into `experimental`.** The experimental line iterates
-faster; merging `experimental` into `main`, a pull request into `main`, pushes and the merge group
-need every leg (Linux, Windows, macOS) of `rust` green, and `release.yml` needs `main`'s push run to
-have succeeded, so a release tag always has a fully green run behind it. `needs:` would wait for a
+faster; merging `experimental` into `main`, a pull request into `main`, and the merge group
+need every leg (Linux, Windows, macOS) of `rust` green, and `release.yml` needs the release pull request's run
+to have passed on all three, so a release tag always has a fully green run behind it. `needs:` would wait for a
 stuck macOS runner, so two gate jobs exist, exclusive by their `if:`: `CI gate` (`gate`; needs every
 job; skipped on a pull request into `experimental`) and `CI gate (experimental)` (`gate-any-os`; the
 reverse). The names differ on purpose: GitHub counts a skipped job as success, so a skipped twin
@@ -50,8 +50,8 @@ succeeds, without waiting for the others, which keep running and report as infor
 when every leg finished and none succeeded; the job's 130-minute timeout bounds the wait. `scripts/ci/test-gate-any-os.sh` tests the
 judgement offline.
 
-**Stability markers.** After a push to `experimental` (never a pull request, a fork or a
-self-hosted runner), the `stable-markers` job runs `scripts/ci/stable-markers.sh`. For each OS
+**Stability markers.** After a push to `experimental`, on the proof of its release pull request's CI run, (never a pull request, a fork or a
+self-hosted runner), `.github/workflows/stable-markers.yml` runs `scripts/ci/stable-markers.sh`. For each OS
 (`windows`, `linux`, `macos`) whose legs all passed for that commit it moves the lightweight tag
 `experimental-stable-<os>` to it (a forced `PATCH` of `git/refs/tags/...`; a `POST` when missing), only
 forward (the commit the marker holds must be an ancestor of the new one, so rerunning an old run
@@ -103,7 +103,7 @@ Four things keep CI time down without lowering what a merge needs to pass.
   reads the repository root); add the path to `EXTRA_READERS`, or the package to `ALWAYS_RUN`. On a
   pull request `changes` runs the script from the base commit, not the change's own copy, so a
   change cannot alter its own classification; a base without the script, any error, an empty diff,
-  and every event that is not a pull request (a push to `main`, a merge group, a manual run) run
+  and every event that is not a pull request (the nightly run, a merge group, a manual run) run
   everything.
 - **Compiler cache.** Hosted runners compile through sccache (`.github/actions/sccache`, the GitHub
   cache backend, with `SCCACHE_IGNORE_SERVER_IO_ERROR=1` so a cache outage falls back to plain
@@ -172,8 +172,8 @@ chapters and headings it tests; the `spec` test fails otherwise. Files are byte-
 
 Releases are tags `vX.Y.Z` on `main`, made only from a commit whose CI is green, with the
 workspace version bumped to match. `.github/workflows/release.yml` runs on every pushed `v*` tag
-and creates the GitHub release only if the tagged commit is on `main`, its CI run on `main`
-succeeded, and the workspace version equals the tag.
+and creates the GitHub release only if the tagged commit is on `main`, the CI run of the release pull request that
+made it passed on all three systems, and the workspace version equals the tag.
 
 The maintainer protects tags with a repository ruleset (Settings, Rules, Rulesets): target
 `v*` tags, restrict creation to the maintainer, and block updates and deletions. It is a

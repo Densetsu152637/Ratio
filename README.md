@@ -65,7 +65,7 @@ belong to which repository).
 | [`std/`](std/README.md) | The built-in packages' sources (`std:default` and the rest), one folder per package, embedded by the `ratio` library (stage 23; the packages themselves are written by Imperium's Harnesses session) |
 | `conformance/` | The conformance corpus, by chapter (`syntax/`, `names/`, `types/`, `taint/`, `eval/`, `data/` and `frames/` so far); `spec-map.txt` names the chapters each directory tests; `builtins.txt` lists every built-in of chapter 06 with its signature, Needs and cost class, generated from the chapter (regenerate with `RATIO_BLESS=1 cargo test -p ratio-lang --test spec builtins`) |
 | `scripts/` | The checks CI runs: `check-rust.sh`, and `ci/check-links.py` and `ci/check-license.py` |
-| `.github/workflows/` | `ci.yml` (every pull request and `main`) and `release.yml` (every `v*` tag) |
+| `.github/workflows/` | `ci.yml` (every pull request, and nightly) and `release.yml` (every `v*` tag) |
 
 The facade's package is `ratio-lang` because a bare `ratio` may be taken on crates.io; code still
 reads `ratio::lex`. Later stages add crates behind the facade (the IR and interpreter,

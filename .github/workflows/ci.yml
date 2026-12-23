@@ -2,8 +2,9 @@ name: CI
 
 on:
   pull_request:
-  push:
-    branches: [main, experimental]
+  # Nothing runs on a push: this nightly run on the default branch fills the caches pull requests read.
+  schedule:
+    - cron: "23 3 * * *"
 
 permissions:
   contents: read
@@ -55,11 +56,16 @@ jobs:
       # The affected-packages script's tests, as changed by this pull request, and its guard that
       # every source read across a package boundary is covered by a rule.
       - name: Test the affected-packages script
-        run: bash scripts/ci/test-affected.sh
+        run: |
+          bash scripts/ci/test-affected.sh
+          bash scripts/ci/test-ci-os-status.sh
+          bash scripts/ci/test-stable-markers.sh
       - name: Documentation only, on a green base?
         id: decide
         env:
           EVENT_NAME: ${{ github.event_name }}
+          # A release pull request runs everything: nothing runs after its merge.
+          RELEASE_PR: ${{ github.event_name == 'pull_request' && (github.base_ref == 'main' || github.base_ref == 'experimental') && (startsWith(github.head_ref, 'release/') || github.head_ref == 'experimental') }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
           PUSH_BEFORE: ${{ github.event.before }}
@@ -69,6 +75,10 @@ jobs:
         # On a pull request the base revision's script decides, so a pull request cannot change
         # its own classification; a base without the script runs the full CI.
         run: |
+          if [ "$RELEASE_PR" = true ]; then
+            printf '%s\n' docs_only=false base_green=false >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           script=scripts/ci/docs-only.sh
           if [ "$EVENT_NAME" = pull_request ]; then
             dir="$(mktemp -d)"
@@ -87,11 +97,12 @@ jobs:
       - id: affected
         env:
           EVENT_NAME: ${{ github.event_name }}
+          RELEASE_PR: ${{ github.event_name == 'pull_request' && (github.base_ref == 'main' || github.base_ref == 'experimental') && (startsWith(github.head_ref, 'release/') || github.head_ref == 'experimental') }}
           DIFF_BASE: ${{ github.event.pull_request.base.sha }}
         # On a pull request the BASE commit's copy of the script classifies the change, so a pull
         # request cannot alter its own classification; a base without a copy runs everything.
         run: |
-          if [ "$EVENT_NAME" = pull_request ]; then
+          if [ "$EVENT_NAME" = pull_request ] && [ "$RELEASE_PR" != true ]; then
             git cat-file -e "$DIFF_BASE^{commit}" 2> /dev/null || git fetch -q --no-tags --depth=1 origin "$DIFF_BASE"
             if git show "$DIFF_BASE:scripts/ci/affected.py" > "$RUNNER_TEMP/affected-base.py" 2> /dev/null; then
               python3 "$RUNNER_TEMP/affected-base.py"
@@ -338,33 +349,3 @@ jobs:
           [ "$FAMILIES" = true ] && FAMILIES='' || FAMILIES=rust
           export FAMILIES
           bash scripts/ci/gate-any-os.sh
-
-  # Per-platform stability markers (scripts/ci/stable-markers.sh): after a push to experimental
-  # (never a pull request, a fork or a self-hosted runner), the lightweight tag
-  # `experimental-stable-<os>` moves to this commit for each OS (windows, linux, macos) whose legs
-  # all passed; an OS that failed or did not run keeps its tag on the last commit that passed. The
-  # run summary tabulates it. Only this job holds `contents: write`; it runs on a GitHub-hosted
-  # runner and cannot fail the run (continue-on-error): a tag ruleset that refuses the move shows as
-  # an error annotation. (The release tag rulesets cover `v*` only.)
-  stable-markers:
-    name: stable-markers
-    needs: [gate]
-    if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/experimental' && !github.event.repository.fork }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    continue-on-error: true
-    permissions:
-      contents: write
-      actions: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Move the markers of the platforms that passed
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          RUN_ID: ${{ github.run_id }}
-          SHA: ${{ github.sha }}
-          SELF: stable-markers
-        run: bash scripts/ci/stable-markers.sh

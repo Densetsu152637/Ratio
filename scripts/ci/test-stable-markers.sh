@@ -127,3 +127,10 @@ $(all_ok)
 rust (ubuntu-22.04)${t}completed${t}success
 rust (windows-latest)${t}completed${t}success
 EOF2
+
+# With a verdict given, the jobs are not read: exactly the OSes it names move.
+for case in 'linux windows:linux windows' ':'; do
+  got="$(PASSED="${case%%:*}" SHA=abc TAGS_FILE=/dev/null DRY_RUN=1 SUMMARY=/dev/null bash "$script" |
+    sed -n 's/^would move experimental-stable-\([a-z]*\) to .*/\1/p' | sort | tr '\n' ' ' | sed 's/ $//')"
+  [ "$got" = "${case#*:}" ] || { echo "FAIL verdict '${case%%:*}': moved '$got'" >&2; exit 1; }
+done
