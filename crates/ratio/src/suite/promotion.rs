@@ -3,7 +3,7 @@
 use std::fmt;
 
 use super::CanaryFailure;
-use crate::behavioral_diff::Uncovered;
+use crate::behavioral_diff::{Uncovered, UntrustedText};
 
 /// The reason [`Evidence::capability_gate`](super::Evidence::capability_gate) refuses a
 /// candidate.
@@ -19,6 +19,8 @@ pub enum PromotionRefusal {
     /// The candidate changes parts that the behavioral diff does not show, so the host or its
     /// owner has to decide from the source.
     Uncovered(Vec<Uncovered>),
+    /// Modules that lose `dialect: lite`. No acceptance lifts this.
+    LiteDialectRemoved(Vec<UntrustedText>),
 }
 
 impl fmt::Display for PromotionRefusal {
@@ -27,6 +29,13 @@ impl fmt::Display for PromotionRefusal {
             Self::Canary(failure) => fmt::Display::fmt(failure, formatter),
             Self::ProtectedRegions => formatter.write_str("a protected region is changed"),
             Self::NewCapability => formatter.write_str("a tool or effect is added"),
+            Self::LiteDialectRemoved(modules) => {
+                formatter.write_str("`dialect: lite` is removed from")?;
+                for module in modules {
+                    write!(formatter, " {}", module.text.escape_debug())?;
+                }
+                Ok(())
+            }
             Self::Uncovered(parts) => {
                 formatter.write_str(
                     "a host or owner decision is needed: \

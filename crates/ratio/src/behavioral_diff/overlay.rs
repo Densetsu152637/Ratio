@@ -67,6 +67,7 @@ pub fn overlay_diff(base: Version<'_>, overlay: &Overlay) -> Option<BehavioralDi
         tuning,
         // An overlay changes only declared tunables, and `tuning` lists each.
         uncovered: Vec::new(),
+        lite_removed: Vec::new(),
     })
 }
 

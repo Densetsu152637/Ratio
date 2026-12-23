@@ -1,11 +1,17 @@
 //! The changes that no group of a behavioral diff shows.
 //!
-//! The comparison starts from everything in an item and takes away what the groups show, so a
-//! part of the language or of the configuration that the groups do not know is listed here.
+//! The comparison starts from the parsed source of every module, dependencies included, and
+//! takes away only what a group shows, so a part of the language or of the configuration that
+//! the groups do not know is listed here. Only whitespace and ordinary comments, which the
+//! tree does not hold, are left out.
 
 use std::fmt;
 
-use super::{BTreeMap, BTreeSet, Residual, UntrustedText, Version};
+use ratio_ir::SourceModule;
+use ratio_ir::canon::{BehaviorSnapshot, ItemFragments};
+use ratio_syntax::review::{ReviewItem, Shown};
+
+use super::{BTreeMap, BTreeSet, UntrustedText, Version};
 
 /// What kind of part changed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -13,8 +19,8 @@ use super::{BTreeMap, BTreeSet, Residual, UntrustedText, Version};
 pub enum UncoveredPart {
     /// A configuration field, by name, or `spread` for a spread into the configuration.
     Configuration(String),
-    /// Anything else in a function, harness, prompt, tool or constant, including the types it
-    /// uses, or the item being added or removed.
+    /// Anything else in an item or a module's `meta` header, the order of the items, or an
+    /// item being added or removed.
     Definition,
     /// Another package of the checked program.
     Dependency,
@@ -41,55 +47,164 @@ impl fmt::Display for Uncovered {
     }
 }
 
-type Residuals = BTreeMap<(String, String), Residual>;
+/// The groups' fragments of one version.
+type Key = (String, String);
 
+/// The modules of every package of a version, by package name and path.
+fn modules(version: Version<'_>) -> BTreeMap<Key, &SourceModule> {
+    version
+        .program
+        .sources
+        .iter()
+        .map(|module| ((module.package.clone(), module.path.clone()), module))
+        .collect()
+}
+
+/// The package whose items the groups cover.
+fn compared(version: Version<'_>) -> Option<&str> {
+    let package = version.program.packages.get(version.package)?;
+    Some(&package.name)
+}
+
+/// The changes not shown, or `None` when a module's source cannot be compared.
 pub(super) fn compare(
     before: Version<'_>,
     after: Version<'_>,
-    old: &Residuals,
-    new: &Residuals,
-) -> Vec<Uncovered> {
+    old: &BehaviorSnapshot,
+    new: &BehaviorSnapshot,
+) -> Option<Vec<Uncovered>> {
+    let entry = compared(after)?;
+    let (old_modules, new_modules) = (modules(before), modules(after));
     let mut parts = Vec::new();
-    let absent = Residual::default();
-    for key in old.keys().chain(new.keys()).collect::<BTreeSet<_>>() {
-        let (old, new) = (old.get(key), new.get(key));
-        let one_side = old.is_none() || new.is_none();
-        let (old, new) = (old.unwrap_or(&absent), new.unwrap_or(&absent));
-        let item = UntrustedText::new(format!("{}::{}", key.0, key.1));
-        if one_side || old.definition != new.definition {
+    let mut dependencies = BTreeSet::new();
+    for key in old_modules
+        .keys()
+        .chain(new_modules.keys())
+        .collect::<BTreeSet<_>>()
+    {
+        let form = |module: Option<&&SourceModule>| match module {
+            Some(module) => module.form.clone().map(Some),
+            None => Some(None),
+        };
+        let (was, now) = (form(old_modules.get(key))?, form(new_modules.get(key))?);
+        if key.0 != entry {
+            if was.as_ref().map(|m| &m.full) != now.as_ref().map(|m| &m.full) {
+                dependencies.insert(key.0.clone());
+            }
+            continue;
+        }
+        let (was, now) = (was.unwrap_or_default(), now.unwrap_or_default());
+        let path = &key.1;
+        let mut definition = |name: &str| {
             parts.push(Uncovered {
-                item: item.clone(),
+                item: UntrustedText::new(format!("{path}::{name}")),
                 part: UncoveredPart::Definition,
             });
+        };
+        // A module that is absent on one side has no header either (`-`, as dumped).
+        let header = |meta: &str| if meta.is_empty() { "-" } else { meta }.to_owned();
+        if header(&was.meta) != header(&now.meta) {
+            definition("meta");
         }
-        for field in old
-            .config
+        let by_name = |items: &[ReviewItem]| -> BTreeMap<String, ReviewItem> {
+            items
+                .iter()
+                .map(|item| (item.name.clone(), item.clone()))
+                .collect()
+        };
+        let (old_items, new_items) = (by_name(&was.items), by_name(&now.items));
+        let order = |items: &[ReviewItem], other: &BTreeMap<String, ReviewItem>| {
+            items
+                .iter()
+                .filter(|item| other.contains_key(&item.name))
+                .map(|item| item.name.clone())
+                .collect::<Vec<_>>()
+        };
+        if order(&was.items, &new_items) != order(&now.items, &old_items) {
+            definition("item order");
+        }
+        let absent = ReviewItem::default();
+        for name in old_items
             .keys()
-            .chain(new.config.keys())
+            .chain(new_items.keys())
             .collect::<BTreeSet<_>>()
         {
-            if old.config.get(field) != new.config.get(field) {
-                parts.push(Uncovered {
-                    item: item.clone(),
-                    part: UncoveredPart::Configuration(field.clone()),
-                });
-            }
+            let (was, now) = (old_items.get(name), new_items.get(name));
+            let one_side = was.is_none() || now.is_none();
+            let (was, now) = (was.unwrap_or(&absent), now.unwrap_or(&absent));
+            let key = (path.clone(), name.clone());
+            item(&mut parts, &key, one_side, was, now, old, new);
         }
     }
-    let (old, new) = (dependencies(before), dependencies(after));
-    for name in old.keys().chain(new.keys()).collect::<BTreeSet<_>>() {
-        if old.get(name) != new.get(name) {
+    // A package's lowered form can change although no source in it did.
+    let (old_hashes, new_hashes) = (hashes(before), hashes(after));
+    for name in old_hashes.keys().chain(new_hashes.keys()) {
+        if old_hashes.get(name) != new_hashes.get(name) {
+            dependencies.insert((*name).to_owned());
+        }
+    }
+    parts.extend(dependencies.into_iter().map(|name| Uncovered {
+        item: UntrustedText::new(name),
+        part: UncoveredPart::Dependency,
+    }));
+    Some(parts)
+}
+
+/// What the diff does not show of one item of the compared package.
+fn item(
+    parts: &mut Vec<Uncovered>,
+    key: &Key,
+    one_side: bool,
+    was: &ReviewItem,
+    now: &ReviewItem,
+    old: &BehaviorSnapshot,
+    new: &BehaviorSnapshot,
+) {
+    let text = UntrustedText::new(format!("{}::{}", key.0, key.1));
+    // A value left out of the source form counts as shown only if its group reports the item.
+    let reported = |group: Shown| {
+        let fragments = |snapshot: &BehaviorSnapshot| -> Option<Vec<String>> {
+            let group: &ItemFragments = match group {
+                Shown::Instructions => &snapshot.instructions,
+                Shown::Budgets => &snapshot.budgets,
+                Shown::Prompts => &snapshot.prompts,
+            };
+            group.get(key).cloned()
+        };
+        fragments(old) != fragments(new)
+    };
+    let hidden: BTreeSet<&str> = was
+        .shown
+        .keys()
+        .chain(now.shown.keys())
+        .filter(|field| was.shown.get(*field) != now.shown.get(*field) && !reported(field.0))
+        .map(|(_, field)| field.as_str())
+        .collect();
+    if one_side || was.definition != now.definition || hidden.contains("") {
+        parts.push(Uncovered {
+            item: text.clone(),
+            part: UncoveredPart::Definition,
+        });
+    }
+    for field in was
+        .config
+        .keys()
+        .chain(now.config.keys())
+        .map(String::as_str)
+        .chain(hidden.iter().copied().filter(|field| !field.is_empty()))
+        .collect::<BTreeSet<_>>()
+    {
+        if was.config.get(field) != now.config.get(field) || hidden.contains(field) {
             parts.push(Uncovered {
-                item: UntrustedText::new((*name).to_owned()),
-                part: UncoveredPart::Dependency,
+                item: text.clone(),
+                part: UncoveredPart::Configuration(field.to_owned()),
             });
         }
     }
-    parts
 }
 
-/// The hash of every package of the program but the compared one.
-fn dependencies(version: Version<'_>) -> BTreeMap<&str, [u8; 32]> {
+/// The lowered hash of every package of the program but the compared one.
+fn hashes(version: Version<'_>) -> BTreeMap<&str, [u8; 32]> {
     version
         .program
         .packages
@@ -97,5 +212,30 @@ fn dependencies(version: Version<'_>) -> BTreeMap<&str, [u8; 32]> {
         .enumerate()
         .filter(|(index, _)| *index != version.package)
         .map(|(_, package)| (package.name.as_str(), package.hash))
+        .collect()
+}
+
+/// The modules where the change drops `dialect: lite`, which limits what the code may do: a
+/// Lite module that is gone or no longer Lite, and a module that is new beside a Lite one of
+/// its package without being Lite itself.
+pub(super) fn lite_removed(before: Version<'_>, after: Version<'_>) -> Vec<UntrustedText> {
+    let (old, new) = (modules(before), modules(after));
+    let mut removed: BTreeSet<&Key> = old
+        .iter()
+        .filter(|(key, module)| module.lite && !new.get(*key).is_some_and(|new| new.lite))
+        .map(|(key, _)| key)
+        .collect();
+    removed.extend(
+        new.iter()
+            .filter(|(key, module)| {
+                !module.lite
+                    && !old.contains_key(*key)
+                    && old.iter().any(|(old, m)| old.0 == key.0 && m.lite)
+            })
+            .map(|(key, _)| key),
+    );
+    removed
+        .into_iter()
+        .map(|(package, path)| UntrustedText::new(format!("{package} {path}")))
         .collect()
 }

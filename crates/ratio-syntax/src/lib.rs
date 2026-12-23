@@ -13,11 +13,12 @@ mod number;
 mod parser;
 pub mod policy;
 mod printer;
+pub mod review;
 mod stack;
 mod token;
 
 pub use diag::{Code, Diagnostic};
-pub use dump::dump;
+pub use dump::{dump, review};
 pub use lexer::{
     LexOptions, Lexed, MAX_DIAGNOSTICS, MAX_INTERPOLATION_DEPTH, MAX_NESTING, MAX_SOURCE_BYTES,
     lex, lex_with,

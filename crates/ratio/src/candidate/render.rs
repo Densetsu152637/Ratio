@@ -71,6 +71,11 @@ fn write_target(out: &mut impl Write, candidate: &Candidate) -> fmt::Result {
     match candidate.base_closure_hash() {
         Some(hash) => writeln!(out, "  {}", crate::checker::hex(&hash)),
         None => writeln!(out, "  None, because this is a new tool."),
+    }?;
+    writeln!(out, "Candidate source hash")?;
+    match candidate.source_hash() {
+        Some(hash) => writeln!(out, "  {}", crate::checker::hex(&hash)),
+        None => writeln!(out, "  None, because the source cannot be compared."),
     }
 }
 
@@ -114,6 +119,12 @@ fn write_diff(out: &mut impl Write, diff: &BehavioralDiff, when_empty: &str) -> 
         for text in &group.added {
             writeln!(out, "  Added")?;
             write_literal(out, &text.text)?;
+        }
+    }
+    if !diff.lite_removed.is_empty() {
+        writeln!(out, "Removes dialect: lite, which no acceptance allows")?;
+        for module in &diff.lite_removed {
+            write_literal(out, &module.text)?;
         }
     }
     for change in &diff.tuning {
@@ -235,6 +246,7 @@ mod tests {
             }),
             tuning: Vec::new(),
             uncovered: Vec::new(),
+            lite_removed: Vec::new(),
         }
     }
 

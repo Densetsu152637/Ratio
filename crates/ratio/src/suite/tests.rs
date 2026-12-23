@@ -20,7 +20,7 @@ use super::{
     DeterministicGrader, EvaluationBinding, EvaluationLab, Evidence, HostLabServices, InputKind,
     JudgePrompt, JudgeRequest, LabCandidate, LabCase, LabConfig, LabEntry, LabError, LabOverlay,
     LabRun, LabServices, LabSpec, LabVersions, Prediction, PromotionRefusal,
-    REQUIRED_CANARY_FIXTURES, ReplayError, Side, SuiteHashes, check_canary, evaluate,
+    REQUIRED_CANARY_FIXTURES, ReplayError, Reviewed, Side, SuiteHashes, check_canary, evaluate,
     evaluate_cancellable,
 };
 
@@ -641,12 +641,28 @@ fn the_gate_refuses_a_change_the_diff_does_not_show() {
             "a host or owner decision is needed: the behavioral diff does not cover a change \
              to definition of main.ratio::main"
         );
-        let (base, candidate) = evidence.pins();
-        assert_eq!(
-            evidence.capability_gate_accepting((base, candidate)),
-            Ok(())
-        );
-        for other in [(base, base), (candidate, candidate)] {
+        let reviewed = evidence.reviewed();
+        let (base, candidate) = reviewed.pins;
+        assert_eq!(evidence.capability_gate_accepting(reviewed), Ok(()));
+        let (old, new) = reviewed.sources;
+        for other in [
+            Reviewed {
+                pins: (base, base),
+                ..reviewed
+            },
+            Reviewed {
+                pins: (candidate, candidate),
+                ..reviewed
+            },
+            Reviewed {
+                sources: (old, old),
+                ..reviewed
+            },
+            Reviewed {
+                sources: (new, new),
+                ..reviewed
+            },
+        ] {
             assert_eq!(
                 evidence.capability_gate_accepting(other),
                 Err(refusal.clone())
@@ -655,7 +671,7 @@ fn the_gate_refuses_a_change_the_diff_does_not_show() {
     });
     // A decision waives no other refusal.
     gate(BASE, CHANGED, None, |evidence| {
-        let refusal = evidence.capability_gate_accepting(evidence.pins());
+        let refusal = evidence.capability_gate_accepting(evidence.reviewed());
         assert!(
             matches!(refusal, Err(PromotionRefusal::Canary(_))),
             "{refusal:?}"
@@ -978,4 +994,23 @@ fn cancellation_ends_a_child_call_that_is_already_running() {
         .recv_timeout(minute)
         .expect("the cancelled run ends");
     assert_eq!(outcome, (true, 1));
+}
+
+#[test]
+fn no_acceptance_lifts_the_loss_of_the_lite_dialect() {
+    const LITE: &str = "meta { name: \"app\", version: \"1.0.0\", description: \"d\", \
+                        dialect: lite }\nfn main() -> Str { \"a\" }";
+    const FULL: &str = "meta { name: \"app\", version: \"1.0.0\", description: \"d\" }\n\
+                        fn main() -> Str { \"a\" }";
+    gate(LITE, FULL, Some(passing_canary()), |evidence| {
+        for refusal in [
+            evidence.capability_gate(),
+            evidence.capability_gate_accepting(evidence.reviewed()),
+        ] {
+            assert!(
+                matches!(refusal, Err(PromotionRefusal::LiteDialectRemoved(_))),
+                "{refusal:?}"
+            );
+        }
+    });
 }

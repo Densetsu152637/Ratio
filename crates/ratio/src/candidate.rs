@@ -150,9 +150,17 @@ pub struct Candidate {
     change: Change,
     rationale: Rationale,
     diff: BehavioralDiff,
+    source_hash: Option<[u8; 32]>,
 }
 
 impl Candidate {
+    /// `sha256` over the whole parsed source of the proposed version, dependencies included
+    /// ([`crate::ir::Program::source_hash`]). An acceptance at the capability gate binds it.
+    #[must_use]
+    pub fn source_hash(&self) -> Option<[u8; 32]> {
+        self.source_hash
+    }
+
     #[must_use]
     pub fn name(&self) -> &str {
         &self.name
@@ -419,5 +427,6 @@ fn check_overlay(
         change: Change::Overlay(overlay),
         rationale,
         diff,
+        source_hash: base.program.source_hash(),
     })
 }

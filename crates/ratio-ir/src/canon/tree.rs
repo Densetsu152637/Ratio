@@ -188,10 +188,6 @@ impl Writer<'_> {
     }
 
     fn prompt_expr(&mut self, parts: &mut [PromptPart]) {
-        if self.strips_prompts() {
-            self.out.push_str("(prompt)");
-            return;
-        }
         let start = self.out.len();
         self.out.push_str("(prompt");
         if let Some(report) = &mut self.behavior {
@@ -287,9 +283,7 @@ impl Writer<'_> {
 
     fn record(&mut self, parts: &mut [RecordPart], ty: u32) {
         self.out.push_str("(record ");
-        if !self.residual_config() {
-            self.ty(ty);
-        }
+        self.ty(ty);
         self.record_parts(parts);
         self.out.push(')');
     }
@@ -481,25 +475,21 @@ impl Writer<'_> {
     }
 
     fn record_parts(&mut self, parts: &mut [RecordPart]) {
-        let mixed = parts.iter().any(|p| matches!(p, RecordPart::Spread(_)));
         for p in parts {
             match p {
                 RecordPart::Field(n, x) => {
-                    let (start, named) = (self.out.len(), self.named());
+                    let start = self.out.len();
                     self.out.push_str(" (field ");
                     self.out.push_str(&quote(n));
                     self.out.push(' ');
                     self.expr(x);
                     self.out.push(')');
                     self.config_field(n, start);
-                    self.residual_part(Some(n), start, named, mixed);
                 }
                 RecordPart::Spread(x) => {
-                    let (start, named) = (self.out.len(), self.named());
                     self.out.push_str(" (spread ");
                     self.expr(x);
                     self.out.push(')');
-                    self.residual_part(None, start, named, mixed);
                 }
             }
         }

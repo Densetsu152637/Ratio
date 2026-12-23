@@ -34,8 +34,8 @@ use crate::ir::{Expr, Func, Item, ItemKind, Pattern, Program, PromptPart, Type};
 use crate::{IR_VERSION, STDLIB_VERSION};
 
 mod behavior;
-pub use behavior::{BehaviorSnapshot, ItemFragments, Residual, behavior_snapshot};
-use behavior::{ItemBehavior, ResidualState};
+use behavior::ItemBehavior;
+pub use behavior::{BehaviorSnapshot, ItemFragments, behavior_snapshot};
 
 /// A string literal of the form.
 #[must_use]
@@ -236,7 +236,6 @@ struct Writer<'a> {
     /// The built-ins the package names, for its prompt-text lines.
     used: std::collections::BTreeSet<String>,
     behavior: Option<ItemBehavior>,
-    residual: Option<ResidualState>,
 }
 
 impl<'a> Writer<'a> {
@@ -262,7 +261,6 @@ impl<'a> Writer<'a> {
             too_deep: false,
             used: std::collections::BTreeSet::new(),
             behavior: None,
-            residual: None,
         }
     }
 
@@ -380,22 +378,6 @@ impl<'a> Writer<'a> {
             self.prompt_inner(parts);
         }
         self.depth -= 1;
-    }
-
-    /// How many types and enums the form names so far.
-    fn named(&self) -> (usize, usize) {
-        (self.type_queue.len(), self.enum_queue.len())
-    }
-
-    /// Forgets the types and enums named after [`Self::named`] answered `mark`, so that text
-    /// taken out of the form leaves no definition behind.
-    fn forget(&mut self, (types, enums): (usize, usize)) {
-        for global in self.type_queue.drain(types..) {
-            self.type_local.remove(&global);
-        }
-        for global in self.enum_queue.drain(enums..) {
-            self.enum_local.remove(&global);
-        }
     }
 
     fn ty(&mut self, global: u32) {

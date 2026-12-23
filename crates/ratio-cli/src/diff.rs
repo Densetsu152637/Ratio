@@ -202,6 +202,12 @@ fn json(report: &BehavioralDiff) -> String {
         })
         .collect::<Vec<_>>()
         .join(",");
+    let lite_removed = report
+        .lite_removed
+        .iter()
+        .map(text_json)
+        .collect::<Vec<_>>()
+        .join(",");
     let uncovered = report
         .uncovered
         .iter()
@@ -219,7 +225,7 @@ fn json(report: &BehavioralDiff) -> String {
         .collect::<Vec<_>>()
         .join(",");
     format!(
-        "{{\"groups\":[{groups}],\"tuning\":[{tuning}],\"uncovered\":[{uncovered}],\"empty\":{},\"protected_regions_touched\":{}}}",
+        "{{\"groups\":[{groups}],\"tuning\":[{tuning}],\"uncovered\":[{uncovered}],\"lite_removed\":[{lite_removed}],\"empty\":{},\"protected_regions_touched\":{}}}",
         report.is_empty(),
         report.protected_regions_touched(),
     )

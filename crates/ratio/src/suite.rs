@@ -242,11 +242,21 @@ pub struct PredictionOutcome {
     pub observed_pass_rate_delta: Option<f64>,
 }
 
+/// The baseline and candidate that a host or owner read: their pins and the `sha256` of their
+/// whole parsed source ([`crate::ir::Program::source_hash`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Reviewed {
+    pub pins: (Pin, Pin),
+    pub sources: ([u8; 32], [u8; 32]),
+}
+
 /// Trusted review data. Use `Self::proposer_view` for a proposer response.
 pub struct Evidence {
     hashes: SuiteHashes,
     baseline: Pin,
     candidate: Pin,
+    baseline_source: [u8; 32],
+    candidate_source: [u8; 32],
     review: UserView,
     diff: BehavioralDiff,
     prediction: Option<PredictionOutcome>,
@@ -257,6 +267,15 @@ impl Evidence {
     #[must_use]
     pub fn hashes(&self) -> SuiteHashes {
         self.hashes
+    }
+
+    /// What an acceptance at the capability gate is bound to.
+    #[must_use]
+    pub fn reviewed(&self) -> Reviewed {
+        Reviewed {
+            pins: self.pins(),
+            sources: (self.baseline_source, self.candidate_source),
+        }
     }
 
     /// The identities of the baseline and candidate actually evaluated, in that order.
@@ -323,6 +342,12 @@ impl Evidence {
         }) {
             return Err(PromotionRefusal::NewCapability);
         }
+        // Before the uncovered list, which an acceptance can lift: this it cannot.
+        if !self.diff.lite_removed.is_empty() {
+            return Err(PromotionRefusal::LiteDialectRemoved(
+                self.diff.lite_removed.clone(),
+            ));
+        }
         if !self.diff.uncovered.is_empty() {
             return Err(PromotionRefusal::Uncovered(self.diff.uncovered.clone()));
         }
@@ -339,9 +364,9 @@ impl Evidence {
     ///
     /// As [`capability_gate`](Self::capability_gate); an uncovered change stays refused when
     /// `reviewed` is not the pair that was evaluated.
-    pub fn capability_gate_accepting(&self, reviewed: (Pin, Pin)) -> Result<(), PromotionRefusal> {
+    pub fn capability_gate_accepting(&self, reviewed: Reviewed) -> Result<(), PromotionRefusal> {
         match self.capability_gate() {
-            Err(PromotionRefusal::Uncovered(_)) if reviewed == self.pins() => Ok(()),
+            Err(PromotionRefusal::Uncovered(_)) if reviewed == self.reviewed() => Ok(()),
             result => result,
         }
     }

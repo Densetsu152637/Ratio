@@ -83,6 +83,20 @@ fn review_head(base: [u8; 32]) -> String {
     )
 }
 
+/// The expected review with the candidate's source hash in its place under the base hash.
+fn with_source_hash(expected: &str, candidate: &ratio::candidate::Candidate) -> String {
+    let hash = ratio::checker::hex(&candidate.source_hash().unwrap());
+    let next = expected
+        .match_indices('\n')
+        .nth(3)
+        .map_or(0, |(end, _)| end + 1);
+    format!(
+        "{}Candidate source hash\n  {hash}\n{}",
+        &expected[..next],
+        &expected[next..]
+    )
+}
+
 fn published_value(program: &Program, host: &Arc<ScriptedHost>) -> i64 {
     let prepared = ratio::prepare(program).unwrap();
     run_fixture(&prepared, host, "worker", Vec::new())
@@ -158,6 +172,7 @@ fn an_overlay_without_effect_says_which_values_were_compared() {
         "{}Behavioral diff\n  Every proposed value equals its current default.\n",
         review_head(program.packages[0].closure_hash),
     );
+    let expected = with_source_hash(&expected, store.review(id).unwrap());
     assert!(review.starts_with(&expected), "{review}");
 }
 
@@ -381,10 +396,16 @@ fn every_s3_tool_is_candidate_only_through_the_scripted_host() {
     let overlay_review = review(overlay);
     assert_plain_review(&overlay_review);
     assert!(review_text(&overlay_review).starts_with(&review_head(base_pin)));
-    assert_eq!(review_text(&review(tool)), TOOL_REVIEW);
+    assert_eq!(
+        review_text(&review(tool)),
+        with_source_hash(TOOL_REVIEW, &review(tool)),
+    );
     assert_eq!(
         review_text(&review(patch)),
-        format!("{}{PATCH_REVIEW}", review_head(base_pin)),
+        with_source_hash(
+            &format!("{}{PATCH_REVIEW}", review_head(base_pin)),
+            &review(patch),
+        ),
     );
     session
         .record_held_out(

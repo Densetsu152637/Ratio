@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ratio_check::HarnessCheck;
 use ratio_ir::Program;
-use ratio_ir::canon::{ItemFragments, Residual, behavior_snapshot};
+use ratio_ir::canon::{ItemFragments, behavior_snapshot};
 
 mod overlay;
 mod uncovered;
@@ -77,6 +77,8 @@ pub struct BehavioralDiff {
     /// The changed parts that neither the groups nor `tuning` show. A change is safe to judge
     /// from this diff only when this is empty.
     pub uncovered: Vec<Uncovered>,
+    /// The modules that lose `dialect: lite`. No acceptance lifts this.
+    pub lite_removed: Vec<UntrustedText>,
 }
 
 impl BehavioralDiff {
@@ -85,6 +87,7 @@ impl BehavioralDiff {
     pub fn is_empty(&self) -> bool {
         self.tuning.is_empty()
             && self.uncovered.is_empty()
+            && self.lite_removed.is_empty()
             && self
                 .groups
                 .iter()
@@ -120,6 +123,7 @@ pub fn behavioral_diff(before: Version<'_>, after: Version<'_>) -> Option<Behavi
     }
     let old = behavior_snapshot(before.program, before.package)?;
     let new = behavior_snapshot(after.program, after.package)?;
+    let uncovered = uncovered::compare(before, after, &old, &new)?;
     Some(BehavioralDiff {
         groups: [
             fragments(
@@ -146,7 +150,8 @@ pub fn behavioral_diff(before: Version<'_>, after: Version<'_>) -> Option<Behavi
             ),
         ],
         tuning: Vec::new(),
-        uncovered: uncovered::compare(before, after, &old.residual, &new.residual),
+        uncovered,
+        lite_removed: uncovered::lite_removed(before, after),
     })
 }
 
