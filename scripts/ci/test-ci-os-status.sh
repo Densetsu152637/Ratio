@@ -114,3 +114,26 @@ cp "$work/merged.json" "$work/heads.json"
 change runs.json '.workflow_runs[0].head_branch = "experimental"'
 RELEASE_BASE=main expect "promotion into main" true true
 expect_no_proof "a promotion into main is no experimental proof"
+
+# The job list of a real release pull request's run (0.10.0, #153), with the node lane skipped.
+verdict() { # verdict <jq change to the list>
+  jq "$1" scripts/ci/fixtures/release-run-jobs.json |
+    jq -c --arg all "$(bash scripts/ci/ci-expected-jobs.sh)" \
+      '{run: {status: "completed"}, jobs: ., expected: ($all | split("\n"))}' |
+    bash scripts/ci/ci-os-verdict.sh | awk '{print $1 "=" $2}' | tr '\n' ' '
+}
+check() { # check <what> <jq change> <verdicts>
+  local got
+  got="$(verdict "$2")"
+  if [ "$got" != "$3 " ]; then
+    echo "FAIL $1: expected $3, got $got" >&2
+    exit 1
+  fi
+  echo "ok: $1: $got"
+}
+none='linux=fail windows=fail macos=fail'
+check "release run 0.10.0" . 'linux=pass windows=pass macos=pass'
+check "a failed Windows job" '(.[] | select(.name == "rust (windows-latest)")).conclusion = "failure"' 'linux=pass windows=fail macos=pass'
+check "a failed shared job" '(.[] | select(.name == "conformance")).conclusion = "failure"' "$none"
+check "another skipped job still fails" '(.[] | select(.name == "msrv")).conclusion = "skipped"' "$none"
+

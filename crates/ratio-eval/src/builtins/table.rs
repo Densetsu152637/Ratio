@@ -34,10 +34,10 @@ use super::{
 // ---- the table ----
 
 macro_rules! table {
-    ($($name:literal, $class:ident, $size:expr, $flags:ident, $imp:expr;)*) => {
+    ($($(#[$attr:meta])* $name:literal, $class:ident, $size:expr, $flags:ident, $imp:expr;)*) => {
         /// Every built-in, in table order: a built-in's index is its identity in the prepared form.
         pub(crate) const BUILTINS: &[Builtin] = &[
-            $(Builtin { name: $name, class: Class::$class, size: $size, flags: $flags, imp: $imp },)*
+            $($(#[$attr])* Builtin { name: $name, class: Class::$class, size: $size, flags: $flags, imp: $imp },)*
         ];
     };
 }
@@ -135,6 +135,7 @@ table! {
     "think.tree_search", Const, A(s_none), NONE, Imp::Task(crate::model::tree_search);
     "think.beam_search", Const, A(s_none), NONE, Imp::Task(crate::model::beam_search);
     "think.mcts", Const, A(s_none), NONE, Imp::Task(crate::model::mcts);
+    "think.loop_guard", Const, A(s_none), NONE, Imp::Pure(crate::model::loop_guard);
     "think.uncertainty", Linear, A(s_weight_first), NONE, Imp::Pure(crate::model::uncertainty);
     "re.is_match", Product, R(regex::s_is_match), REGEX, Imp::Pure(regex::is_match);
     "re.find", Product, R(regex::s_find), REGEX, Imp::Pure(regex::find);
@@ -307,6 +308,10 @@ table! {
     // ---- end of slice D4 ----
     // ---- frames (stage 10) ----
     "question", Const, A(s_none), NONE, Imp::Pure(crate::frame::meta::question);
+    #[cfg(all(test, feature = "r6-token-pilot"))]
+    "r6_token.check_write", Const, A(s_none), NONE, Imp::Pure(super::checked_token::check_write);
+    #[cfg(all(test, feature = "r6-token-pilot"))]
+    "r6_token.check_edit", Const, A(s_none), NONE, Imp::Pure(super::checked_token::check_edit);
 }
 
 /// The table index of the built-in a program calls `name`.

@@ -183,6 +183,14 @@ and replay compares it, so a divergence in an output-only effect is caught at th
 input-bearing effect or at the end of the turn. A tape recorded with `--ratio-tape-mode full`
 also holds a digest-only entry for each output-only effect, which replay checks where it happens.
 
+**Streaming a recording.** A host using `TapeHost::record_to` supplies a `TapeSink`. Ratio
+sends the header first, then lines in recording order, with each blob sent before its first
+reference. A sink acknowledges each line synchronously after it can survive process restart.
+The scheduler supplies an admission or issue line before starting the associated host call.
+If the sink rejects a line or recording reaches its size limit, Ratio sends no more lines to
+that sink and the turn continues. `TapeHost::resumable()` reports whether a sink has accepted
+the header and all streamed lines so far and the recording is neither headless nor truncated.
+
 **The turn sequence.** In record mode the tape host gives every **scheduling event** of a turn one
 number from a single turn-global sequence, in the order the events happen:
 
@@ -225,6 +233,13 @@ number from a single turn-global sequence, in the order the events happen:
   failed or re-issued), the `ended` outcome `interrupted` for an open call whose scope was
   cancelled, and a `honoured` event for a recorded approval it did not ask again.
 
+- **agent admission refusal** (version 10): when an agent start is refused by an enclosing
+  `max_agents` cap, the tape records `agent_refuse` with fields in the order `{ key, limiter }`.
+  `key` is the canonical base effect key for that start; `limiter` is the path of the exact
+  frame that applied the cap. This terminal denial has no agent reservation, `issue`, host
+  operation, entry or completion. Recording it before the scheduler unwinds lets replay
+  distinguish a refused start from an unissued frontier.
+
 The **write-ahead rule**: on load, every entry of a version 10 tape (but a session-cache hit's)
 must follow its call's `admit` or `issue`. A call is **open** when the tape holds an `issue` for
 it, or an `admit` not followed by a `refuse` or a `wait` of its key, and neither its entry nor an
@@ -239,6 +254,11 @@ its entry or its next admission; a call open at a `resume` is admitted or issued
 `honoured` event follows a `resume`, once per key, and names an approval or `declassify` answered
 with a Boolean before that `resume` and never ended. A call refused after its last admission (a
 part-way refusal) needs no entry or outcome.
+An `agent_refuse` is unique by base key and cannot share that key with an admission, issue,
+entry, completion, ended or interruption record, cache record, or reparent in either order.
+It is terminal and never a reparent resolution. A full tape must account for each marker;
+prefix replay consumes the exact key and limiter before considering a missing issue or
+unissued frontier.
 
 A hit on a `session`-scoped cache entry also records the entry's value, as an entry whose request
 digest is `cache` (chapter 06, `control`).
@@ -257,6 +277,16 @@ its key names (a cascade's attempt names its `budget` node, which is under that 
 resolved in, and the caps it computes must equal the recorded ones. A failed check is a `Replay`
 divergence. So a crafted tape cannot make the recorded decisions inconsistent with each other or
 lift a limit on what the replay really consumes (chapter 07, T13).
+
+For `agent_refuse`, structural tape verification checks that the owning frame was opened,
+that `limiter` names a recorded ancestor, and that the marker has no duplicate or conflicting
+same-key event. The tape does not encode configured `max_agents` caps or frame-close events,
+so this structural check cannot prove that the named limiter actually imposed the cap.
+During replay the driver must resolve the exact named limiter on the current machine path and
+prove it is an active ancestor whose frame configured an agent cap. It then returns the
+scoped `Budget { which: agents }` error without charging a reservation. An absent, inactive,
+or unrelated limiter is a replay divergence; the driver must not infer a different limiter
+from the nearest cap.
 
 **Tape storage.** The tape is a JSON Lines file. In a session it is part of the journal
 (`ratio_effect` events, chapter 08); headless runs write and read it with `--ratio-tape`
@@ -282,7 +312,8 @@ lines.
   (a request digest, an output-only effect's digest in `full` mode, the reply digest, a drained
   call's discarded response) is the redaction digest too, keyed with the session's key, which
   recording requires. A tape whose recording stopped at its size limit says so and is refused
-  for replay.
+  for replay. `agent_refuse` is additive to version 10: readers that support it still read
+  earlier version 10 tapes, while older version 10 readers may reject tapes containing it.
 - The user's answers are never taken from a tape: an approval, a `declassify` and every other
   built-in the user answers (`session.ask`) are asked live in replay, under the replaying
   session's own rules (an unattended session refuses or recommends), so a crafted tape cannot
@@ -345,7 +376,8 @@ One turn, step by step:
    (`docs/03-agent-engine.md#queueing-and-steering`) are delivered only at safe points. In Ratio,
    every `model.chat` on a conversation is preceded by a safe point for that conversation, and
    `context.safe_point()` makes one explicitly. A safe point also runs mid-turn compaction when it
-   is due. Steering never lands between a tool call and its result, because the conversation API
+   is due; its model calls are charged to the budget, and an explicit safe point is admitted for one
+   model call. Steering never lands between a tool call and its result, because the conversation API
    refuses to add any other message while a tool call is unanswered.
 5. The entry returns a `Reply`. Its text is the turn's final reply; the engine saves the
    conversation, appends to `<id>.turns.jsonl`, writes the package state if it changed, and emits
@@ -374,6 +406,15 @@ program.
 stage may instead **resume by replay**: re-run the entry with the recorded tape until the tape
 runs out, which rebuilds the interpreter state exactly, then continue live. This is possible
 only because of R3; it is listed in chapter 10 as an optional stage.
+
+The library can preflight a proposed resume from a version 10 journal prefix. It checks
+that the prefix has no end or truncation marker, matches the requested recording mode,
+and was recorded with its response bodies available. The same ledger and event checks
+apply as in complete replay, but an open admission, drain or cache wait may remain at
+the cut. Preflight refuses a turn whose wall cap is exhausted, using the greater of the
+host's elapsed time including downtime and the latest timed event on the tape. It
+reports the calls open at the cut and prepares the continuation in memory. Execution
+and the switch to live effects are gated on the scheduler's resume support.
 
 **Subagents.** A subagent spawned with a Ratio harness is an ordinary engine subagent
 (`docs/03-agent-engine.md#reactive-delegation`): it has a task id, events, an agent record and a

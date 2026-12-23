@@ -34,9 +34,12 @@
 
 pub mod args;
 pub mod builtins;
+#[cfg(all(test, feature = "r6-token-pilot"))]
+mod checked_token_tests;
 pub mod commitments;
 #[cfg(test)]
 mod computed_tests;
+pub mod context_policy;
 pub mod control;
 mod driver;
 mod drop;
@@ -54,6 +57,7 @@ pub mod model;
 #[cfg(test)]
 mod offload_tests;
 mod ops;
+pub mod overlay;
 mod plist;
 mod pmap;
 mod pool;
@@ -71,7 +75,9 @@ mod stack;
 pub mod suite;
 pub mod tape;
 pub mod testing;
+pub mod trusted_patch;
 mod value;
+pub mod vision;
 pub mod work;
 
 #[cfg(feature = "host-tests")]
@@ -94,14 +100,17 @@ pub use pool::{
     JOBS_IN_FLIGHT, OFFLOAD_ELEMENTS, OFFLOAD_STEPS, OFFLOAD_TEXT_BYTES, Pool, PoolSession,
     Thresholds, Waiter,
 };
-pub use prepare::{Entry, LoadedPackage, LoadedProgram, PrepareError, Prepared, prepare};
-pub use value::{Fault, MAX_DEPTH, MAX_ELEMS, MAX_STR_BYTES, Str, Value};
+pub use prepare::{
+    Entry, LoadedPackage, LoadedProgram, PrepareError, Prepared, SlotSelectionError, prepare,
+};
+pub use value::{Fault, Image, MAX_DEPTH, MAX_ELEMS, MAX_STR_BYTES, Str, Value};
 
 /// Starts an evaluation of `entry` with `args`.
 ///
 /// # Errors
 ///
-/// When `entry` is not a function the core interpreter can run, or the arguments do not fit.
+/// When `entry` is not a function the core interpreter can run, the arguments do not fit,
+/// or the program requires a host that supports typed subagent reports.
 pub fn evaluate(
     prepared: Arc<Prepared>,
     entry: Entry,
@@ -109,6 +118,7 @@ pub fn evaluate(
     limits: Limits,
     cancel: CancelToken,
 ) -> Result<Evaluation, StartError> {
+    require_typed_report_host(&prepared, &host::NoHost)?;
     Machine::new(prepared, entry, args, limits, cancel).map(Evaluation::new)
 }
 
@@ -127,6 +137,7 @@ pub fn evaluate_in(
     cancel: CancelToken,
     session: &frame::Session,
 ) -> Result<Evaluation, StartError> {
+    require_typed_report_host(&prepared, &host::NoHost)?;
     Machine::with_session(prepared, entry, args, limits, cancel, session).map(Evaluation::new)
 }
 
@@ -137,7 +148,8 @@ pub fn evaluate_in(
 ///
 /// # Errors
 ///
-/// As [`evaluate`].
+/// When the entry or arguments are invalid, or the host lacks a capability the program
+/// requires for Ratio tools or typed subagent reports.
 pub fn evaluate_with(
     prepared: Arc<Prepared>,
     entry: Entry,
@@ -152,8 +164,44 @@ pub fn evaluate_with(
     if !prepared.tools.is_empty() && !host.offers_ratio_tools() {
         return Err(StartError::RatioTools);
     }
+    require_typed_report_host(&prepared, host.as_ref())?;
     Machine::with_session(prepared, entry, args, limits, cancel, session)
         .map(|m| Evaluation::with_host(m, host))
+}
+
+/// Starts a hosted execution with a host-approved overlay for the prepared entry closure.
+///
+/// The host must obtain the exact approved pin from its native approval flow before creating
+/// an approved overlay.
+///
+/// # Errors
+///
+/// As [`evaluate_with`]. Also returns an error if the overlay does not match the
+/// entry closure or its values exceed the execution heap limit.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "matches evaluate_with plus the selected overlay"
+)]
+pub fn evaluate_with_overlay(
+    prepared: Arc<Prepared>,
+    entry: Entry,
+    args: Vec<Value>,
+    limits: Limits,
+    cancel: CancelToken,
+    session: &frame::Session,
+    host: Arc<dyn host::Host>,
+    overlay: &overlay::ApprovedOverlay,
+) -> Result<Evaluation, StartError> {
+    let mut evaluation = evaluate_with(prepared, entry, args, limits, cancel, session, host)?;
+    evaluation.machine().install_overlay(overlay)?;
+    Ok(evaluation)
+}
+
+fn require_typed_report_host(prepared: &Prepared, host: &dyn host::Host) -> Result<(), StartError> {
+    if prepared.needs_typed_agent_reports() && !host.offers_typed_agent_reports() {
+        return Err(StartError::TypedAgentReports);
+    }
+    Ok(())
 }
 
 /// The value as compact JSON, without its type (as the conformance runner prints results):

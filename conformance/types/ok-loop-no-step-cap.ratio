@@ -1,0 +1,30 @@
+// expect: check-ok
+
+// `max_steps: none` sets no step cap. A guard or a frame budget ends the loop instead.
+
+fn guarded(conv: Conversation) -> LoopResult {
+  model.loop(conv, max_steps: none, guard: { repeats: 3, period: 2 })
+}
+
+fn with_defaults(conv: Conversation) -> LoopResult {
+  model.loop(conv, max_steps: none, guard: {})
+}
+
+harness budgeted(goal: Str) -> LoopResult
+  with { budget: { tokens: 200k } }
+{
+  let conv = context.current()
+  context.append_user(conv, prompt { instruct goal })
+  model.loop(conv, max_steps: none)
+}
+
+fn in_a_block(conv: Conversation) -> LoopResult {
+  with { budget: { model_calls: 40 } } {
+    model.loop(conv, max_steps: none)
+  }
+}
+
+// A cap needs neither.
+fn capped(conv: Conversation) -> LoopResult {
+  model.loop(conv, max_steps: 12)
+}

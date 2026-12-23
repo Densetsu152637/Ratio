@@ -24,6 +24,15 @@ use crate::labels::Labels;
 use crate::plist::List;
 use crate::pmap::Map;
 
+#[cfg(all(test, feature = "r6-token-pilot"))]
+mod checked;
+#[cfg(all(test, feature = "r6-token-pilot"))]
+pub(crate) use checked::{CHECKED_ARGUMENTS_DISPLAY, CheckedKind};
+
+mod image;
+pub(crate) use image::IMAGE_TOKEN;
+pub use image::Image;
+
 /// How deeply values may nest (lists of lists, records of records, closures capturing
 /// closures). Deeper values are refused with `Invalid`, so walking, comparing and dropping a
 /// value always fits a small stack (the parser's nesting limit is 256 too).
@@ -296,6 +305,18 @@ pub(crate) struct RangeData {
     _charge: Charge,
 }
 
+/// The text of a string, or of a JSON string.
+fn json_string(value: &Value) -> Option<&str> {
+    match &value.repr {
+        Repr::Str(s) => Some(s.as_str()),
+        Repr::Json(j) => match &j.node {
+            Json::Str(s) => Some(s.as_str()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// A JSON node; the labels of each node are on the [`Value`] that holds it.
 #[derive(Debug)]
 pub(crate) enum Json {
@@ -417,11 +438,14 @@ pub(crate) enum Repr {
     /// A function the interpreter made ([`NativeData`]).
     Native(Arc<NativeData>),
     Json(Arc<JsonData>),
+    Image(Image),
     Prompt(Arc<PromptData>),
     /// A tool name.
     Tool(Str),
     /// A `Verified`: the proof an example passed its checks (slice X).
     Verified(Proof),
+    #[cfg(all(test, feature = "r6-token-pilot"))]
+    CheckedArgs(checked::CheckedArgs),
     /// A `Computed` (slice F): what an evaluator produced, with its kind, object, evaluator and
     /// operand names. Its fields are read, never written.
     Computed(Arc<RecordData>),
@@ -845,6 +869,8 @@ impl Value {
     pub(crate) fn for_each_child(&self, f: &mut dyn FnMut(&Value)) {
         match &self.repr {
             Repr::Tuple(a) => a.items.iter().for_each(f),
+            #[cfg(all(test, feature = "r6-token-pilot"))]
+            Repr::CheckedArgs(args) => args.tuple.items.iter().for_each(f),
             Repr::Record(r) | Repr::Computed(r) | Repr::Quote(r) => r.items.iter().for_each(f),
             Repr::List(l) => l.for_each(f),
             Repr::Map(m) => m.for_each(&mut |k, v| {
@@ -874,6 +900,8 @@ impl Value {
     pub(crate) fn meta(&self) -> Option<Meta> {
         Some(match &self.repr {
             Repr::Tuple(a) => a.meta,
+            #[cfg(all(test, feature = "r6-token-pilot"))]
+            Repr::CheckedArgs(args) => args.tuple.meta,
             Repr::Record(r) | Repr::Computed(r) | Repr::Quote(r) => r.meta,
             Repr::List(l) => l.meta(),
             Repr::Map(m) => m.meta(),
@@ -893,6 +921,7 @@ impl Value {
     pub fn weight(&self) -> u64 {
         match &self.repr {
             Repr::Str(s) | Repr::Tool(s) => s.chars().max(1),
+            Repr::Image(_) => IMAGE_TOKEN.len() as u64,
             Repr::Verified(_) => 1,
             Repr::Variant(_, _, name_len) => u64::from(*name_len).max(1),
             _ => self.meta().map_or(1, |m| m.weight),
@@ -923,6 +952,12 @@ impl Value {
     ) -> Result<Value, Fault> {
         let labels = self.labels;
         let mut out = match &self.repr {
+            #[cfg(all(test, feature = "r6-token-pilot"))]
+            Repr::CheckedArgs(_) => {
+                return Err(Fault::Invalid(
+                    "checked arguments cannot be declassified".to_owned(),
+                ));
+            }
             Repr::Tuple(a) => {
                 let items = a
                     .items
@@ -1131,6 +1166,22 @@ impl Value {
         Some(out)
     }
 
+    /// The members of a JSON object, in document order, each with its text when it is a
+    /// JSON string. `None` for any other value.
+    #[must_use]
+    pub fn json_members(&self) -> Option<Vec<(&str, Option<&str>)>> {
+        let Repr::Json(j) = &self.repr else {
+            return None;
+        };
+        let Json::Object(members) = &j.node else {
+            return None;
+        };
+        members
+            .iter()
+            .map(|(key, value)| Some((key.as_text()?, json_string(value))))
+            .collect()
+    }
+
     /// The parts of a tuple, each with the tuple's own labels added.
     #[must_use]
     pub fn parts(&self) -> Option<Vec<Value>> {
@@ -1201,9 +1252,12 @@ impl Value {
             | Repr::Memo(_)
             | Repr::Native(_) => "function",
             Repr::Json(_) => "Json",
+            Repr::Image(_) => "Image",
             Repr::Prompt(_) => "Prompt",
             Repr::Tool(_) => "ToolName",
             Repr::Verified(_) => "Verified",
+            #[cfg(all(test, feature = "r6-token-pilot"))]
+            Repr::CheckedArgs(_) => "checked arguments",
             Repr::Computed(_) => "Computed",
             Repr::Quote(_) => "Quote",
         }

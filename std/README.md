@@ -1,11 +1,11 @@
 # std: the built-in packages
 
 The sources of the built-in packages (`std:default`, `std:consul_escalation`,
-`std:plan_execute_verify`, `std:self_consistency` and `std:tdd_fix`) live here, one folder per
-package. The `ratio` library (package `ratio-lang`) embeds them at build time, so a host gets
-exactly the `std` of the release it depends on. Packages are written here and never authored at
-run time: a package of the `std` source cannot be produced by `write_harness`, a user folder, a
-plugin or a project.
+`std:plan_execute_verify`, `std:self_consistency`, `std:tdd_fix` and `std:workflow`) live here,
+one folder per package. The `ratio` library (package `ratio-lang`) embeds them at build time,
+so a host gets exactly the `std` of the release it depends on. Packages are written here and
+never authored at run time: a package of the `std` source cannot be produced by `write_harness`,
+a user folder, a plugin or a project.
 
 ## Layout
 

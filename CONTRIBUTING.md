@@ -21,7 +21,8 @@ what changed at the top of `spec/README.md`.
 
 ## Checks
 
-CI (`.github/workflows/ci.yml`) runs on every pull request and nightly, not on pushes:
+CI (`.github/workflows/ci.yml`) runs on pull requests, merge groups, nightly and on pushes to
+`train/**` (not on pushes to `main`, `experimental` or a release branch).
 
 | Job | What it runs |
 | --- | --- |
@@ -31,27 +32,55 @@ CI (`.github/workflows/ci.yml`) runs on every pull request and nightly, not on p
 | `docs` | markdownlint over every Markdown file (`.markdownlint-cli2.jsonc`), and `scripts/ci/check-links.py` for relative links and heading anchors |
 | `license` | `scripts/ci/check-license.py`: `LICENSE` is the MIT + No AI License and every crate inherits `LicenseRef-MIT-No-AI` |
 | `workflows` | actionlint (the image pinned by digest), and the runner-routing guard with its tests |
-| `CI gate` | Passes when every job above passed (on a pull request into `experimental`, `rust` needs one green OS leg), or was skipped by the documentation fast path or because no Rust package is affected |
+| `quick` | For pull requests into a `release/*` branch: the checks of `rust` on hosted Linux, for the affected packages; `quick (windows)` repeats them on Windows when platform code changed |
+| `CI gate` | Requires the checks selected for this run. A pull request into a release branch must pass `quick` (and `quick (windows)` when selected), docs, license and workflow checks. A full-suite run must pass every OS leg, conformance and MSRV as well as the always-run checks |
 
-**One OS leg suffices on a pull request into `experimental`.** The experimental line iterates
-faster; merging `experimental` into `main`, a pull request into `main`, and the merge group
-need every leg (Linux, Windows, macOS) of `rust` green, and `release.yml` needs the release pull request's run
-to have passed on all three, so a release tag always has a fully green run behind it. `needs:` would wait for a
+### Release-train CI
+
+Every pull request into a `release/*` branch runs `quick` on hosted Linux alongside docs,
+license and workflow checks, whatever it changes: security paths and labels, version and changelog
+metadata and CI configuration too. `quick` runs `scripts/check-rust.sh` for the changed packages
+and their dependents (`scripts/ci/affected.py`; a change it cannot place runs every package), or
+format and clippy only when no Rust is affected. A change to platform code also runs `quick (windows)`;
+`PLATFORM_FILES` in `scripts/ci/train-scope.py` lists those files. No macOS job runs. The
+`full-ci` label asks for the full suite. `train/*` targets run full CI. The `changes` job prints the
+chosen scope and uses the PR base commit's copy of `scripts/ci/train-scope.py`, with full CI when
+that policy cannot be read.
+
+Name the next train for its target version, such as `release/0.8.1`, and create it from a commit
+that includes the CI policy. The train's aggregate PR runs the full workspace suite on Linux,
+Windows and macOS plus conformance and MSRV, and nothing runs on a push to the train branch or `main`. PR label
+changes and retargeting rerun the decision. The release tag workflow requires that run to have passed on all
+three systems.
+
+### Snapshot failures
+
+When the full Rust checks on hosted Linux fail because a frontend, lowering, diagnostics or
+guard snapshot changed, the run publishes a `ratio-snapshot-patch-<attempt>` artifact. Review the
+patch from the failed run against that revision before applying it. Snapshot mismatches still
+fail CI, and the check writes candidate output to temporary storage for comparison.
+
+### Experimental CI
+
+**One OS leg suffices on an ordinary pull request into `experimental`.** The experimental line iterates
+faster. An ordinary PR into `main` requires all OS legs when Rust checks are selected by the
+affected-package and documentation rules. An `experimental` integration PR into `main` runs the
+full suite. `needs:` would wait for a
 stuck macOS runner, so two gate jobs exist, exclusive by their `if:`: `CI gate` (`gate`; needs every
 job; skipped on a pull request into `experimental`) and `CI gate (experimental)` (`gate-any-os`; the
 reverse). The names differ on purpose: GitHub counts a skipped job as success, so a skipped twin
 named `CI gate` could satisfy a requirement on `CI gate` before the full gate, which waits for
 every leg, has a check run. Tooling that watches a pull request into `experimental` reads
 `CI gate (experimental)`.
-`gate-any-os` needs only the OS-independent jobs (`conformance`, `msrv`, `docs`, `license`,
-`workflows`, `changes`), then `scripts/ci/gate-any-os.sh` polls this run's job list through the API
-(`actions: read`, the workflow's read-only token) every 30 seconds: `rust` passes as soon as one leg
-succeeds, without waiting for the others, which keep running and report as information; it fails
-when every leg finished and none succeeded; the job's 130-minute timeout bounds the wait. `scripts/ci/test-gate-any-os.sh` tests the
-judgement offline.
 
-**Stability markers.** After a push to `experimental`, on the proof of its release pull request's CI run, (never a pull request, a fork or a
-self-hosted runner), `.github/workflows/stable-markers.yml` runs `scripts/ci/stable-markers.sh`. For each OS
+`gate-any-os` waits for the OS-independent jobs and then uses `scripts/ci/gate-any-os.sh` to poll
+the run's job list every 30 seconds. For an ordinary PR, one green Rust leg passes the gate.
+For train, release and security PRs, each of the three named OS jobs must pass.
+`scripts/ci/test-gate-any-os.sh` covers the polling decisions.
+
+**Stability markers.** After a push to `experimental` (never from a fork),
+`.github/workflows/stable-markers.yml` reads the release pull request's CI run and runs
+`scripts/ci/stable-markers.sh`. For each OS
 (`windows`, `linux`, `macos`) whose legs all passed for that commit it moves the lightweight tag
 `experimental-stable-<os>` to it (a forced `PATCH` of `git/refs/tags/...`; a `POST` when missing), only
 forward (the commit the marker holds must be an ancestor of the new one, so rerunning an old run
@@ -63,7 +92,7 @@ The repository's tag rulesets cover `v*` only, so they do not touch these tags. 
 client that tracks `experimental` should follow the marker of its own OS**, not the branch tip.
 `scripts/ci/test-stable-markers.sh` tests the table and the moves offline.
 
-A change that only edits documentation takes a fast path. The `changes` job runs
+In the ordinary CI lane, a change that only edits documentation takes a fast path. The `changes` job runs
 `scripts/ci/docs-only.sh` (on a pull request, the copy at the base revision, so a pull request
 cannot change its own classification). `rust`, `conformance` and `msrv` are skipped only when
 every changed file is an added or modified file on its allow-list (`README.md`,
@@ -80,7 +109,7 @@ packages it.
 
 ### Faster CI
 
-Four things keep CI time down without lowering what a merge needs to pass.
+The ordinary CI lane keeps its existing optimizations.
 
 - **Affected packages only.** On a pull request, `scripts/ci/affected.py` (run by `changes`, from
   `cargo metadata --no-deps` and `git diff`) lists the Rust packages the change touches plus
@@ -93,7 +122,7 @@ Four things keep CI time down without lowering what a merge needs to pass.
   path). Everything runs when the change touches `Cargo.lock`, a root `Cargo.toml`, the toolchain or
   formatter files, `deny.toml`, `.gitattributes`, `.github/`, `.cargo/`, `.config/`, `scripts/`, `conformance/`, `spec/` or `std/` (most
   crates' tests read the corpus and the specification, and `ratio-lang` embeds `std/`), or any path
-  outside a package that is not known to be Rust-free (`docs/**/*.md`, `CHANGELOG.md`,
+  outside a package that is not known to be Rust-free (`docs/**/*.md`, `CHANGELOG.md`, `changelog.d/`,
   `CONTRIBUTING.md`, `LICENSE`). `README.md` is read by the CLI's tests and affects `ratio-cli` and
   `ratio-lang` (the table `EXTRA_READERS` in the script). `ALWAYS_RUN` names the packages whose
   tests scan the whole workspace and so run whenever anything is affected; none of Ratio's do today.
@@ -124,7 +153,7 @@ to a self-hosted runner labelled `imperium-local`; every other event (forks and 
 `main`, merge groups) runs the whole workflow on GitHub-hosted runners. Each such `runs-on` is
 `(owner's own pull request && switch) && local label || hosted label`, and **the switch is
 opt-in**: the repository variable `IMPERIUM_LOCAL_RUNNERS` must be `on`. No runner is registered
-for this repository (the Imperium runners are registered on `Imperium-AI` only), and a job routed
+for this repository (the Imperium runners are registered on `Imperium-App` only), and a job routed
 to a label that nothing serves waits for a runner forever, so with the variable unset (the default,
 and any value but `on`) every job runs hosted. To use local runners, register a Windows runner for
 this repository with only the custom label `imperium-local` (no default labels) and Git Bash first
@@ -151,7 +180,7 @@ labels, matrices, env, a `.yaml` file) and requires the guard to catch it.
 | Job | Runner for an owner pull request with the switch on | Stays hosted because |
 | --- | --- | --- |
 | `rust` | Windows leg: `imperium-local`; the Linux and macOS legs hosted | the other two legs are the cross-platform check |
-| `changes` | hosted | `cargo metadata` and the base-commit scripts run on Linux, and it must not wait on a runner |
+| `changes`, `quick`, `quick (windows)` | hosted | Scope selection and node checks |
 | `conformance`, `msrv`, `docs`, `license`, `workflows` | hosted | Linux jobs (`workflows` runs actionlint in a Docker container) |
 | `CI gate` (`gate`, `gate-any-os`), `stable-markers`, `release` | hosted | the required gate and the release never depend on a local machine |
 
@@ -172,8 +201,8 @@ chapters and headings it tests; the `spec` test fails otherwise. Files are byte-
 
 Releases are tags `vX.Y.Z` on `main`, made only from a commit whose CI is green, with the
 workspace version bumped to match. `.github/workflows/release.yml` runs on every pushed `v*` tag
-and creates the GitHub release only if the tagged commit is on `main`, the CI run of the release pull request that
-made it passed on all three systems, and the workspace version equals the tag.
+and creates the GitHub release only if the tagged commit is on `main`, the release pull request's
+CI run passed on all three systems, and the workspace version equals the tag.
 
 The maintainer protects tags with a repository ruleset (Settings, Rules, Rulesets): target
 `v*` tags, restrict creation to the maintainer, and block updates and deletions. It is a

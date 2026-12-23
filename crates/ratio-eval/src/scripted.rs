@@ -20,8 +20,9 @@
 //! answers fails with "no scripted reply", naming the request's `model.prompt_hash` and its
 //! first 200 characters; the failure is also kept ([`ScriptedHost::script_failures`]).
 //!
-//! The host never answers `eval.script_model` or `eval.script_tool`: those script the testing
-//! host only ([`crate::testing`]), and every other host answers them `Invalid`.
+//! The host never answers `eval.script_model`, `eval.script_tool`, `eval.script_agent` or
+//! `eval.agent_calls`: those script and read the testing host
+//! only ([`crate::testing`]), and every other host answers them `Invalid`.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
@@ -41,6 +42,34 @@ use crate::host::{
 };
 use crate::labels::Labels;
 use crate::value::Value;
+
+mod checkpoint;
+mod images;
+#[cfg(test)]
+mod operation_handler_tests;
+
+pub(crate) use checkpoint::ScriptCheckpoint;
+pub use images::{ImageCallPart, ImageModelCall};
+
+use images::{ModelMedia, scripted_input_tokens};
+
+/// The reply to a request its watch stops: the signal and a token's usage, and no scripted
+/// reply taken.
+fn stopped_for_loop(
+    req: &ModelRequest,
+    signal: Option<crate::host::LoopSignal>,
+) -> Option<ModelResponse> {
+    let watch = req.loop_watch?;
+    (watch.action == crate::host::LoopAction::Stop && signal.is_some()).then(|| ModelResponse {
+        usage: Usage {
+            output_tokens: 1,
+            ..Usage::default()
+        },
+        finish: crate::host::Finish::Cancelled,
+        loop_signal: signal,
+        ..ModelResponse::default()
+    })
+}
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -84,8 +113,8 @@ pub struct Scripted {
     pub answer: Result<Labelled<String>, HostError>,
     /// What the call used. `None`: no input, and output `⌈bytes / 4⌉` (unless `count_input`).
     pub usage: Option<Usage>,
-    /// With no `usage`: the input is counted by the host's tokenizer (`⌈bytes / 4⌉` of the
-    /// rendered request), as the testing host's default.
+    /// With no `usage`: count a text request's input as `⌈bytes / 4⌉` (the testing host's default).
+    /// Image requests always count input unless `usage` is set.
     pub count_input: bool,
     /// Token log probabilities, given when the request asks for them.
     pub tokens: Option<Vec<TokenLogprob>>,
@@ -282,11 +311,28 @@ struct Record {
     created: bool,
 }
 
+type OperationHandler =
+    dyn Fn(&FrameCtx, &Operation) -> Option<Result<Value, HostError>> + Send + Sync;
+
+type ToolHandler = dyn Fn(&ToolInvocation) -> Option<Result<Value, HostError>> + Send + Sync;
+
+/// A frame's effective authority at a scripted host boundary.
+#[derive(Clone, Debug)]
+pub struct ScopeObservation {
+    /// `open_frame` for an admitted frame, otherwise the operation or event builtin.
+    pub action: String,
+    /// The frame path supplied to the host.
+    pub path: String,
+    /// The effective scope supplied to the host.
+    pub scope: Arc<Scope>,
+}
+
 /// The host's state.
 #[derive(Default)]
 struct State {
     tools: HashMap<String, ToolSpec>,
-    replies: VecDeque<Scripted>,
+    // Share unchanged queues across cuts and keep reply payloads shared on mutation.
+    replies: Arc<VecDeque<Arc<Scripted>>>,
     /// Calls the script could not answer, with why (the test fails on any).
     script_failures: Vec<String>,
     cards: HashMap<String, ModelCard>,
@@ -294,11 +340,16 @@ struct State {
     counts: Vec<(String, Countable)>,
     /// Every count received, admission's included.
     count_calls: usize,
+    embed_calls: usize,
     /// Chat requests received, as the host saw them.
     chats: Vec<ChatRequest>,
     /// Engine operations received whole (their rendered prompt arguments included).
     operations: Vec<Operation>,
     ops: HashMap<String, VecDeque<Result<Value, String>>>,
+    /// What the compactor used while each next call of a built-in was answered.
+    compactions: HashMap<String, VecDeque<Vec<Usage>>>,
+    operation_handler: Option<Arc<OperationHandler>>,
+    tool_handler: Option<Arc<ToolHandler>>,
     /// The commitments store (R-HL/S8): what `commitments.*` is answered from when no answer
     /// is queued for it.
     commitments: crate::commitments::store::Store,
@@ -312,6 +363,7 @@ struct State {
     ended: Vec<(String, CancelOutcome)>,
     events: Vec<RatioEvent>,
     opened: Vec<String>,
+    scope_trace: Option<Vec<ScopeObservation>>,
     closed: Vec<(String, FrameOutcome)>,
     sequence: HashMap<String, usize>,
     barriers: HashMap<String, Barrier>,
@@ -328,6 +380,7 @@ struct State {
     conversation_labels: HashMap<u64, Labels>,
     denied: HashSet<String>,
     model_calls: Vec<ModelRequest>,
+    image_model_calls: Vec<ImageModelCall>,
     /// Scripted streams, one per `model.stream` call, in call order: the deltas, and the
     /// usage reported if the stream is cancelled (`None`: the host counts the text received).
     streams: VecDeque<(Vec<String>, Option<Usage>, StreamEnding)>,
@@ -335,9 +388,23 @@ struct State {
     streamed: Vec<(usize, bool)>,
     /// Token log probabilities given with the next replies, in order.
     tokens: VecDeque<Vec<crate::host::TokenLogprob>>,
+    /// The reasoning each next watched call streams, as deltas, in order.
+    reasoning: VecDeque<Vec<String>>,
     /// The main-conversation system prompts the entry frames applied, in order, each with how
     /// it was applied (replacing the host's or appended to it).
     main_systems: Vec<MainSystem>,
+}
+
+impl State {
+    fn record_scope(&mut self, action: &str, frame: &FrameCtx) {
+        if let Some(trace) = &mut self.scope_trace {
+            trace.push(ScopeObservation {
+                action: action.to_owned(),
+                path: frame.path.to_string(),
+                scope: Arc::clone(&frame.scope),
+            });
+        }
+    }
 }
 
 /// A host answering from scripts (see the module documentation).
@@ -353,6 +420,7 @@ pub struct ScriptedHost {
     frozen: AtomicBool,
     instant: AtomicBool,
     count_fails: AtomicBool,
+    images: AtomicBool,
     /// Breaks the decoding contract (slice D): 1 answers a request that requires its schema
     /// enforced without a mechanism; 2 claims `grammar` for every request.
     lax_decoding: std::sync::atomic::AtomicU8,
@@ -362,6 +430,9 @@ pub struct ScriptedHost {
     wall: std::sync::atomic::AtomicI64,
     /// Plays a host that does not offer Ratio tools (`HOST_API_VERSION` 7, R-HL/S1).
     no_ratio_tools: AtomicBool,
+    no_typed_agent_reports: AtomicBool,
+    /// Plays a host that assembles no section policy (`HOST_API_VERSION` 11).
+    no_context_policy: AtomicBool,
 }
 
 /// The scripted wall clock's first reading: 2026-01-01T00:00:00Z.
@@ -379,6 +450,16 @@ impl ScriptedHost {
     /// refused at load.
     pub fn refuse_ratio_tools(&self) {
         self.no_ratio_tools.store(true, Ordering::SeqCst);
+    }
+
+    /// Refuses programs that use typed subagent reports.
+    pub fn refuse_typed_agent_reports(&self) {
+        self.no_typed_agent_reports.store(true, Ordering::SeqCst);
+    }
+
+    /// Refuses an append that carries a section policy.
+    pub fn refuse_context_policy(&self) {
+        self.no_context_policy.store(true, Ordering::SeqCst);
     }
 
     #[must_use]
@@ -404,10 +485,13 @@ impl ScriptedHost {
             frozen: AtomicBool::new(false),
             instant: AtomicBool::new(false),
             count_fails: AtomicBool::new(false),
+            images: AtomicBool::new(false),
             lax_decoding: std::sync::atomic::AtomicU8::new(0),
             strict: AtomicBool::new(false),
             wall: std::sync::atomic::AtomicI64::new(WALL_START),
             no_ratio_tools: AtomicBool::new(false),
+            no_typed_agent_reports: AtomicBool::new(false),
+            no_context_policy: AtomicBool::new(false),
         }
     }
 
@@ -434,7 +518,8 @@ impl ScriptedHost {
 
     /// Queues a scripted reply.
     pub fn script(&self, reply: Scripted) -> &Self {
-        lock(&self.st).replies.push_back(reply);
+        let mut state = lock(&self.st);
+        Arc::make_mut(&mut state.replies).push_back(Arc::new(reply));
         self
     }
 
@@ -493,18 +578,25 @@ impl ScriptedHost {
                         .find(|&i| st.replies[i].when.is_none() && fits(&st.replies[i]))
                 })
         };
-        match chosen.and_then(|i| st.replies.remove(i)) {
-            Some(r) => Ok(r),
+        let preview = || {
+            if req.secret && req.rendered.has_images() {
+                "[redacted]".to_owned()
+            } else {
+                text.chars().take(200).collect::<String>()
+            }
+        };
+        match chosen.and_then(|i| Arc::make_mut(&mut st.replies).remove(i)) {
+            Some(r) => Ok(Arc::unwrap_or_clone(r)),
             None if strict => Err(format!(
                 "no scripted reply for a call in the concurrent branch `{}`: script this call with `when` (request {}: {})",
                 key.branch,
                 req.rendered.hash(),
-                text.chars().take(200).collect::<String>()
+                preview()
             )),
             None => Err(format!(
                 "no scripted reply (request {}: {})",
                 req.rendered.hash(),
-                text.chars().take(200).collect::<String>()
+                preview()
             )),
         }
     }
@@ -533,10 +625,7 @@ impl ScriptedHost {
 
     /// Queues a model reply.
     pub fn reply(&self, text: &str, labels: Labels) -> &Self {
-        lock(&self.st)
-            .replies
-            .push_back(Scripted::text(text, labels));
-        self
+        self.script(Scripted::text(text, labels))
     }
 
     /// Queues a streamed reply for the next `model.stream`: its deltas, and what a cancelled
@@ -599,6 +688,79 @@ impl ScriptedHost {
             .entry(builtin.to_owned())
             .or_default()
             .push_back(answer);
+        self
+    }
+
+    /// The reasoning the next watched call (`ModelRequest::loop_watch`) with none queued yet
+    /// streams. The host feeds it to a [`LoopDetector`](crate::host::LoopDetector): on a loop
+    /// under [`LoopAction::Stop`](crate::host::LoopAction::Stop) the call takes no scripted
+    /// reply; otherwise it is answered as scripted, with the signal.
+    pub fn reasoning(&self, deltas: &[&str]) -> &Self {
+        lock(&self.st)
+            .reasoning
+            .push_back(deltas.iter().map(|d| (*d).to_owned()).collect());
+        self
+    }
+
+    /// What the watch finds in the next queued reasoning. The text goes no further.
+    fn watched_signal(&self, req: &ModelRequest) -> Option<crate::host::LoopSignal> {
+        req.loop_watch?;
+        let deltas = lock(&self.st).reasoning.pop_front()?;
+        let mut detector = crate::host::LoopDetector::new();
+        deltas.iter().find_map(|d| detector.push(d))
+    }
+
+    /// Reports the compactor's model calls while the next call of `builtin` that has none queued
+    /// yet is answered, as a host that compacts does through
+    /// [`EffectCtx::compactor`](crate::host::EffectCtx::compactor). Answered operations,
+    /// generations and chats report them; streams do not.
+    pub fn compacts(&self, builtin: &str, calls: &[Usage]) -> &Self {
+        lock(&self.st)
+            .compactions
+            .entry(builtin.to_owned())
+            .or_default()
+            .push_back(calls.to_vec());
+        self
+    }
+
+    fn report_compaction(&self, builtin: &str, cx: &EffectCtx) {
+        let queued = lock(&self.st)
+            .compactions
+            .get_mut(builtin)
+            .and_then(VecDeque::pop_front);
+        for usage in queued.into_iter().flatten() {
+            cx.compactor.record(usage);
+        }
+    }
+
+    /// Set a live fallback for operations without a queued or built-in scripted answer.
+    /// The handler runs outside the scripted host's state lock.
+    /// Replacing it also releases the previous handler outside the lock.
+    pub fn operation_handler(
+        &self,
+        handler: impl Fn(&FrameCtx, &Operation) -> Option<Result<Value, HostError>>
+        + Send
+        + Sync
+        + 'static,
+    ) -> &Self {
+        let handler: Arc<OperationHandler> = Arc::new(handler);
+        let previous = lock(&self.st).operation_handler.replace(handler);
+        drop(previous);
+        self
+    }
+
+    /// Answers a call of a scripted tool from the call itself, so that a `dispatch` or
+    /// `dispatch_all` can answer with results for the calls it carries. It is asked after the
+    /// host's scope and secrecy checks, only for a tool registered with
+    /// [`ScriptedHost::tool`]; `None` keeps that tool's behaviour. It runs outside the
+    /// scripted host's state lock.
+    pub fn tool_handler(
+        &self,
+        handler: impl Fn(&ToolInvocation) -> Option<Result<Value, HostError>> + Send + Sync + 'static,
+    ) -> &Self {
+        let handler: Arc<ToolHandler> = Arc::new(handler);
+        let previous = lock(&self.st).tool_handler.replace(handler);
+        drop(previous);
         self
     }
 
@@ -742,6 +904,19 @@ impl ScriptedHost {
         lock(&self.st).events.clone()
     }
 
+    /// Records subsequent admitted frame opens, operations received, and delivered events.
+    /// Calling this again preserves the observations already recorded.
+    pub fn enable_scope_trace(&self) {
+        lock(&self.st).scope_trace.get_or_insert_with(Vec::new);
+    }
+
+    /// Returns a snapshot of the recorded scopes in observation order.
+    /// The snapshot is empty until recording is enabled and an observation is made.
+    #[must_use]
+    pub fn scope_trace(&self) -> Vec<ScopeObservation> {
+        lock(&self.st).scope_trace.clone().unwrap_or_default()
+    }
+
     /// The approvals the user was asked, as the host received them.
     #[must_use]
     pub fn asked(&self) -> Vec<ApprovalRequest> {
@@ -752,6 +927,12 @@ impl ScriptedHost {
     #[must_use]
     pub fn counts(&self) -> Vec<(String, Countable)> {
         lock(&self.st).counts.clone()
+    }
+
+    /// How many embedding requests the host received.
+    #[must_use]
+    pub fn embed_calls(&self) -> usize {
+        lock(&self.st).embed_calls
     }
 
     /// How many counts the host was asked for, admission's included.
@@ -772,7 +953,7 @@ impl ScriptedHost {
         lock(&self.st).chats.clone()
     }
 
-    /// The model requests received.
+    /// The text model requests received.
     #[must_use]
     pub fn model_calls(&self) -> Vec<ModelRequest> {
         lock(&self.st).model_calls.clone()
@@ -1102,9 +1283,15 @@ impl ScriptedHost {
             .and_then(|(_, v)| v.as_text())
             .unwrap_or_default()
             .to_owned();
-        let r = Arc::clone(&self)
-            .dispatch(&key, &tool, &first, spec, &cx)
-            .await;
+        let handler = lock(&self.st).tool_handler.clone();
+        let r = match handler.and_then(|handler| handler(&call)) {
+            Some(answer) => answer,
+            None => {
+                Arc::clone(&self)
+                    .dispatch(&key, &tool, &first, spec, &cx)
+                    .await
+            }
+        };
         self.in_flight.fetch_sub(1, Ordering::SeqCst);
         if let Some(s) = lock(&self.st).seen.get_mut(index) {
             s.finished = Some(Instant::now());
@@ -1272,6 +1459,7 @@ struct ScriptedStream {
     deltas: VecDeque<String>,
     sent: usize,
     bytes: u64,
+    input_tokens: u64,
     cancelled_usage: Option<Usage>,
     cancel: crate::machine::CancelToken,
     wait: u32,
@@ -1297,7 +1485,7 @@ impl crate::host::ModelStream for ScriptedStream {
             self.done = true;
             lock(&self.host.st).streamed.push((self.sent, true));
             let usage = self.cancelled_usage.unwrap_or(Usage {
-                input_tokens: 0,
+                input_tokens: self.input_tokens,
                 output_tokens: output,
                 cost: 0,
             });
@@ -1329,7 +1517,7 @@ impl crate::host::ModelStream for ScriptedStream {
         }
         Poll::Ready(StreamItem::End(StreamEnd {
             usage: Usage {
-                input_tokens: 0,
+                input_tokens: self.input_tokens,
                 output_tokens: output,
                 cost: 0,
             },
@@ -1338,27 +1526,116 @@ impl crate::host::ModelStream for ScriptedStream {
     }
 }
 
-impl Host for ScriptedHost {
-    fn stream(
+impl ScriptedHost {
+    /// Commits and returns a scripted operation answer at invocation time, without polling.
+    pub(crate) fn operation_answer(
+        &self,
+        frame: &FrameCtx,
+        op: &Operation,
+    ) -> Result<Value, HostError> {
+        let refuse = op.secret && crate::host::operation_rule(&op.builtin) == SinkRule::Refuse;
+        // The script operations are the testing host's alone.
+        if crate::host::guard_is_script(&op.builtin) {
+            let e = HostError::Invalid {
+                message: format!(
+                    "`{}` scripts the testing host only (`ratio test`)",
+                    op.builtin
+                ),
+            };
+            let mut st = lock(&self.st);
+            st.record_scope(&op.builtin, frame);
+            st.ops_seen.push((op.builtin.to_string(), op.args.clone()));
+            return Err(e);
+        }
+        let answer = {
+            let mut st = lock(&self.st);
+            st.record_scope(&op.builtin, frame);
+            st.ops_seen.push((op.builtin.to_string(), op.args.clone()));
+            st.operations.push(op.clone());
+            let queued = st.ops.get_mut(&*op.builtin).and_then(VecDeque::pop_front);
+            match queued {
+                None if &*op.builtin == "meta.setting" => {
+                    let text = |name: &str| {
+                        op.args
+                            .iter()
+                            .find(|(n, _)| &**n == name)
+                            .and_then(|(_, v)| v.as_text())
+                            .unwrap_or_default()
+                            .to_owned()
+                    };
+                    let set = st.settings.get(&(text("package"), text("key")));
+                    Some(Ok(set.cloned().unwrap_or_else(Value::none)))
+                }
+                // The store answers for the frame the host recorded, never a program's word.
+                None if op.builtin.starts_with("commitments.") && !refuse => {
+                    return st.commitments.operate(&frame.path, op);
+                }
+                queued => queued,
+            }
+        };
+        if refuse {
+            return Err(HostError::secrecy(format!(
+                "the engine refuses a secret to `{}`",
+                op.builtin
+            )));
+        }
+        match answer {
+            Some(Ok(v)) => Ok(v),
+            Some(Err(m)) => Err(HostError::Invalid { message: m }),
+            None => {
+                let handler = lock(&self.st).operation_handler.clone();
+                if let Some(answer) = handler.and_then(|handler| handler(frame, op)) {
+                    return answer;
+                }
+                Err(HostError::unsupported(format!(
+                    "no scripted answer for `{}`",
+                    op.builtin
+                )))
+            }
+        }
+    }
+
+    /// Consumes a scripted approval at invocation time, without polling.
+    pub(crate) fn approval_answer(&self, request: ApprovalRequest) -> Result<bool, HostError> {
+        let mut state = lock(&self.st);
+        state.asked.push(request);
+        state
+            .approvals
+            .pop_front()
+            .ok_or_else(|| HostError::Denied {
+                by: DeniedBy::Unattended,
+                message: "no scripted approval".to_owned(),
+            })
+    }
+
+    fn scripted_stream(
         self: Arc<Self>,
-        frame: FrameCtx,
+        frame: &FrameCtx,
         cx: EffectCtx,
         req: ModelRequest,
+        media: ModelMedia,
     ) -> Box<dyn crate::host::ModelStream> {
-        let mut failed = None;
-        if req.secret
+        let support = self.check_model_media(media, req.rendered.has_images(), frame, &req.model);
+        let valid_media = support.is_ok();
+        let mut failed = support.err();
+        if failed.is_none()
+            && req.secret
             && !self
-                .resolve_model(&frame, &req.model)
+                .resolve_model(frame, &req.model)
                 .is_ok_and(|c| c.location == Location::Local)
         {
             failed = Some(HostError::secrecy(
                 "the engine refuses a secret to a hosted model",
             ));
         }
-        let script = {
+        let input_tokens = media.input_tokens(&req.rendered);
+        // A refused image request must leave the stream script untouched.
+        let script = if valid_media && (failed.is_none() || media == ModelMedia::Text) {
             let mut st = lock(&self.st);
-            st.model_calls.push(req);
+            st.record_model_call(req, media);
             st.streams.pop_front()
+        } else {
+            None
         };
         let (deltas, cancelled_usage, ending) = script.unwrap_or_default();
         if failed.is_none() && deltas.is_empty() && cancelled_usage.is_none() {
@@ -1373,6 +1650,7 @@ impl Host for ScriptedHost {
             deltas: deltas.into(),
             sent: 0,
             bytes: 0,
+            input_tokens,
             cancelled_usage,
             cancel: cx.cancel,
             wait,
@@ -1381,12 +1659,19 @@ impl Host for ScriptedHost {
         })
     }
 
-    fn generate(
+    fn scripted_generate(
         self: Arc<Self>,
         frame: FrameCtx,
         cx: EffectCtx,
         req: ModelRequest,
+        media: ModelMedia,
     ) -> HostFuture<Result<ModelResponse, HostError>> {
+        if let Err(error) =
+            self.check_model_media(media, req.rendered.has_images(), &frame, &req.model)
+        {
+            return Box::pin(async move { Err(error) });
+        }
+        self.report_compaction(&req.builtin, &cx);
         // What the backend enforces of a schema (slice D): its card says. A request that requires
         // it on a model that enforces none is refused before it is sent, as the contract says.
         let structured = self
@@ -1411,7 +1696,9 @@ impl Host for ScriptedHost {
                     "this backend cannot enforce the schema the request requires",
                 ));
             }
-            lock(&self.st).model_calls.push(req.clone());
+            if media == ModelMedia::Text {
+                lock(&self.st).record_model_call(req.clone(), media);
+            }
             if req.secret {
                 let local = self
                     .resolve_model(&frame, &req.model)
@@ -1421,6 +1708,13 @@ impl Host for ScriptedHost {
                         "the engine refuses a secret to a hosted model",
                     ));
                 }
+            }
+            if media == ModelMedia::Images {
+                lock(&self.st).record_model_call(req.clone(), media);
+            }
+            let signal = self.watched_signal(&req);
+            if let Some(stopped) = stopped_for_loop(&req, signal) {
+                return Ok(stopped);
             }
             let r = self.take_reply(&req, &cx.key);
             let cancelled = Either(
@@ -1443,7 +1737,9 @@ impl Host for ScriptedHost {
             let text = r.answer?;
             let output = (text.value.len() as u64).div_ceil(4);
             let usage = r.usage.unwrap_or(Usage {
-                input_tokens: if r.count_input {
+                input_tokens: if media == ModelMedia::Images {
+                    scripted_input_tokens(&req.rendered)
+                } else if r.count_input {
                     (req.rendered.len() as u64).div_ceil(4)
                 } else {
                     0
@@ -1463,8 +1759,91 @@ impl Host for ScriptedHost {
                 finish: r.finish,
                 constrained,
                 tool_calls: r.tool_calls,
+                loop_signal: signal,
             })
         })
+    }
+
+    fn scripted_chat(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        req: ChatRequest,
+        media: ModelMedia,
+    ) -> HostFuture<Result<ModelResponse, HostError>> {
+        let has_images = req
+            .instructions
+            .as_ref()
+            .is_some_and(|rendered| rendered.has_images());
+        if let Err(error) = self.check_media(media, has_images) {
+            return Box::pin(async move { Err(error) });
+        }
+        if media == ModelMedia::Text {
+            lock(&self.st).chats.push(req.clone());
+        }
+        // A chat is answered as a model call of its instructions (`model.chat_as`'s, rendered by
+        // the interpreter; none for `model.chat`).
+        let m = ModelRequest {
+            builtin: req.builtin,
+            model: req.model.unwrap_or_else(|| ModelRef(Arc::from("default"))),
+            rendered: req.instructions.unwrap_or_default(),
+            max_tokens: req.max_tokens,
+            options: req.options,
+            schema: req.schema,
+            require_schema: req.require_schema,
+            attempt: req.attempt,
+            temperature: None,
+            logprobs: false,
+            raw: false,
+            secret: req.secret,
+            thinking_cap: req.thinking_cap,
+            loop_watch: None,
+        };
+        // A chat's reply is the model's whole reply, tool calls included: answered here, not
+        // through the guard's single-request rule.
+        self.scripted_generate(frame, cx, m, media)
+    }
+}
+
+impl Host for ScriptedHost {
+    fn supports_images(&self, _: &FrameCtx, model: &ModelRef) -> bool {
+        self.images.load(Ordering::SeqCst) && lock(&self.st).cards.contains_key(&*model.0)
+    }
+
+    fn stream(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        req: ModelRequest,
+    ) -> Box<dyn crate::host::ModelStream> {
+        self.scripted_stream(&frame, cx, req, ModelMedia::Text)
+    }
+
+    fn stream_images(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        req: ModelRequest,
+    ) -> Box<dyn crate::host::ModelStream> {
+        self.scripted_stream(&frame, cx, req, ModelMedia::Images)
+    }
+
+    fn generate(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        req: ModelRequest,
+    ) -> HostFuture<Result<ModelResponse, HostError>> {
+        self.scripted_generate(frame, cx, req, ModelMedia::Text)
+    }
+
+    fn generate_images(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        req: ModelRequest,
+    ) -> HostFuture<Result<ModelResponse, HostError>> {
+        self.scripted_generate(frame, cx, req, ModelMedia::Images)
     }
 
     fn embed(
@@ -1474,6 +1853,7 @@ impl Host for ScriptedHost {
         texts: Vec<Labelled<String>>,
         _: Option<ModelRef>,
     ) -> HostFuture<Result<Vec<Vec<f32>>, HostError>> {
+        lock(&self.st).embed_calls += 1;
         #[allow(clippy::cast_precision_loss, reason = "a scripted embedding")]
         let v = texts.iter().map(|t| vec![t.value.len() as f32]).collect();
         Box::pin(async move { Ok(v) })
@@ -1486,6 +1866,11 @@ impl Host for ScriptedHost {
         model: ModelRef,
         what: Countable,
     ) -> HostFuture<Result<TokenCount, HostError>> {
+        if let Countable::Rendered(rendered) = &what
+            && let Err(error) = self.check_media(ModelMedia::Text, rendered.has_images())
+        {
+            return Box::pin(async move { Err(error) });
+        }
         {
             let mut st = lock(&self.st);
             st.count_calls += 1;
@@ -1497,20 +1882,34 @@ impl Host for ScriptedHost {
             Countable::Text(t) => (t.value.len() as u64).div_ceil(4),
             Countable::Rendered(r) => (r.len() as u64).div_ceil(4),
         };
-        let polls = self.polls();
-        let fail = self.count_fails.load(Ordering::SeqCst);
-        Box::pin(async move {
-            Polls(polls).await;
-            if fail {
-                return Err(HostError::ModelFailed {
-                    message: Labelled::plain("the tokenizer failed".to_owned()),
-                });
-            }
-            // One token per four bytes: the engine's fallback rate.
-            Ok(TokenCount {
-                tokens: n,
-                method: CountMethod::Estimated,
-            })
+        // One token per four bytes: the engine's fallback rate.
+        self.scripted_count(TokenCount {
+            tokens: n,
+            method: CountMethod::Estimated,
+        })
+    }
+
+    fn count_image_tokens(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        _: Option<EffectCtx>,
+        model: ModelRef,
+        what: Countable,
+    ) -> HostFuture<Result<TokenCount, HostError>> {
+        let Countable::Rendered(rendered) = what else {
+            return Box::pin(async {
+                Err(HostError::unsupported("expected a rendered image prompt"))
+            });
+        };
+        if let Err(error) =
+            self.check_model_media(ModelMedia::Images, rendered.has_images(), &frame, &model)
+        {
+            return Box::pin(async move { Err(error) });
+        }
+        lock(&self.st).count_calls += 1;
+        self.scripted_count(TokenCount {
+            tokens: scripted_input_tokens(&rendered),
+            method: CountMethod::Exact,
         })
     }
 
@@ -1531,6 +1930,14 @@ impl Host for ScriptedHost {
         call: ToolInvocation,
     ) -> HostFuture<Result<ToolOutcome, HostError>> {
         Box::pin(self.run_tool(frame, cx, call))
+    }
+
+    fn offers_typed_agent_reports(&self) -> bool {
+        !self.no_typed_agent_reports.load(Ordering::SeqCst)
+    }
+
+    fn offers_context_policy(&self) -> bool {
+        !self.no_context_policy.load(Ordering::SeqCst)
     }
 
     fn offers_ratio_tools(&self) -> bool {
@@ -1587,27 +1994,17 @@ impl Host for ScriptedHost {
         _: ConvId,
         req: ChatRequest,
     ) -> HostFuture<Result<ModelResponse, HostError>> {
-        lock(&self.st).chats.push(req.clone());
-        // A chat is answered as a model call of its instructions (`model.chat_as`'s, rendered by
-        // the interpreter; none for `model.chat`).
-        let m = ModelRequest {
-            builtin: req.builtin,
-            model: req.model.unwrap_or_else(|| ModelRef(Arc::from("default"))),
-            rendered: req.instructions.unwrap_or_default(),
-            max_tokens: req.max_tokens,
-            options: req.options,
-            schema: req.schema,
-            require_schema: req.require_schema,
-            attempt: req.attempt,
-            temperature: None,
-            logprobs: false,
-            raw: false,
-            secret: req.secret,
-            thinking_cap: req.thinking_cap,
-        };
-        // A chat's reply is the model's whole reply, tool calls included: answered here, not
-        // through the guard's single-request rule.
-        self.generate(frame, cx, m)
+        self.scripted_chat(frame, cx, req, ModelMedia::Text)
+    }
+
+    fn chat_images(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        _: ConvId,
+        req: ChatRequest,
+    ) -> HostFuture<Result<ModelResponse, HostError>> {
+        self.scripted_chat(frame, cx, req, ModelMedia::Images)
     }
 
     fn open_frame(&self, parent: &FrameCtx, child: &FrameCtx) -> Result<(), HostError> {
@@ -1701,6 +2098,7 @@ impl Host for ScriptedHost {
                 created: true,
             });
         st.opened.push(child.path.to_string());
+        st.record_scope("open_frame", child);
         // An entry's replacement of, or addition to, the main conversation's system prompt,
         // applied before the turn's first model call (only an entry's own frame may carry
         // one). This host has no prompt of its own to append to: it records both as given.
@@ -1731,65 +2129,11 @@ impl Host for ScriptedHost {
     fn operate(
         self: Arc<Self>,
         frame: FrameCtx,
-        _: EffectCtx,
+        cx: EffectCtx,
         op: Operation,
     ) -> HostFuture<Result<Value, HostError>> {
-        let refuse = op.secret && crate::host::operation_rule(&op.builtin) == SinkRule::Refuse;
-        // The script operations are the testing host's alone.
-        if crate::host::guard_is_script(&op.builtin) {
-            let e = HostError::Invalid {
-                message: format!(
-                    "`{}` scripts the testing host only (`ratio test`)",
-                    op.builtin
-                ),
-            };
-            lock(&self.st)
-                .ops_seen
-                .push((op.builtin.to_string(), op.args.clone()));
-            return Box::pin(async move { Err(e) });
-        }
-        let answer = {
-            let mut st = lock(&self.st);
-            st.ops_seen.push((op.builtin.to_string(), op.args.clone()));
-            st.operations.push(op.clone());
-            let queued = st.ops.get_mut(&*op.builtin).and_then(VecDeque::pop_front);
-            match queued {
-                None if &*op.builtin == "meta.setting" => {
-                    let text = |name: &str| {
-                        op.args
-                            .iter()
-                            .find(|(n, _)| &**n == name)
-                            .and_then(|(_, v)| v.as_text())
-                            .unwrap_or_default()
-                            .to_owned()
-                    };
-                    let set = st.settings.get(&(text("package"), text("key")));
-                    Some(Ok(set.cloned().unwrap_or_else(Value::none)))
-                }
-                // The store answers for the frame the host recorded, never a program's word.
-                None if op.builtin.starts_with("commitments.") && !refuse => {
-                    let answered = st.commitments.operate(&frame.path, &op);
-                    return Box::pin(async move { answered });
-                }
-                queued => queued,
-            }
-        };
-        Box::pin(async move {
-            if refuse {
-                return Err(HostError::secrecy(format!(
-                    "the engine refuses a secret to `{}`",
-                    op.builtin
-                )));
-            }
-            match answer {
-                Some(Ok(v)) => Ok(v),
-                Some(Err(m)) => Err(HostError::Invalid { message: m }),
-                None => Err(HostError::unsupported(format!(
-                    "no scripted answer for `{}`",
-                    op.builtin
-                ))),
-            }
-        })
+        self.report_compaction(&op.builtin, &cx);
+        Box::pin(std::future::ready(self.operation_answer(&frame, &op)))
     }
 
     fn approve(
@@ -1798,17 +2142,7 @@ impl Host for ScriptedHost {
         _: EffectCtx,
         req: ApprovalRequest,
     ) -> HostFuture<Result<bool, HostError>> {
-        let a = {
-            let mut st = lock(&self.st);
-            st.asked.push(req);
-            st.approvals.pop_front()
-        };
-        Box::pin(async move {
-            a.ok_or(HostError::Denied {
-                by: DeniedBy::Unattended,
-                message: "no scripted approval".to_owned(),
-            })
-        })
+        Box::pin(std::future::ready(self.approval_answer(req)))
     }
 
     fn now(&self) -> Instant {
@@ -1836,7 +2170,7 @@ impl Host for ScriptedHost {
         Box::pin(crate::host::sleep::Sleep::until(at))
     }
 
-    fn emit(&self, _: &FrameCtx, event: RatioEvent) -> Result<(), HostError> {
+    fn emit(&self, frame: &FrameCtx, event: RatioEvent) -> Result<(), HostError> {
         // The engine's own check: a secret at a sink (`session.emit`) is refused.
         if event.secret && crate::host::operation_rule(&event.builtin) == SinkRule::Refuse {
             return Err(HostError::secrecy(format!(
@@ -1844,7 +2178,51 @@ impl Host for ScriptedHost {
                 event.builtin
             )));
         }
-        lock(&self.st).events.push(event);
+        let mut st = lock(&self.st);
+        st.record_scope(&event.builtin, frame);
+        st.events.push(event);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ScriptedHost;
+    use crate::frame::{Scope, stack::FrameStack};
+    use crate::host::{EffectKey, Host, RatioEvent};
+    use std::sync::Arc;
+
+    #[test]
+    fn scope_trace_records_only_after_opt_in() {
+        let host = ScriptedHost::new("turn", Scope::session());
+        let frames = FrameStack::new(&host.session(), 32);
+        let frame = &frames.top().ctx;
+        let event = RatioEvent {
+            builtin: Arc::from("session.emit"),
+            key: EffectKey {
+                frame: Arc::clone(&frame.path),
+                branch: Arc::from(""),
+                site: ([0; 32], 1),
+                occurrence: 0,
+            },
+            args: Vec::new(),
+            secret: false,
+        };
+
+        host.emit(frame, event.clone()).unwrap();
+        assert_eq!(host.events().len(), 1);
+        assert!(host.scope_trace().is_empty());
+
+        host.enable_scope_trace();
+        assert!(host.scope_trace().is_empty());
+        host.emit(frame, event).unwrap();
+        let trace = host.scope_trace();
+        assert_eq!(trace.len(), 1);
+        assert_eq!(trace[0].action, "session.emit");
+        assert_eq!(trace[0].path, "turn");
+        assert_eq!(trace[0].scope.budget.steps, Some(32));
+
+        host.enable_scope_trace();
+        assert_eq!(host.scope_trace().len(), 1);
     }
 }

@@ -3,12 +3,263 @@
 Notable changes to the `ratio-lang` crates. Each slice's details are in `spec/README.md`
 (the draft notes) and the crates' READMEs.
 
-## 0.8.0 (unreleased)
+## 0.10.0
 
-Spec drafts 0.48 to 0.53. A minor version: new public API (`Prepared::enum_value`, Ratio tools, `commitments`), `HOST_API_VERSION` 8
-(the hard thinking cap in 6, Ratio tools in 7 and the `commitments` operations in 8, each a breaking change for hosts) and `TAPE_VERSION` 10. `IR_VERSION` stays 2. Imperium, pinned at 0.7.0, needs a pin bump
-to 0.8.0 to run `model.loop` (under 0.7.0 it raises `Unsupported`), and its host must answer
-`context.pending` (an empty list when nothing is pending).
+Spec draft 0.55. `HOST_API_VERSION` goes from 9 to 12; `TAPE_VERSION` stays 10 and `IR_VERSION` 2.
+This minor release includes source changes for programs and at the `Host` boundary.
+
+### What you must do
+
+- **Accept stored hashes again.** Closure, program and scorer hashes of earlier versions no longer
+  match, because the built-in tables and the prelude changed. IR hashes also change for packages
+  that call the structured `think` built-ins. Re-evaluate and re-accept every stored approval:
+  otherwise a tuned overlay is not installed (`OverlayMismatch`), a candidate patch is
+  `StaleBase`, and a pinned authored candidate is not admitted (`WrongCandidate`). Evaluation
+  reports from 0.9.0 do not compare with new ones.
+- **Move test built-ins into `test` blocks.** `eval.script_model`, `eval.script_tool`,
+  `eval.script_agent` and `eval.agent_calls` anywhere else are now an error (`C0072`). A helper
+  returns the replies or takes the calls as a parameter, and the `test` block makes the call.
+- **Treat a recorded brief as untrusted.** `AgentCall.brief` is `Untrusted<Str>?`.
+- **Field names may be reserved words.** A field may now be named by a
+  reserved word, such as `test` or `type`. Existing programs need no change.
+- **Update `match` and `model.loop` calls.** `LoopStop` has a new variant, `looping`, so a `match`
+  on it without a `_` arm needs one. `model.loop` takes `guard` before `opts`, so pass `opts` by
+  name.
+- **Read the new candidate answers.** `meta.candidate_status` answers `improved` instead of the
+  held-out counts, and `meta.evaluate` answers `canary_passed` and no longer `steps` or
+  `wall_micros`.
+- **Expect the gate to ask more often.** A candidate that changes something no group of the
+  behavioral diff shows now needs a host or owner decision.
+- **Hosts:** assert `HOST_API_VERSION == 12`; add `loop_watch` to a `ModelRequest` literal and
+  `loop_signal` to a `ModelResponse` literal; report compactor calls through
+  `EffectCtx::compactor`; pass `&Mutex<CandidateStore>` to `candidate::ops::dispatch`; handle
+  `LabError::Cancelled`, `CanaryRun::cancel` and `HeldOutAggregates::baseline_passing`.
+
+### Added
+
+- `model.generate_watched`: structured generation with the host watching the call's hidden
+  reasoning for a loop. The program receives `signal?: LoopSignal` (`n`, `repeats`), and the
+  policy is `force_answer`, `resample` or `nudge`; there is no budget policy. The `nudge` text is
+  a string literal or a `const` (`C0071`). A backend that does not stream reasoning raises
+  `Unsupported`. Hosts (`HOST_API_VERSION` 12): feed reasoning deltas to `LoopDetector`, act on
+  `ModelRequest::loop_watch`, report `ModelResponse::loop_signal` and set
+  `Card::reasoning_stream`. The reasoning text does not reach the program, the tape or the
+  journal. The prelude gains `LoopPolicy`, `LoopSignal` and `Watched`, so closure and program
+  hashes change.
+- `lower: single | two_call` and `tokens` on the structured `think` built-ins: `two_call` asks a
+  free call first and then the typed call with its draft as a `data` section, so it is two model
+  calls. The default stays `single`, which keeps its charge, tape entries and output. A
+  `think.steps` whose answer holds a `Quote` now lowers as `two_call` and is accepted; writing
+  `lower: single` there is `C0055`. The lowered IR of calls of these built-ins names the two
+  new parameters, so the IR hashes of packages that call them change.
+- `TaskReport.unfinished` and `Report.unfinished` (R-HL/S7): a subagent that stopped at its step
+  cap or loop guard says so, and its dispatcher continues it with `agents.resume` in the same
+  session. `std:default`'s `@task` entry reports it. The lint rule `respawn_unfinished` (`W0109`)
+  reports a dispatcher that spawns the unfinished task's brief again.
+- `model.loop(max_steps: none)` (R-HL/S7) sets no step cap. It needs a `guard` or a frame `budget`,
+  which the checker requires (`C0069`) and the interpreter verifies.
+- `model.loop`'s `guard: { repeats, period }` (R-HL/S7) stops a loop whose steps repeat, with
+  `stopped: looping`. It detects loops and caps nothing: a loop that makes progress runs on, and
+  a pending steering message starts the guard afresh instead of stopping the loop.
+- Section policies (R-HL/S7): `context { manifest; memories <= 2k; commitments(task.keys); pins;
+  turn }` after a `@turn` or `@task` entry's configuration says which blocks its message is
+  assembled from, in which order, and the token cap of the memories (`C0070` for a bad one). An
+  overlay may set the order and the cap through `tune(evolvable)` constants. `TaskInput.keys`
+  carries the commitment keys a dispatcher names. The lint rule `turn_not_appended` (`W0110`)
+  warns of an entry on the main conversation that never appends its turn.
+- `Host::offers_context_policy` and `ratio::context_policy` (R-HL/S7): a host opts in to section
+  policies and reads one from the append's request, with a reference assembler that refuses a
+  message without a manifest. A host that does not opt in is never sent one (`Unsupported`).
+- A record field may be named by a reserved word wherever only a field name can stand: in record types, record and variant literals, `with { … }` records, patterns and member access (`type Idea = { test: Str, type?: Str }`), so JSON with such members can be typed. A reserved word has no shorthand. Existing programs parse as before.
+- `ratio test` runs typed subagent workflows. `eval.script_agent` answers `agents.spawn_as`, `join_as` and `delegate_as` with a report, a refusal, an error or a stop at the step limit, and `eval.agent_calls` returns what each call asked, as the testing host received it. A call with no scripted reply now fails the test. `std:workflow` has tests of its own.
+
+### Changed
+
+- **Breaking for hosts:** update compile-time assertions to `HOST_API_VERSION == 12`,
+  and add `loop_watch` to a `ModelRequest` literal and `loop_signal` to a `ModelResponse` literal.
+- **Breaking for programs:** `LoopStop` gains `looping`, so a `match` on it without a `_` arm needs
+  one, and `model.loop` takes `guard` before `opts`, so pass `opts` by name.
+- `context.safe_point` is admitted for one model call, because it can run the compactor. It is
+  refused when the frame has no model call left, and one that does not compact is charged nothing.
+- Every closure hash changes: it names the digest of the built-in tables and prelude, which grew. A stored closure pin no longer matches, so re-evaluate and re-accept it: a tuned overlay needs reevaluation and is not installed (`OverlayMismatch`), a candidate patch is `StaleBase`, a pinned authored candidate is not admitted (`WrongCandidate`), and evaluation reports from before the update do not compare with new ones (a scorer's hash differs).
+- **Breaking for programs:** `eval.script_model`, `eval.script_tool`, `eval.script_agent` and `eval.agent_calls` are test code only: outside a `test` block the checker reports `C0072`. Make the call in the `test` block; a helper returns the replies (for example `[ScriptedAgentReply]`) or takes the calls (`[AgentCall]`) as a parameter.
+- **Breaking for programs:** `AgentCall.brief` is `Untrusted<Str>?`, not `Str?`. A test that compares it or searches it is unaffected; where it is passed on as a plain `Str`, handle it as any other untrusted text (chapter 07).
+- The specification says what a typed agent stopped at its step limit looks like to a program: collecting its report raises `Timeout`, under every host.
+- The behavioral diff lists the changed parts that none of its groups shows (`BehavioralDiff::uncovered`, `uncovered` in `ratio diff`), and `Evidence::capability_gate` refuses a candidate with any (`PromotionRefusal::Uncovered`). A change to what code computes, to a constant or type, or to a configuration field other than `system`, `system_append`, the section policy, `budget` and `thinking` no longer passes the gate without a host or owner decision, which `Evidence::capability_gate_accepting` takes for what was reviewed (`Evidence::reviewed`). The list is built from the whole parsed source of every module, dependencies included. Removing `dialect: lite` is refused and cannot be accepted. A raised or otherwise changed `budget`, `thinking`, `sections`, step bound, timeout, network call or loop watch needs a decision too, and the list names it as widening. A candidate review shows the source hashes. A change to an entry's section policy is listed as an instruction change.
+- `UnreadableCall` says in `envelope` whether the dispatch itself could not be read.
+- A candidate session refuses at most 64 proposals and then checks no more. Tool proposals may introduce at most 12 of the 16 target names, so overlays and patches keep room. The store is not locked during a check or canary, and a model is told which limit it reached. Source change: `candidate::ops::dispatch` takes `&Mutex<CandidateStore>`.
+- `meta.candidate_status` answers `improved` instead of the held-out counts, and a session reads at most 8 verdicts unless the host sets another number with `CandidateStore::with_verdict_reads` and `CandidateSession::with_store`. Source change: `HeldOutAggregates` has a `baseline_passing` field.
+- The behavioral diff lists a change to `system_append` as an instruction change. `BehavioralDiff::instruction_text_changed` reports whether there is one.
+- A candidate review starts with the target and the base closure hash, and escapes right-to-left text. Added `Candidate::base_closure_hash`, and `Candidate::build_patch`, which builds a patch from its stored source on the base it pins and refuses any other base.
+- `meta.evaluate` answers carry `canary_passed` and no longer carry `steps` or `wall_micros`. A missing or failed canary leaves only `canary_passed` and `held_out_cases`. The host keeps the exact evidence, read with `EvaluationBinding::evidence`.
+- A host can cancel a pinned evaluation with `EvaluationBinding::operate_cancellable`, `EvaluationLab::evaluate_cancellable` or `evaluate_cancellable`. Source changes: `LabError` has a `Cancelled` variant and `CanaryRun` a `cancel` field.
+- Added `BuiltinCanary`, which runs refusal fixtures 16 to 19 itself, `Evidence::capability_gate` with `PromotionRefusal`, `ScriptedHost::tool_handler` and `ScriptedHost::embed_calls`.
+- Added `Value::json_members`, the members of a JSON object in document order. `BuiltinCanary::try_run` returns `UnreadableCall` when it cannot read a dispatched call's arguments.
+
+### Fixed
+
+- Every model call a host reports for its compactor, with its tokens and cost, is charged to the
+  run's budgets, for `context.compact`, `context.safe_point` and implicit compaction before a
+  model call. The host reports them through `EffectCtx::compactor`; `ScriptedHost::compacts`
+  scripts them. (#73)
+- A replayed suite keeps its `eval.score`, `eval.label` and `eval.expect` results, so a suite
+  scored with `"self"` replays to the recorded report. (#50)
+- A tape that holds a `context.compact` loads again: the call was recorded as both admitted and
+  issued, which replay refuses.
+
+### Known limits
+
+- A JSON member whose name is not an identifier (`content-type`) has no field form.
+- `AgentCall.label`, `group` and `feedback` are plain `Str`, although `feedback` may quote a report.
+- Cancelling an evaluation does not interrupt a judge or canary callback that is already running.
+- The built-in canary does not inspect output events and says nothing about a live model.
+
+## 0.9.0
+
+Spec draft 0.54. This minor release includes source changes at the `Host` boundary.
+
+- Ratio 0.9.0 and later are released under the MIT + No AI License (`LicenseRef-MIT-No-AI`):
+  the MIT terms plus a condition that excludes AI vendors and use of the code to train or develop
+  AI models. See [LICENSE](LICENSE). Releases before 0.9.0 stay under the MIT licence.
+- `HOST_API_VERSION` goes from 8 to 9. Update compile-time version assertions and request
+  handling for the combined contract: opt-in typed agent reports through
+  `Host::offers_typed_agent_reports`, ordered prompt image parts and image-aware host methods,
+  and dedicated refinement operations with read-only evidence hooks. Hosts enable only the
+  optional capabilities they implement.
+- `TAPE_VERSION` stays 10 and `IR_VERSION` stays 2. Resume uses verified version 10 prefixes.
+  The format versions stay fixed while changed programs or charging rules can require
+  recapturing recordings.
+
+### Added
+
+- The static effect class `model` (R-RT/EFFECT #92, spec draft 0.52): `fn f(…) -> T effects: model`
+  and `harness h(…) -> T effects: model with { … }`. The checker allows such a body, and
+  everything it uses, only the model calls of `model` and `think` (not `think.clarify`,
+  `think.formalise` or `model.loop`), the engine reads `retry`, `cancelled`, `budget_left` and
+  `spent`, and pure computation; it refuses every other effect (`session.stream`,
+  `memory.remember`, `state` writes, `think.clarify` and `agents.spawn` among them), a parameter
+  that holds a function or a harness, a harness value call and any class but `model` (`C0066`).
+  `Checked::effect_class` exposes each `fn`'s and harness's class (`EffectClass`). Additive: no
+  existing program, IR hash, tape or host field changes; a thought's output stays model-derived
+  for `C0039` and `C0053`, and obligations apply to it unchanged.
+- `think.loop_guard(n, k)` (R-RT/LOOPV #93): a pure built-in that returns the function for
+  `model.stream`'s `until` and holds when the trailing n-gram of the text so far has reached
+  `k` occurrences. Its detector is defined in `spec/06-stdlib/think.md`.
+- `std:workflow` offers bounded `parallel`, per-item `pipeline`, `loop_until_dry`, structured
+  workflow events, and patterns for adversarial verification, judge panels, completeness
+  critics, and multimodal sweeps. `RunOpts` narrows tools, permissions, and visible context.
+  The merge example checks that the critic verdict belongs to the task being merged.
+  `workflow.run` without explicit values limits a run to 8 agents at once, 64 agent starts,
+  2,000,000 tokens and 4 hours. An explicit value can lower or raise a limit, within the
+  enclosing run's budget. Two limits need the host: `agents.spawn` tasks that nothing is waiting
+  for can exceed 8 at once, and subagent tokens count only when the host charges them to the
+  run's budget. (WF-R/CORE #116, WF-R/GUARD #118, WF-R/DEFAULTS #129)
+- `agents.spawn_as`, `agents.join_as`, and `agents.delegate_as` yield schema-checked reports
+  with bounded repair attempts and tape replay. The portable `agents.delegate_report`
+  path extracts a report from a plain delegation reply. (WF-R/REPORT #104)
+- Ordered image attachments can accompany text in prompts. Ratio checks that the selected
+  host and model support images, gates attachment scope, bounds payloads, and records
+  replay-safe image digests. (R-VISION #111)
+- Ratio streams version 10 recordings to a durable sink, with the header first and each blob
+  before its first reference. On a sink rejection during recording, the turn continues in memory
+  and loses journal resumability. Resume preflight checks the prefix, reports open calls, and
+  counts downtime against the wall cap. `TapeHost::resume` consumes the prefix before releasing
+  live effects, appends a single `resume` event, and continues the journal. It preserves
+  scheduling and cancellation decisions, restores active deadlines, and keeps completed drains'
+  recorded charges and discarded replies.
+  Unreachable prefixes fail before the switch. The resolver can supply an interrupted call's
+  answer or permit a retry. By default, Ratio retries model generation, streams, embeddings,
+  counts, and local abortable tools; uncertain chat, engine operations, and remote or draining
+  tool calls generally raise an interrupted `ToolFailed`. A cancelled open call stays cancelled,
+  and a complete tape uses strict replay. Calls cut partway through admission retry without
+  consulting the resolver. Outstanding holds are charged before readmission, never-issued work
+  can retry, and uncertain issued calls fail when no safe resolution is available. Pending user
+  requests are asked live. Reusing recorded approvals or declassifications requires resolver
+  confirmation. (R-27/S2, R-27/S3, R-27/S4, R-27/S5 #106)
+- `ratio test` resumes sampled tape prefixes with synthetic fixture state and checks joined replay
+  and a second restart. (R-27/S6 #114)
+- Trusted patch checks validate canonical candidates against the trusted configuration.
+  Ordered check summaries flag instruction text changes when edited text may serve as
+  instructions. (R-HL/R2 #100, #112)
+- Typed tune declarations and closure-bound overlays let hosts validate and pin integer, string,
+  enum, and bounded-list overrides. Evolvable tunes require a package canary, and checker
+  diagnostic `C0067` covers invalid ranges, defaults, and protected uses. (R-HL/S2 #99)
+- Harness protocols and delegation slots let a package with a canary declare a checked default
+  harness and select a signature-compatible public or independently checked authored
+  replacement. Authored replacements are pinned by closure hash and run under their own
+  package tier and scope. Slot calls return untrusted text, and authored replacements cannot
+  add model tools. (R-HL/R3 #101)
+- Session-scoped harness proposal tools create reviewable candidates without changing live
+  harnesses, registry entries, or active pins. A plain-text review shows the changed source of a
+  patch or the source of a tool, and says what its behavioral diff does not cover. Candidate IDs
+  depend on a host key and the candidate's content, so an ID recorded before a resume never
+  names a different candidate. (R-HL/S3 #115)
+- The [pinned suite API](docs/pinned-suite.md) supports reproducible candidate evaluation.
+  Opt-in `meta.evaluate(candidate)` reports held-out aggregates for a session-authorized
+  candidate. Recovery of an issued evaluation requires its original result. (R-HL/S5 #110)
+- `ratio diff` compares checked harness revisions and pinned tuning overlays. Its JSON report
+  lists instruction changes first and flags changes to invariants or obligations. (R-HL/M6 #109)
+- `model.generate_as::<T>(..., refine: {...})` generates free fields first and constrains selected
+  commitments to their accepted values or replacements supported by visible evidence. A supporting
+  backend enforces the locked schema and zero thinking cap. Replay verifies recorded results,
+  and interrupted private calls without recorded results fail without issuing again. (R-HL/S9 #107)
+- An opt-in R6 checker pilot provides a test-only executable proof for checking write and edit
+  arguments. Production lowering remains closed, and conformance checks pin the pilot signatures
+  and effects separately from the public built-ins. (R-HL/R6-TOKEN #105,
+  R-HL/R6-TOKEN/CONFORMANCE #119)
+- `ratio lint` warns when a model-stated value decides an acceptance gate. Packages can configure
+  or suppress the advisory finding. (R-L/late #121)
+- Hosted Linux CI attaches reviewable patches for failed frontend, lowering, diagnostics, and
+  guard snapshot checks. (HOSTED-SNAPSHOT #103)
+
+### Changed
+
+- Ordinary node PRs into a release train can use quick CI. Aggregate, release, and
+  security-sensitive changes use the full checks. (TRAIN-CI #98)
+
+### Fixed
+
+- `think.loop_guard` bounds work per call with incremental word scanning and an exact KMP
+  fallback. Pre-release recordings may need recapture and budget adjustment. (R-RT/LOOPV #108)
+- Multi-batch embeddings reserve budget together, so a failed batch cannot wake its own retry.
+  Embeddings that cannot fit their own batches report a budget refusal when no other reservation
+  can make room. (R-27/F1 #113)
+- The resume cancellation test waits for the scripted child to enter before firing
+  cancellation. (R-27/CANCEL-CLOCK #123)
+- Regression coverage verifies that replay preserves a host's `Unsupported` response to
+  commitments and enforces commitment scope when that host declines the operations. (R-HL/S8 #102)
+- The checker tracks harness obligations through function values. Model calls use the host's
+  selected settings, replies can request only tools offered to that call, and prompt framing
+  handles more Unicode variations in section names. (S9-SOUNDNESS #120)
+
+### Docs
+
+- Issue forms and the PR template describe bug reports, node PRs, and release-train validation.
+  (DCT-TEMPLATES #95)
+- Workflow replay guidance explains which journal evidence lets a run rejoin an agent and how
+  unresolved issued calls are handled. (WF-R/RESUME #117)
+
+### Known limits
+
+- Replaying a suite scored with `"self"` drops its `eval.score` results, so the replayed report differs. (#50)
+- A compactor's further model calls, their tokens and their cost are not charged to run budgets. (#73)
+- `meta.evaluate` returns exact aggregate step counts, a wider channel out of the held-out split than a verdict needs. (#124)
+- A `meta.evaluate` result does not keep the evaluation's evidence, so it does not show a failed canary. (#125)
+- A host cannot cancel a running pinned-suite evaluation. (#126)
+- A candidate session does not limit refused proposals or reserve room for each kind of proposal. (#127)
+- The number of held-out verdicts one session can read is not limited. (#128)
+- The behavioral diff does not cover changes to `system_append`. (#130)
+- A candidate review does not name its target and base hash; hosts must show, store and bind them. (#131)
+
+## 0.8.0
+
+Spec drafts 0.48 to 0.53. A minor version, with breaking changes for hosts:
+
+- `HOST_API_VERSION` goes from 5 to 8 (6: the hard thinking cap; 7: Ratio-defined tools; 8: the `commitments` operations). A host written for 5 does not build or run against 8 until it implements the new operations.
+- `TAPE_VERSION` goes from 9 to 10. Tapes written by 0.7.0 are in the older format, so resume by replay needs the new format.
+- New public API: `Prepared::enum_value`, Ratio tools, `commitments`. `IR_VERSION` stays 2.
+
+Imperium, pinned at 0.7.0, needs a pin bump to 0.8.0 to run `model.loop` (under 0.7.0 it raises `Unsupported`), and its host must answer `context.pending` (an empty list when nothing is pending).
 
 ### Added
 

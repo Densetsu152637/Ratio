@@ -1,0 +1,25 @@
+// expect: lint W0001 at 21:11
+// expect: lint W0002 at 13:8
+// expect: lint W0003 at 14:3
+// expect: lint W0004 at 16:10
+// expect: lint W0005 at 16:28
+// expect: lint W0005 at 18:14
+// expect: lint W0006 at 18:14
+// expect: lint W0901 at 12:8
+// config: {"options": {"deep_nesting": {"max_depth": 2}}}
+// only: W0001 W0002 W0003 W0004 W0005 W0006 W0901
+
+@allow(unused_param)
+pub fn assemble(pool: ExamplePool<Str>, question: Untrusted<Str>, preferred: Bool) -> TrustedPrompt {
+  return prompt {
+    examples pool, query: question priority {
+      if preferred == true {
+        return prompt { example "a" -> "b" }
+      } else {
+        assert(not preferred)
+      }
+      let Rank = 3
+      Rank
+    }
+  }
+}

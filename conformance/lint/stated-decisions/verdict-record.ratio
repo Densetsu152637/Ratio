@@ -1,0 +1,28 @@
+// expect: lint W0201 at 14:9 level warn
+// expect: lint W0201 at 15:11
+// expect: lint W0201 at 16:13
+// expect: lint W0201 at 17:15
+// expect: lint W0201 at 24:13
+// expect: lint W0201 at 26:13
+// only: W0201
+
+type Review = { flag: Bool }
+
+fn report(p: Prompt) -> { ok: Bool, pass: Bool, passed: Bool, accepted: Bool } {
+  let r = model.generate_as::<Review>(p)
+  {
+    ok: r.flag,
+    pass: r.flag,
+    passed: r.flag,
+    accepted: r.flag,
+  }
+}
+
+fn branch_report(p: Prompt) -> { pass: Bool } {
+  let r = model.generate_as::<Review>(p)
+  if r.flag {
+    { pass: true }
+  } else {
+    { pass: false }
+  }
+}

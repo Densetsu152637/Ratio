@@ -28,10 +28,35 @@ pub struct Settings {
     /// An entry's addition to the main conversation's system prompt (`context: main` only;
     /// never inherited from a caller, unlike the others).
     pub system_append: Option<Value>,
+    /// An entry's section policy (`HOST_API_VERSION` 11; `context: main` only, and only its own
+    /// frame's and its `with` blocks'). A host reads it from the append that carries it
+    /// ([`crate::context_policy`]).
+    pub sections: Option<Value>,
     pub title: Option<Value>,
+    /// Optional cap on direct agent starts within this frame and its descendants.
+    pub max_agents: Option<u64>,
 }
 
 impl Settings {
+    /// The labels of every setting a model call is made with (`model`, `effort`, `thinking`,
+    /// `sampling`, `system`, `system_append`), by a full walk: the host builds the request from
+    /// them, so they reach the model as the request's own parts do. `title` names the frame to
+    /// the person, never to a model.
+    #[must_use]
+    pub fn model_labels(&self) -> crate::labels::Labels {
+        [
+            &self.model,
+            &self.effort,
+            &self.thinking,
+            &self.sampling,
+            &self.system,
+            &self.system_append,
+        ]
+        .into_iter()
+        .flatten()
+        .fold(crate::labels::Labels::NONE, |l, v| l | v.scan())
+    }
+
     /// `self` (a frame's own) over `outer` (the caller's or the declaration's), field by field.
     #[must_use]
     pub fn over(self, outer: &Settings) -> Settings {
@@ -42,7 +67,9 @@ impl Settings {
             sampling: self.sampling.or_else(|| outer.sampling.clone()),
             system: self.system.or_else(|| outer.system.clone()),
             system_append: self.system_append.or_else(|| outer.system_append.clone()),
+            sections: self.sections.or_else(|| outer.sections.clone()),
             title: self.title.or_else(|| outer.title.clone()),
+            max_agents: super::scope::min_cap(self.max_agents, outer.max_agents),
         }
     }
 }
@@ -264,7 +291,11 @@ pub(crate) fn read(p: &Prepared, cfg: &Value) -> Result<(Request, Settings), Str
         sampling: field(cfg, "sampling"),
         system: field(cfg, "system"),
         system_append: field(cfg, "system_append"),
+        sections: field(cfg, "sections"),
         title: field(cfg, "title"),
+        max_agents: field(cfg, "max_agents")
+            .map(|value| count(&value, "max_agents"))
+            .transpose()?,
     };
     Ok((r, settings))
 }

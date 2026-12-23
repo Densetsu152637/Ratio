@@ -16,7 +16,7 @@
 //! - `sugar`: calls of the functional syntax lowered to another form ([`Sugar`]);
 //! - `locals`: every local binding, by [`LocalId`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use ratio_names::ModuleId;
 use ratio_syntax::Span;
@@ -147,6 +147,8 @@ pub struct ModuleTable {
     pub types: HashMap<Key, TypeId>,
     pub res: HashMap<Key, Res>,
     pub calls: HashMap<Key, CallInfo>,
+    /// Inline frame configurations and harness call overrides, keyed by record span.
+    pub inline_configs: HashMap<Key, ratio_syntax::ast::RecordLit>,
     pub coercions: HashMap<Key, Coercion>,
     pub patterns: HashMap<Key, PatRes>,
     /// The calls of the functional syntax that lower to something other than a call, by the
@@ -156,9 +158,21 @@ pub struct ModuleTable {
     /// The type of each item, by its index: a function's or harness's type, a constant's, an
     /// alias's target, an enum's type with its parameters; `None` for imports, `state` and tests.
     pub items: Vec<Option<TypeId>>,
+    /// Default harness references for checked delegation slots, by item index.
+    pub slot_defaults: HashMap<usize, ItemRef>,
     /// What the stated analysis found for each expression that is or may be stated (chapter
     /// 03, *Stated values*), by its span; an expression not listed is not stated.
     pub stated: HashMap<Key, Stated>,
+    /// The stated flow of a gate callback's result, by its entire argument value's span.
+    pub stated_callbacks: HashMap<Key, Stated>,
+    /// At least one gate callback was skipped after reaching an analysis budget.
+    pub gate_budget_exhausted: bool,
+    /// Exact guard spans that account for a reported `C0039` or `C0053` in this module.
+    pub model_guard_spans: HashSet<Key>,
+    /// Scrutinee spans whose tags the stated analysis exempted from choosing between values.
+    pub exempt_choices: HashSet<Key>,
+    /// Full spans of value-selecting `try` expressions and exits governed by stated conditions.
+    pub stated_selections: HashSet<Key>,
 }
 
 /// What the checker's stated analysis found for an expression: whether a model or another

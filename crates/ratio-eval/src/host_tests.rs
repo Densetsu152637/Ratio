@@ -644,6 +644,7 @@ fn effect(n: u32, deadline: Option<Instant>) -> (EffectCtx, CancelToken) {
             },
             cancel: token.clone(),
             deadline,
+            compactor: crate::host::CompactorMeter::default(),
         },
         token,
     )
@@ -684,6 +685,7 @@ fn secret_model_request(model: ModelRef) -> ModelRequest {
                 parts: vec![crate::prompt::Part {
                     section: "data",
                     text: "the key is".to_owned(),
+                    image: None,
                     trusted: false,
                     labels: crate::labels::Labels::source(0),
                 }],
@@ -699,6 +701,7 @@ fn secret_model_request(model: ModelRef) -> ModelRequest {
         raw: false,
         secret: true,
         thinking_cap: None,
+        loop_watch: None,
     }
 }
 
@@ -960,6 +963,7 @@ fn plain_request(model: ModelRef, schema: Option<&str>, require_schema: bool) ->
                 parts: vec![crate::prompt::Part {
                     section: "instruct",
                     text: "Answer.".to_owned(),
+                    image: None,
                     trusted: true,
                     labels: crate::labels::Labels::NONE,
                 }],
@@ -975,6 +979,7 @@ fn plain_request(model: ModelRef, schema: Option<&str>, require_schema: bool) ->
         raw: false,
         secret: false,
         thinking_cap: None,
+        loop_watch: None,
     }
 }
 

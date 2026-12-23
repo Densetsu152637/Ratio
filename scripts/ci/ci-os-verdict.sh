@@ -34,14 +34,16 @@ jq -r '
       elif $n | test("ubuntu|linux") then "linux"
       else "shared" end;
   def aggregate: .name | test("^(ci gate|stable[- ]markers)"; "i");
+  # Jobs of the release-branch lane: skipped by design on every release pull request.
+  def node_lane: .name == "quick" or .name == "quick (windows)";
   def ok: .conclusion == "success";
   # Whether job name $n is an instance of ci.yml job display name $d.
   def instance($n; $d):
     $n == $d or ($n | startswith($d + " (")) or ($n | startswith($d + " / "))
     or (($d | contains("${{")) and ($n | startswith($d | split("${{")[0])));
   . as $state
-  | [$state.jobs[] | select(aggregate | not) | . + {family: family}] as $jobs
-  | ([($state.expected // [])[] | select({name: .} | aggregate | not)]) as $expected
+  | [$state.jobs[] | select(aggregate or node_lane | not) | . + {family: family}] as $jobs
+  | ([($state.expected // [])[] | select({name: .} | aggregate or node_lane | not)]) as $expected
   # Fails closed: a list without `detect` (ci.yml not parsed, or restructured) never allows an
   # early pass, so the family waits for the whole run.
   | ($state.expected != null and ($expected | index("detect")) != null

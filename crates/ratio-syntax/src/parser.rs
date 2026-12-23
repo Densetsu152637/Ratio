@@ -584,6 +584,23 @@ impl Parser {
         Some(Ident { name, span })
     }
 
+    /// Reports a missing field name. A reserved word names a field only before its `:`, so a
+    /// shorthand with one gets the form to write instead.
+    fn field_name_expected(&mut self, what: &str, rest: &str) {
+        match self.kind() {
+            TokenKind::Keyword(k) => {
+                let word = k.as_str();
+                self.error_here(
+                    Code::UnexpectedToken,
+                    format!(
+                        "`{word}` is a reserved word, so it has no shorthand; write `{word}: {rest}`"
+                    ),
+                );
+            }
+            _ => self.expected(what),
+        }
+    }
+
     fn ident(&mut self, what: &str) -> Ident {
         if let Some(ident) = self.ident_opt() {
             return ident;
