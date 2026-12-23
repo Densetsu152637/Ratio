@@ -171,6 +171,19 @@ jobs:
           else
             bash scripts/check-rust.sh
           fi
+      # The tests behind `r6-token-pilot`, which no other step of this lane builds. An empty
+      # package list means the whole workspace is affected.
+      - name: R6 token pilot
+        if: >-
+          needs.changes.outputs.rust_affected != 'false' &&
+          (needs.changes.outputs.rust_packages == '' ||
+          contains(format(' {0} ', needs.changes.outputs.rust_packages), ' ratio-check ') ||
+          contains(format(' {0} ', needs.changes.outputs.rust_packages), ' ratio-ir ') ||
+          contains(format(' {0} ', needs.changes.outputs.rust_packages), ' ratio-eval '))
+        run: |
+          cargo test --locked -p ratio-check --features r6-token-pilot --test obligations checked_token_
+          cargo test --locked -p ratio-check --features r6-token-pilot --test signatures --test attributes
+          cargo test --locked -p ratio-eval --features r6-token-pilot --lib checked_token_tests
 
   # The same checks on Windows, only when platform code changed (scripts/ci/train-scope.py).
   quick-windows:

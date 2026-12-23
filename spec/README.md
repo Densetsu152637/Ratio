@@ -33,7 +33,8 @@ testing host's scripting built-ins are test code only (`C0072`), `AgentCall.brie
   `W0110` warns of an entry that never appends its turn.
 - Chapter 10: `HOST_API_VERSION` 11 (`Host::offers_context_policy`, the `policy` argument,
   `Settings::sections`). `TAPE_VERSION` stays 10 and `IR_VERSION` 2.
-- **Compatibility.** A host written for version 10 updates its version assertion and refuses
+- **Compatibility.** Host API version 9 is the last released one. A host written for it, or for the
+  unreleased version 10, updates its version assertion and refuses
   policies until it opts in. A `match` on `LoopStop` with no `_` arm needs one for `looping`. The
   prelude grew, so closure and program hashes change, as does the hash of a package that uses one
   of the grown types (`TaskInput`, `Report`, `HarnessConfig`), calls `model.loop` or imports

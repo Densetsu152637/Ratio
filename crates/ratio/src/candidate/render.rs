@@ -23,7 +23,7 @@ const NOT_COVERED: &str = concat!(
     "    - what functions, harnesses and tools compute\n",
     "    - new uses of an effect or tool that the package already uses\n",
     "    - constants, tunable defaults and type declarations\n",
-    "    - configuration other than system, system_append, budget and thinking\n",
+    "    - configuration other than system and system_append\n",
     "    - tests\n",
 );
 
@@ -71,6 +71,15 @@ fn write_target(out: &mut impl Write, candidate: &Candidate) -> fmt::Result {
     match candidate.base_closure_hash() {
         Some(hash) => writeln!(out, "  {}", crate::checker::hex(&hash)),
         None => writeln!(out, "  None, because this is a new tool."),
+    }?;
+    if let Some(hash) = candidate.base_source_hash() {
+        writeln!(out, "Base source hash")?;
+        writeln!(out, "  {}", crate::checker::hex(&hash))?;
+    }
+    writeln!(out, "Candidate source hash")?;
+    match candidate.source_hash() {
+        Some(hash) => writeln!(out, "  {}", crate::checker::hex(&hash)),
+        None => writeln!(out, "  None, because the source cannot be compared."),
     }
 }
 
@@ -116,6 +125,12 @@ fn write_diff(out: &mut impl Write, diff: &BehavioralDiff, when_empty: &str) -> 
             write_literal(out, &text.text)?;
         }
     }
+    if !diff.lite_removed.is_empty() {
+        writeln!(out, "Removes dialect: lite, which no acceptance allows")?;
+        for module in &diff.lite_removed {
+            write_literal(out, &module.text)?;
+        }
+    }
     for change in &diff.tuning {
         writeln!(out, "Tunable")?;
         write_literal(out, &change.name.text)?;
@@ -123,6 +138,12 @@ fn write_diff(out: &mut impl Write, diff: &BehavioralDiff, when_empty: &str) -> 
         write_literal(out, &change.before.text)?;
         writeln!(out, "  After")?;
         write_literal(out, &change.after.text)?;
+    }
+    if !diff.uncovered.is_empty() {
+        writeln!(out, "Changed, and shown by no group above")?;
+        for part in &diff.uncovered {
+            write_literal(out, &part.to_string())?;
+        }
     }
     if diff.is_empty() {
         out.write_str(when_empty)?;
@@ -228,6 +249,8 @@ mod tests {
                 added: Vec::new(),
             }),
             tuning: Vec::new(),
+            uncovered: Vec::new(),
+            lite_removed: Vec::new(),
         }
     }
 

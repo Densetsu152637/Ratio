@@ -213,6 +213,9 @@ pub fn evaluate_cancellable(
 ) -> Result<Evidence, LabError> {
     let lab = &config.0;
     let diff = review_diff(&versions)?;
+    let source = |version: &Version<'_>| version.program.source_hash().ok_or(LabError::Version);
+    let baseline_source = source(&versions.baseline)?;
+    let candidate_source = source(&versions.candidate)?;
     let baseline = Target::checked(&versions.baseline, &lab.package, &lab.entry, None)?;
     let candidate = Target::checked(
         &versions.candidate,
@@ -268,6 +271,8 @@ pub fn evaluate_cancellable(
         hashes: lab.hashes,
         baseline: baseline.pin,
         candidate: candidate.pin,
+        baseline_source,
+        candidate_source,
         review,
         diff,
         prediction,

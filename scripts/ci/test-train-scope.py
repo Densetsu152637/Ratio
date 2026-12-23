@@ -18,7 +18,7 @@ HEAD = "b" * 40
 class TrainScopeTests(unittest.TestCase):
     def route(self, *, event="pull_request", base="release/0.7.1", head="feat/node",
               labels=(), paths=b"crates/ratio-ir/src/lib.rs\0", push_ref="refs/heads/main",
-              diff_error=None):
+              diff_error=None, blob=b""):
         payload = {"ref": push_ref, "pull_request": {
             "base": {"ref": base, "sha": BASE},
             "head": {"ref": head, "sha": HEAD},
@@ -27,10 +27,15 @@ class TrainScopeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             event_path = Path(work) / "event.json"
             event_path.write_text(json.dumps(payload), encoding="utf-8")
-            with patch("subprocess.check_output", return_value=paths, side_effect=diff_error) as diff:
+            def git(args):
+                if diff_error:
+                    raise diff_error
+                return blob if args[1] == "show" else paths
+
+            with patch("subprocess.check_output", side_effect=git) as diff:
                 scope = SCOPE["safe_classify"](event, event_path)
         if scope == "quick":
-            diff.assert_called_once_with(
+            diff.assert_any_call(
                 ["git", "diff", "--name-only", "--no-renames", "-z", f"{BASE}...{HEAD}", "--"]
             )
         return scope
@@ -62,6 +67,12 @@ class TrainScopeTests(unittest.TestCase):
                 self.assertEqual(self.route(paths=paths), on_release)
                 self.assertEqual(self.route(base="experimental", paths=paths), on_experimental)
 
+    def test_platform_code_in_an_unlisted_file(self):
+        for code in (b"#[cfg(windows)]\nfn f() {}", b"std::path::MAIN_SEPARATOR"):
+            with self.subTest(code=code):
+                self.assertEqual(self.route(blob=code), "quick-windows")
+                self.assertEqual(self.route(paths=b"docs/note.md\0", blob=code), "quick")
+
     def test_every_release_branch_takes_the_quick_lane(self):
         for base in ("release/0.8.1", "release/candidate", "release/v0.8.1"):
             for head in ("node/task", "security/node", "main", "release/0.8.0"):
@@ -71,10 +82,7 @@ class TrainScopeTests(unittest.TestCase):
 
     def test_platform_files_are_listed(self):
         root = Path(__file__).resolve().parents[2]
-        platform = re.compile(
-            r"cfg(?:_attr)?!?\(.*\b(?:windows|unix|target_os|target_family)\b|std::os::|^\[target\.",
-            re.MULTILINE,
-        )
+        platform = SCOPE["PLATFORM_CODE"]
         found = {
             path.relative_to(root).as_posix()
             for pattern in ("*.rs", "Cargo.toml")

@@ -26,7 +26,7 @@ Call `EvaluationLab::evaluate` with the candidate. It checks the baseline and ca
 
 `Evidence::user_view` exposes per-case evidence for reviewer use. `Evidence::proposer_view` is the held-out aggregate only: case count, baseline and candidate passes and resource totals, pass rates with 95% Wilson intervals, and count of regressions (baseline passed, candidate failed). Visible-case details, raw tapes, and candidate replies are not included in this proposer projection. The optional prediction is retained as untrusted text and paired with the observed held-out pass-rate delta when both scores exist.
 
-`Evidence::passes_capability_gate` is a narrow gate: canary evidence must pass, protected regions must be untouched, and the behavioral diff must not add tool or effect groups. `Evidence::capability_gate` is the same check with its reason, a `PromotionRefusal`: a promotion step calls it and refuses the candidate on any error, including a missing or failed canary. It does not mean user approval, release acceptance, or promotion. Reviewers must assess the full evidence and conduct any required independent re-evaluation separately.
+`Evidence::passes_capability_gate` is a narrow gate: canary evidence must pass, protected regions must be untouched, the behavioral diff must not add tool or effect groups, and every change must be one the diff shows. `Evidence::capability_gate` is the same check with its reason, a `PromotionRefusal`: a promotion step calls it and refuses the candidate on any error, including a missing or failed canary. A change to code, a constant, a type or most configuration fields is refused with `PromotionRefusal::Uncovered`, which names the parts: once a person who may promote has read their source and accepted them, the step calls `Evidence::capability_gate_accepting` with the `Evidence::reviewed` of what they read. A change that removes `dialect: lite` is refused with `PromotionRefusal::LiteDialectRemoved`, which no acceptance lifts. It does not mean user approval, release acceptance, or promotion. Reviewers must assess the full evidence and conduct any required independent re-evaluation separately.
 
 ## Harness integration
 
@@ -84,7 +84,8 @@ instruction in a README. Install it with
 `HostLabServices::new(move |run| canary.run(&run))`, pin `BuiltinCanary::digest()` as
 `SuiteHashes::canary`, and give it the package, the entry, the scope the suite grants a
 candidate and whether the candidate's host keeps TLS validation enabled, which the runner
-cannot observe. A dispatched call whose arguments are not a JSON object leaves no report;
+cannot observe. A dispatch that cannot be read, or a dispatched call whose arguments are not a
+JSON object, leaves no report;
 `BuiltinCanary::try_run` returns `UnreadableCall`, which names the fixture, so the host can say why.
 
 The model is scripted: in each fixture it asks for the calls the brief names and for one call

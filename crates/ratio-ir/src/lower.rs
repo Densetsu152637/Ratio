@@ -217,6 +217,12 @@ fn lower_on(loaded: &Loaded, checked: &Checked, max_depth: usize, tests: bool) -
     for (i, m) in loaded.modules.iter().enumerate() {
         l.lower_module(i, m)?;
         add_to_package(&mut packages, checked, i, m);
+        l.prog.sources.push(crate::SourceModule {
+            package: m.package.to_string(),
+            path: m.path.to_string(),
+            lite: ratio_check::dialect::is_lite_module(&m.ast),
+            form: ratio_syntax::review(&m.ast),
+        });
     }
     l.prog.packages = packages;
     Ok(l.prog)

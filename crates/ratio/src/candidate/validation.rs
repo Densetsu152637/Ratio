@@ -171,6 +171,8 @@ pub(super) fn check_tool(
         },
         rationale,
         diff,
+        source_hash: checked.program.as_ref().and_then(Program::source_hash),
+        base_source_hash: None,
     })
 }
 
@@ -216,6 +218,8 @@ pub(super) fn check_patch(
         },
         rationale,
         diff,
+        source_hash: candidate.source_hash(),
+        base_source_hash: base.source_hash(),
     })
 }
 
