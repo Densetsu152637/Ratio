@@ -32,5 +32,4 @@ fn interpolated(p: Prompt, n: Int) -> Watched<Str> {
 fn value(p: Prompt) -> () {
   let unused = p
   let f = model.generate_watched
-  ()
 }
