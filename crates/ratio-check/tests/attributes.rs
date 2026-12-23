@@ -251,6 +251,7 @@ const EFFECTS: &[(&str, &str)] = &[
     ("model.loop", "any_tool model secrecy_sink"),
     ("model.choose", "model secrecy_sink"),
     ("model.generate_rated", "model secrecy_sink"),
+    ("model.generate_watched", "model secrecy_sink"),
     ("model.cascade", "model secrecy_sink"),
     ("model.fit", "model secrecy_sink"),
     ("model.example_pool", "model secrecy_sink"),

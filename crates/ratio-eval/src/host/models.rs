@@ -75,6 +75,13 @@ pub struct ModelRequest {
     /// advisory) and sends the call as before. Reasoning counts against `max_tokens`
     /// whatever the cap.
     pub thinking_cap: Option<u64>,
+    /// The loop watch of `model.generate_watched` (`HOST_API_VERSION` 12), `None` for every
+    /// other call. A host feeds the request's reasoning deltas to a
+    /// [`LoopDetector`](crate::host::LoopDetector), does what the watch says when it reports a
+    /// loop, and reports the signal ([`ModelResponse::loop_signal`]). Sent only to a model whose
+    /// card says its backend streams reasoning. A host must not log, keep or return the
+    /// reasoning text.
+    pub loop_watch: Option<crate::host::LoopWatch>,
 }
 
 /// A generated token with its log probability and the most likely alternatives.
@@ -186,6 +193,10 @@ pub struct ModelResponse {
     /// calls; any other is refused (`ModelFailed`). A host reports [`Finish::ToolCalls`] when
     /// the model stopped for them.
     pub tool_calls: Vec<ToolCall>,
+    /// The loop the host detected in the reasoning of a watched request
+    /// ([`ModelRequest::loop_watch`], `HOST_API_VERSION` 12). Ignored for a request without a
+    /// watch.
+    pub loop_signal: Option<crate::host::LoopSignal>,
 }
 
 /// What [`Host::count_tokens`](crate::host::Host::count_tokens) counts.

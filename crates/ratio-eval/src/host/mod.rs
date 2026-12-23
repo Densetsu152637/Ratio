@@ -51,6 +51,7 @@ mod guard;
 mod interface;
 mod models;
 mod tools;
+mod watch;
 
 use std::fmt;
 use std::future::Future;
@@ -70,6 +71,7 @@ pub use models::{
 };
 pub(crate) use tools::read_results as tools_read_results;
 pub use tools::{CallOutcome, MAX_TOOL_CALLS, ToolCall, ToolResult, answered_in, tool_calls_in};
+pub use watch::{LoopAction, LoopDetector, LoopSignal, LoopWatch, Resample};
 
 use crate::frame::FrameCtx;
 pub use crate::frame::Structured;
@@ -81,7 +83,7 @@ use crate::value::Value;
 /// A host asserts the version it was written for at compile time:
 ///
 /// ```
-/// const _: () = assert!(ratio_eval::host::HOST_API_VERSION == 11);
+/// const _: () = assert!(ratio_eval::host::HOST_API_VERSION == 12);
 /// ```
 ///
 /// Version 2 (stage 11b) adds [`Host::wall_clock`] and [`WallClock`], and to what an evaluation
@@ -169,7 +171,13 @@ use crate::value::Value;
 /// reference assembler), sent only to a host that answers [`Host::offers_context_policy`], and
 /// the configuration setting it is read from ([`Settings::sections`](crate::frame::Settings)).
 /// An append without a policy is the request it was, so every earlier tape replays.
-pub const HOST_API_VERSION: u32 = 11;
+///
+/// Version 12 adds the hidden-reasoning loop watch of `model.generate_watched`: the stream hook
+/// [`LoopDetector`], which a host feeds a call's reasoning deltas, the watch a request carries
+/// ([`ModelRequest::loop_watch`]), the signal a reply carries ([`ModelResponse::loop_signal`]) and
+/// the card's [`Card::reasoning_stream`](crate::frame::Card::reasoning_stream). The reasoning
+/// text does not cross the boundary. A request without a watch is the request it was.
+pub const HOST_API_VERSION: u32 = 12;
 
 /// The longest a `drain`-class tool may declare it runs once started (chapter 10, host
 /// contract): the drain fence waits for no call longer than this.

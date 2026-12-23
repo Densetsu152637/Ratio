@@ -1855,6 +1855,13 @@ effects/T1-thought-output-is-model-derived.ratio@1/3 tokens=dcdbc9c0b47ee304 tre
 effects/T1-thought-output-is-model-derived.ratio@2/3 tokens=81ba9491fee4e686 tree=cf5d30117752719b dump=b6d2c682d6424cb7 print=b2e8bb0154d61d7f
   lex L0014 Span { start: 1127, end: 1127, line: 31, col: 12, end_line: 31, end_col: 12 } `(` is never closed
   parse L0014 Span { start: 1127, end: 1127, line: 31, col: 12, end_line: 31, end_col: 12 } `(` is never closed
+effects/T3-signal-labels.ratio tokens=740c5edff4e0acfc tree=e9f3ee5c018941f8 dump=de58ea6842b28461 print=fbb3b6655afa645b
+effects/T3-signal-labels.ratio@1/3 tokens=b87bbe542c44dc85 tree=8502bffa317b2463 dump=a6fa309a4bc144db print=cbf29ce484222325
+effects/T3-signal-labels.ratio@2/3 tokens=cec3462d8b689eed tree=357c02b90d27a22a dump=721561dc6a3f21af print=6fe91a09128b166e
+  lex L0014 Span { start: 526, end: 526, line: 11, col: 23, end_line: 11, end_col: 23 } `{` is never closed
+  lex L0014 Span { start: 445, end: 445, line: 9, col: 41, end_line: 9, end_col: 41 } `{` is never closed
+  parse L0014 Span { start: 445, end: 445, line: 9, col: 41, end_line: 9, end_col: 41 } `{` is never closed
+  parse L0014 Span { start: 526, end: 526, line: 11, col: 23, end_line: 11, end_col: 23 } `{` is never closed
 effects/err-agents-spawn.ratio tokens=51bfa4666d1e8282 tree=595d8e5921690239 dump=516047509241f7da print=b5f841aac7997a01
 effects/err-agents-spawn.ratio@1/3 tokens=8d695f8cd3ef1645 tree=c261010e294afe33 dump=a6fa309a4bc144db print=cbf29ce484222325
 effects/err-agents-spawn.ratio@2/3 tokens=9d02cccc5d1f46c5 tree=1d9d8fbd5d588967 dump=a6fa309a4bc144db print=cbf29ce484222325
@@ -5514,6 +5521,18 @@ tools/ok-tool-imported/other.ratio@2/3 tokens=3d7ba92959e1e3cd tree=d176c092b4c1
 tools/ok-tools.ratio tokens=fa5d31149c241605 tree=1cdb23021dbb2f32 dump=d3e4f63cf1e5ce7f print=a5b47591e48b09ea
 tools/ok-tools.ratio@1/3 tokens=79e59b7dc0165215 tree=48ca75659ffc683f dump=274c4dcda703e296 print=7c02dfe79af22a6c
 tools/ok-tools.ratio@2/3 tokens=e4208b93fd00962e tree=59df1800788ddadd dump=5e01cb4185e7bff8 print=5ae23cad213a703e
+types/T3-nudge-literal-only.ratio tokens=8d9df8e0da549381 tree=423e16b0f11307f6 dump=3b1d702814a8abad print=374e35969df34d13
+types/T3-nudge-literal-only.ratio@1/3 tokens=f49c200582545383 tree=53a9d8c9f45be2df dump=a6fa309a4bc144db print=cbf29ce484222325
+types/T3-nudge-literal-only.ratio@2/3 tokens=2985c0bfca07db89 tree=a52572647f3811b3 dump=5a635b8909635185 print=ccc8b7e417712995
+  lex L0014 Span { start: 697, end: 697, line: 19, col: 46, end_line: 19, end_col: 46 } `{` is never closed
+  parse L0014 Span { start: 697, end: 697, line: 19, col: 46, end_line: 19, end_col: 46 } `{` is never closed
+types/T3-nudge-refuses-computed-trusted.ratio tokens=cd1b7c4230370245 tree=b3d08e86db267e93 dump=a01e68df3242d311 print=ebb5abb2ea211687
+types/T3-nudge-refuses-computed-trusted.ratio@1/3 tokens=7f6760b8542c60ed tree=d6f111c6de7b3de4 dump=a6fa309a4bc144db print=cbf29ce484222325
+types/T3-nudge-refuses-computed-trusted.ratio@2/3 tokens=057e87680441b6f0 tree=2305d7bd5a5f2cf8 dump=d7fe7ddb165b2757 print=8e3130110078bc04
+  lex L0014 Span { start: 405, end: 405, line: 11, col: 17, end_line: 11, end_col: 17 } `{` is never closed
+  lex L0014 Span { start: 351, end: 351, line: 9, col: 35, end_line: 9, end_col: 35 } `{` is never closed
+  parse L0014 Span { start: 351, end: 351, line: 9, col: 35, end_line: 9, end_col: 35 } `{` is never closed
+  parse L0014 Span { start: 405, end: 405, line: 11, col: 17, end_line: 11, end_col: 17 } `{` is never closed
 types/closures-and-loops.ratio tokens=0a231f930f26c0bb tree=f14b4d045a8fb32d dump=a290a596a67e56d8 print=7861304581027935
 types/closures-and-loops.ratio@1/3 tokens=a13172e28c463232 tree=cf5cf4a662b8e51c dump=5e63eece6fa6a93b print=197f10924628c533
   lex L0014 Span { start: 366, end: 366, line: 26, col: 24, end_line: 26, end_col: 24 } `{` is never closed

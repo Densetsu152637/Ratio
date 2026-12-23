@@ -361,6 +361,7 @@ fn once<T>(key: Str, f: fn() -> T) -> T {}
 @effect(model) @effect(any_tool) fn loop_(conv: Conversation, max_steps: Int? = 50, tools: ToolSet? = none, until: fn(ModelReply) -> Bool = none, concurrent: Bool = true, guard: LoopGuard? = none, opts: GenOpts = {}) -> LoopResult {}
 @effect(model) fn choose(input: Untrusted<Str>, options: [Str], opts: GenOpts = {}) -> Chosen {}
 @effect(model) @schema(T) fn generate_rated<T>(p: Prompt, opts: GenOpts = {}) -> Rated<T> {}
+@effect(model) @schema(T) fn generate_watched<T>(p: Prompt, on_loop: LoopPolicy, nudge: Str? = none, temperature_delta: Float = 0.2, opts: GenOpts = {}) -> Watched<T> {}
 @pure fn prioritize<P>(p: P, priority: Int) -> P {}
 @effect(model) fn fit(p: Prompt, tokens: Int, model: ModelRef? = none, count: CountMode = exact, summarize: Summarize? = none, truncate: Bool = false) -> Fitted {}
 @pure fn verify_example<S>(example: Example<S>, checks: [Check<Example<S>>]) -> Example<S> {}

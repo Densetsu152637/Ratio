@@ -53,6 +53,24 @@ pub use images::{ImageCallPart, ImageModelCall};
 
 use images::{ModelMedia, scripted_input_tokens};
 
+/// The reply to a request its watch stops: the signal and a token's usage, and no scripted
+/// reply taken.
+fn stopped_for_loop(
+    req: &ModelRequest,
+    signal: Option<crate::host::LoopSignal>,
+) -> Option<ModelResponse> {
+    let watch = req.loop_watch?;
+    (watch.action == crate::host::LoopAction::Stop && signal.is_some()).then(|| ModelResponse {
+        usage: Usage {
+            output_tokens: 1,
+            ..Usage::default()
+        },
+        finish: crate::host::Finish::Cancelled,
+        loop_signal: signal,
+        ..ModelResponse::default()
+    })
+}
+
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -370,6 +388,8 @@ struct State {
     streamed: Vec<(usize, bool)>,
     /// Token log probabilities given with the next replies, in order.
     tokens: VecDeque<Vec<crate::host::TokenLogprob>>,
+    /// The reasoning each next watched call streams, as deltas, in order.
+    reasoning: VecDeque<Vec<String>>,
     /// The main-conversation system prompts the entry frames applied, in order, each with how
     /// it was applied (replacing the host's or appended to it).
     main_systems: Vec<MainSystem>,
@@ -669,6 +689,25 @@ impl ScriptedHost {
             .or_default()
             .push_back(answer);
         self
+    }
+
+    /// The reasoning the next watched call (`ModelRequest::loop_watch`) with none queued yet
+    /// streams. The host feeds it to a [`LoopDetector`](crate::host::LoopDetector): on a loop
+    /// under [`LoopAction::Stop`](crate::host::LoopAction::Stop) the call takes no scripted
+    /// reply; otherwise it is answered as scripted, with the signal.
+    pub fn reasoning(&self, deltas: &[&str]) -> &Self {
+        lock(&self.st)
+            .reasoning
+            .push_back(deltas.iter().map(|d| (*d).to_owned()).collect());
+        self
+    }
+
+    /// What the watch finds in the next queued reasoning. The text goes no further.
+    fn watched_signal(&self, req: &ModelRequest) -> Option<crate::host::LoopSignal> {
+        req.loop_watch?;
+        let deltas = lock(&self.st).reasoning.pop_front()?;
+        let mut detector = crate::host::LoopDetector::new();
+        deltas.iter().find_map(|d| detector.push(d))
     }
 
     /// Reports the compactor's model calls while the next call of `builtin` that has none queued
@@ -1673,6 +1712,10 @@ impl ScriptedHost {
             if media == ModelMedia::Images {
                 lock(&self.st).record_model_call(req.clone(), media);
             }
+            let signal = self.watched_signal(&req);
+            if let Some(stopped) = stopped_for_loop(&req, signal) {
+                return Ok(stopped);
+            }
             let r = self.take_reply(&req, &cx.key);
             let cancelled = Either(
                 Box::pin(Polls(self.polls())),
@@ -1716,6 +1759,7 @@ impl ScriptedHost {
                 finish: r.finish,
                 constrained,
                 tool_calls: r.tool_calls,
+                loop_signal: signal,
             })
         })
     }
@@ -1753,6 +1797,7 @@ impl ScriptedHost {
             raw: false,
             secret: req.secret,
             thinking_cap: req.thinking_cap,
+            loop_watch: None,
         };
         // A chat's reply is the model's whole reply, tool calls included: answered here, not
         // through the guard's single-request rule.

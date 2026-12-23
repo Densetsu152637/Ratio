@@ -151,6 +151,10 @@ impl Structured {
 /// What an admission reads from a model's card, with the decoding capabilities a structured
 /// request is checked against (slice D).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent capabilities of one backend"
+)]
 pub struct Card {
     /// The most output tokens the model gives.
     pub max_output: Option<u64>,
@@ -168,6 +172,9 @@ pub struct Card {
     /// Whether the backend can enforce a hard cap on reasoning tokens
     /// (`thinking.budget_tokens`, `HOST_API_VERSION` 6). `false`: the cap is advisory there.
     pub thinking_cap: bool,
+    /// Whether the backend streams a model's reasoning, so the host can watch it for loops
+    /// (`HOST_API_VERSION` 12). `false`: a watched call is `Unsupported`, before it is sent.
+    pub reasoning_stream: bool,
 }
 
 /// The default reply floor (`ratio.limits.min_reply_tokens`, chapter 07).

@@ -288,6 +288,7 @@ mod tests {
             raw: false,
             secret: false,
             thinking_cap: None,
+            loop_watch: None,
         };
         assert!(matches!(
             block_on(Arc::clone(&host).generate_images(

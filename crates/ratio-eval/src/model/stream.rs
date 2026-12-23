@@ -148,6 +148,7 @@ impl StreamTask {
             .alloc(rendered.len() as u64)
             .map_err(|_| util::fault(&self.c, crate::value::Fault::Heap, self.labels))?;
         let spec = ModelSpec {
+            loop_watch: None,
             rendered: Arc::new(rendered),
             schema: None,
             require_schema: false,
