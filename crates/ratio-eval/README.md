@@ -1126,7 +1126,7 @@ No tape entry of its own: replay reads back the recorded replies. Tests: `tests/
 operations, the fixture reader and the golden store of [`src/testing/files.rs`](src/testing/files.rs),
 with its confinement) and the runner, which records each test of a program lowered with
 `ratio_ir::lower_tests` and replays it under a permuted completion order. The guard refuses
-`eval.script_model` and `eval.script_tool` unless the evaluation carries the test flag
+`eval.script_model`, `eval.script_tool`, `eval.script_agent` and `eval.agent_calls` unless the evaluation carries the test flag
 (`Evaluation::for_tests`, crate-private: only the runner sets it), and in concurrent branches;
 `ScriptedHost` answers them `Invalid`, as the contract suite's `scripts` case requires of every
 host. `ScriptedHost::script` queues `Scripted` replies matched by `when`, `attempt` and `sample`.

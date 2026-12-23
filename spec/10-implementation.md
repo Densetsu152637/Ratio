@@ -600,7 +600,8 @@ little-endian bytes) and the scorer's with `ratio::suite::scorer_seed(task)`, wh
     the guard would fail them. The frame cases include the consistent forgery of a harness frame
     as a block, at a path where the host itself started a harness.
   - **Script operations.** Every host but the testing host answers `eval.script_model` and
-    `eval.script_tool` with `Invalid` (the `scripts` case): only the test runner's testing host
+    `eval.script_tool` with `Invalid` (the `scripts` case; the interpreter refuses
+    `eval.script_agent` and `eval.agent_calls` outside a test before any host is asked): only the test runner's testing host
     decides them.
   - **What runs where.** The suite holds the cases a host can be driven through with its own
     tools: frames, sinks, and the host-level cancellation cases (abort, abandon, the drain
