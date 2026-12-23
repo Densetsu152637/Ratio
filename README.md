@@ -110,7 +110,7 @@ modules (`math` to `codec`) are reported `C0034` until that stage lands.
 ## Testing harnesses with `ratio test` and `ratio eval`
 
 `ratio test <path>` runs a package's `test` blocks against the testing host (model calls from
-`eval.script_model`, tools from `eval.script_tool`, fixtures and goldens beside the package),
+`eval.script_model`, tools from `eval.script_tool`, typed subagents from `eval.script_agent`, fixtures and goldens beside the package),
 each recorded and then replayed; `ratio eval <suite.json>` runs a scored suite of tasks and
 compares it with a baseline report. [docs/testing.md](docs/testing.md) describes both.
 

@@ -20,8 +20,9 @@
 //! answers fails with "no scripted reply", naming the request's `model.prompt_hash` and its
 //! first 200 characters; the failure is also kept ([`ScriptedHost::script_failures`]).
 //!
-//! The host never answers `eval.script_model` or `eval.script_tool`: those script the testing
-//! host only ([`crate::testing`]), and every other host answers them `Invalid`.
+//! The host never answers `eval.script_model`, `eval.script_tool`, `eval.script_agent` or
+//! `eval.agent_calls`: those script and read the testing host
+//! only ([`crate::testing`]), and every other host answers them `Invalid`.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;

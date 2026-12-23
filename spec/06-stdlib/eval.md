@@ -52,6 +52,53 @@ contract suite checks it). Being effects, they are refused in constants, configu
 | --- | --- | --- | --- | --- |
 | `eval.script_model` | `(replies: [ScriptedReply]) -> ()` | Appends to the test's model script. A call takes the first queued reply whose `when` is a substring of the **request text** (the system text, then each message's role name and text, joined with blank lines), else the first queued reply without `when`; a reply's `attempt`, when given, must equal the request's attempt (`model.generate_n` gives each sample its index), and its `sample` the index of the innermost branch the call is made in (`think.self_consistency` and `think.best_of` sample in branches). A call no reply answers fails the test, naming the request's `model.prompt_hash` and its first 200 characters. `usage` defaults to the input counted by the test tokenizer, output `⌈bytes / 4⌉`, cost 0; `tokens` must concatenate to the reply's text; `secret: true` labels the reply with the test label source; `finish` is `stop`, `length` or `cancelled`; `error` is a kind a host raises (`ModelFailed`, `SchemaMismatch` as `ModelFailed`, `ToolFailed`, `RateLimited`, `Timeout`, `NotFound`, `Invalid`, `Unsupported`, `Denied`). A reply with `tool_calls` is refused until a host API carries tool calls in a model reply | `Invalid` (no test flag; not under the testing host; in a concurrent branch; a reply it cannot answer with) | `engine` |
 | `eval.script_tool` | `(name: Str, replies: [ScriptedToolReply]) -> ()` | Appends results for a tool. A call takes the first queued result whose `when` is contained in its arguments (every key of `when` present with an equal value); its value is `text` (`ok: true`), else the failure (`Denied { by: denied }`, or `ToolFailed`). A tool call with no scripted result fails the test ("no scripted result for `<tool>`"); no tool ever runs. Naming a tool, even with an empty list, is what makes `tools.has(name)` answer `true` in the test (see below) | `Invalid` (as `script_model`) | `engine` |
+| `eval.script_agent` | `(replies: [ScriptedAgentReply]) -> ()` | Appends to the test's agent script, which answers `agents.spawn_as`, `agents.join_as` and `agents.delegate_as` (see *Scripted agents*, below). A call with no scripted reply fails the test, naming it | `Invalid` (as `script_model`; a reply that does not give exactly one ending) | `engine` |
+| `eval.agent_calls` | `(max_brief: Int = 4096) -> [AgentCall]` | The typed subagent calls made so far, as the testing host received them. `brief` is `none` for a brief longer than `max_brief` bytes; `brief_digest` is always given | `Invalid` (no test flag; not under the testing host; in a concurrent branch; `max_brief` below 0) | `engine` |
+
+**Scripted agents.** `agents.delegate_as` is one `agents.spawn_as` followed by its
+`agents.join_as`, so one scripted reply serves all three. A spawn takes the first queued reply
+whose `label` equals its `SpawnOpts.title` (the label `std:workflow` sets), else the first
+without a `label`, and keeps it. A reply gives exactly one ending:
+
+- `json`: the report the agent submits. `reports`: one submission per attempt, for a program
+  that repairs. The last submission is submitted again, so an invalid report ends as
+  `SchemaMismatch` once `repairs` are spent, and `[invalid, valid]` shows a repair;
+- `refused: <DeniedBy>`: the host refuses to start the agent (`Denied { by }` at the spawn);
+- `error: <ErrorKind>`: collecting the report raises that kind (as a scripted model reply's);
+- `unfinished: true`: the agent stopped at its step limit without submitting a report, so
+  collecting raises `Timeout`. A typed report has no other place for this: a report type with
+  its own `unfinished` field, such as `Report`, scripts it in `json`.
+
+In a concurrent branch only a reply with the call's `label` answers, and several different
+ones with that label fail the test, as for tools. A call no reply answers, and a `join_as` of
+a task no scripted spawn started, fail the test even when the program catches the error. With
+`--strict-script`, an unused reply or submission fails it too.
+
+```ratio
+type AgentCall = {
+  order: Int,            // 0 for the first spawn, in the order the host received them
+  group?: Str,           // the brief's `phase:` tag
+  label?: Str,           // `SpawnOpts.title`
+  brief?: Str, brief_digest: Str,   // the brief; "sha256:<hex>"
+  package?: Str, agent?: Str, model?: ModelRef, tier?: Tier, access?: Access, tags: [Str],
+  schema: Json,          // the reply schema the call asked for
+  repairs: Int,
+  attempts: Int,         // submissions collected
+  feedback: [Str],       // the violations sent back to the agent
+}
+
+test "the runtime critic is asked for a Verdict" {
+  eval.script_agent([{ label: "runtime", json: { ok: true, note: "fine" } }])
+  let answer = agents.delegate_as::<Verdict>(
+    "Inspect the runtime", opts: { title: "runtime", tier: strong })
+  eval.expect(answer.ok, "the report reached the program")
+  let calls = eval.agent_calls()
+  assert_eq(calls.len(), 1)
+  assert_eq(calls[0].label, "runtime")
+  assert_eq(calls[0].brief, "Inspect the runtime")
+  assert_eq(calls[0].tier, strong)
+}
+```
 
 **`tools.has` in tests.** The testing host's tool set is the tools the test has scripted:
 `tools.has(name)` answers `true` once `eval.script_tool(name, …)` has named the tool (an empty

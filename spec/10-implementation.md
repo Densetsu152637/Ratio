@@ -600,7 +600,8 @@ little-endian bytes) and the scorer's with `ratio::suite::scorer_seed(task)`, wh
     the guard would fail them. The frame cases include the consistent forgery of a harness frame
     as a block, at a path where the host itself started a harness.
   - **Script operations.** Every host but the testing host answers `eval.script_model` and
-    `eval.script_tool` with `Invalid` (the `scripts` case): only the test runner's testing host
+    `eval.script_tool` with `Invalid` (the `scripts` case; the interpreter refuses
+    `eval.script_agent` and `eval.agent_calls` outside a test before any host is asked): only the test runner's testing host
     decides them.
   - **What runs where.** The suite holds the cases a host can be driven through with its own
     tools: frames, sinks, and the host-level cancellation cases (abort, abandon, the drain
@@ -890,7 +891,7 @@ the limits; `C0031`, `C0032`, `C0039`, `C0053` and `C0063` are warnings):
 | `C0053` | Warning: a trust site (`trust`, `as_task`, `declassify`) guarded only by conditions derived from model or tool output, such as a model's confidence (lint `model_guard`) |
 | `C0054` | A `Quote` where nothing can check one: a type holding it in `json.decode`, a package's `state`, an entry's parameters or result (`@turn`, `@task`), or the value of `cached`, `memo` or `once`; a `Quote` spread with `..`; a generic function that may reach one of these at a type parameter, instantiated at a type holding a `Quote` (it reaches only through generic callers) |
 | `C0056` | A `Verified` where nothing can check one: spread with `..`, a package's `state`, an entry's parameters or result, or the value of `cached`, `memo` or `once`, also through a generic function instantiated at a type holding one (slice X) |
-| `C0055` | A `Quote` in the result type of a call with no evidence to check it against: `model.chat_as`, `think.steps`; a generic function that may reach one at a type parameter, instantiated at a type holding a `Quote` |
+| `C0055` | A `Quote` in the result type of a call with no evidence to check it against: `model.chat_as`, `think.steps` with `lower: single` written (or named as a function value); a generic function that may reach one at a type parameter, instantiated at a type holding a `Quote` |
 | `C0057` | A `Computed` where nothing can check one: a type holding it in `json.decode`, a model reply's type, a package's `state`, an entry's parameters or result, or the value of `cached`, `memo` or `once`; a `Computed` spread with `..`; a generic function that may reach one of these at a type parameter, instantiated at a type holding a `Computed` (slice F). A harness with a `Computed` parameter is not offerable to `run_harness`: that is `ratio::offerable`'s report, not this code |
 | `C0058` | A value a model or another agent stated (chapter 03, *Stated values*) as an input of a formal evaluation: an operand of `formal.eval` or `think.formalise`, the haystack of a `Quote` operand, an element of `consts`, the `object` of `formal.eval`, or `via`; a commitment key target (`commitments.propose`'s `target`, `commitments.read`'s `keys`), through `trust` too; an argument for a parameter that reaches one; a function with such a parameter named as a value |
 | `C0059` | A `priority` clause on a section that is never trimmed (`system`, `instruct`, `task`, `format`, `steps`, `note`), or whose value is an integer literal, or a negated one (`-1`), outside 1 to 9 (slice S). The number is provisional until the slice merges |

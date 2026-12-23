@@ -457,9 +457,10 @@ A `Quote` (chapter 03) in a type `T` asks the model to **copy** text from the ev
 interpreter check that it did. In the schema it is a string (`minLength` 1, described as "Copy this
 exactly as written in the source text, word for word."); in the value it is the source's own
 characters and where they were found. The check applies to a reply of `model.generate_as`,
-`model.generate_rated`, `model.cascade` and `model.extract`; `model.chat_as` and `think.steps`
-refuse a `T` that holds a `Quote` (`C0055`, and `Invalid` if one reaches them): a conversation's
-messages and a step list's notes are not evidence.
+`model.generate_rated`, `model.cascade`, `model.extract` and `think.steps` lowered as `two_call`
+("Reason free, constrain late"); `model.chat_as` and `think.steps` lowered as `single` refuse a
+`T` that holds a `Quote` (`C0055`, and `Invalid` if one reaches them): a conversation's messages
+and a step list's notes are not evidence.
 
 **Evidence.** For `model.extract` the one haystack is its `input`, labelled `"input"`. For the other
 calls the haystacks are the text `data` sections of the prompt (a `Str` or `Untrusted<Str>` body)
@@ -562,6 +563,57 @@ schema sent is the string schema, and the check cannot be pushed into a grammar.
 Choosing among fixed options is the same mechanism with an enum: `model.classify::<Kind>(x)`
 constrains the output to the variant names (a trusted scalar); `model.choose(x, options: [...])`
 constrains it to a list of strings and returns the chosen option as untrusted text with its index.
+
+### Reason free, constrain late
+
+A structured call may be split in two, so that the model reasons before a schema constrains what
+it writes. It is the general form of the order the refinement runtime already follows (free
+fields first, then a locked structured generation; see
+[the refinement design](../docs/design/r-hl-s9-refinement.md)).
+
+`lower: single | two_call` is an argument of `think.steps`, `think.plan`, `think.replan`,
+`think.decompose`, `think.hypothesize`, `think.reflect`, `think.rubric`, `think.critique`,
+`think.verify` and `think.counterexample`. **The default is `single`**: one structured call, as
+without the argument, with the same charge, tape entries and output.
+
+```ratio
+fn answered(question: Str, evidence: Untrusted<Str>) -> Stepped<Answer> {
+  think.steps::<Answer>(prompt { task question; data evidence as "evidence" },
+    steps: ["List what the evidence says", "Answer"], lower: two_call, tokens: 800)
+}
+```
+
+`lower: two_call` makes two calls.
+
+1. **The free call.** The request is the built-in's prompt without the schema, and without the
+   `format` sections of the program's prompts. Its reply is untrusted text, the **draft**, asked
+   for with at most `tokens` output tokens (1 to 65536, default 1024; the host enforces the
+   bound). The draft is not returned to the program.
+2. **The typed call.** The request is the one `single` would make, followed by the draft as a
+   `data` section labelled `draft`. The draft is framed and defused as any data is: it is never
+   instruction text or part of the system message. Repairs apply to this call only, and keep the
+   draft.
+
+`tokens` without `two_call` is `Invalid`.
+
+**Data between stages.** A draft, like any stage's output that a later stage reads (a plan given
+to `think.replan`, an answer given to `think.critique`), is rendered as data.
+
+**Quotes.** A `think.steps` whose answer type holds a `Quote` always lowers as `two_call`: an
+omitted `lower` means `two_call` there, and writing `lower: single` (or an expression other than
+the literal `two_call`) is a check error (`C0055`; `Invalid` if `single` reaches the call). Its
+quotes are checked against the `data` sections of the program's prompt, as for
+`model.generate_as`, never against the draft or the step notes. `think.steps` used as a function
+value keeps refusing a `Quote`.
+
+**Charge and tape.** A lowered call is two model calls: both count against the model-call, token
+and cost budgets, the typed call's input includes the draft, and the steps charge covers both
+rendered requests. Each repair is one call more. A tape holds one entry for each call, in order
+(the draft's, then the typed call's), and a replay needs the same `lower` and `tokens`. Tapes of
+calls that write no `lower`, or write `lower: single`, are unchanged.
+
+The default stays `single` until new measured evidence that the maintainers accept shows that
+another default is better.
 
 ## Methods built from these pieces
 

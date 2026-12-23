@@ -79,6 +79,30 @@ test, naming the request's `model.prompt_hash` and its first 200 characters.
 `when` its arguments contain (each key present with an equal value). No tool ever runs; a tool
 call with no scripted result fails the test.
 
+`eval.script_agent([ScriptedAgentReply])` answers typed subagents (`agents.spawn_as`,
+`join_as`, `delegate_as`): by `label` (the call's `SpawnOpts.title`), else in order, with a
+`json` report or `reports` (one per attempt), `refused`, `error` or `unfinished`. No agent
+runs. `eval.agent_calls()` returns the calls the host received: order, `phase:` group, label,
+brief and digest, model options, reply schema, attempts and repair feedback. An unscripted
+call fails the test, even if the program catches it:
+
+```ratio
+test "a report that breaks the schema is refused" {
+  eval.script_agent([{ label: "runtime", json: { ok: "yes" } }])
+  let answer = try {
+    let _ = agents.delegate_as::<Verdict>("Inspect", opts: { title: "runtime" }, repairs: 1)
+    "accepted"
+  } catch error {
+    "refused"
+  }
+  assert_eq(answer, "refused")
+  assert_eq(eval.agent_calls()[0].attempts, 2)
+}
+```
+
+The rules are in chapter 06 (`eval`, *Scripted agents*); `std/workflow/main.ratio` tests
+`parallel`, `pipeline` and `loop_until_dry` this way.
+
 In a concurrent branch (`par`, `race`, a built-in's samples) a script call raises `Invalid`,
 and a model or tool call takes only a reply that names it (`when`, `attempt` or `sample`); none
 or several different ones fail the test. So which branch gets which reply never depends on
