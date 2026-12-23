@@ -103,7 +103,7 @@ impl Writer<'_> {
             && behavior.config_depth == Some(self.depth)
         {
             match name {
-                "system" => behavior
+                "system" | "system_append" => behavior
                     .instructions
                     .push(self.out[start..].trim_start().to_owned()),
                 "budget" | "thinking" => behavior

@@ -376,7 +376,8 @@ One turn, step by step:
    (`docs/03-agent-engine.md#queueing-and-steering`) are delivered only at safe points. In Ratio,
    every `model.chat` on a conversation is preceded by a safe point for that conversation, and
    `context.safe_point()` makes one explicitly. A safe point also runs mid-turn compaction when it
-   is due. Steering never lands between a tool call and its result, because the conversation API
+   is due; its model calls are charged to the budget, and an explicit safe point is admitted for one
+   model call. Steering never lands between a tool call and its result, because the conversation API
    refuses to add any other message while a tool call is unanswered.
 5. The entry returns a `Reply`. Its text is the turn's final reply; the engine saves the
    conversation, appends to `<id>.turns.jsonl`, writes the package state if it changed, and emits

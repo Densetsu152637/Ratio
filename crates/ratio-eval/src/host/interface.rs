@@ -174,7 +174,7 @@ pub trait Host: Send + Sync + 'static {
     /// Whether the host assembles the message of `context.append_turn` and
     /// `context.append_task` from the section policy the request carries
     /// ([`ContextPolicy::from_operation`](crate::context_policy::ContextPolicy::from_operation);
-    /// `HOST_API_VERSION` 10): the policy's sections in its order, the manifest always among
+    /// `HOST_API_VERSION` 11): the policy's sections in its order, the manifest always among
     /// them, the memories within its cap. An append with a policy is `Unsupported` on a host
     /// that does not. A host that wraps another answers as the inner one does.
     fn offers_context_policy(&self) -> bool {

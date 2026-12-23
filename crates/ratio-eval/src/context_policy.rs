@@ -1,4 +1,4 @@
-//! An entry's section policy (chapter 04, "Section policies"; `HOST_API_VERSION` 10): which
+//! An entry's section policy (chapter 04, "Section policies"; `HOST_API_VERSION` 11): which
 //! blocks the message of `context.append_turn` or `context.append_task` is assembled from, in
 //! which order, and the token cap of the recalled memories.
 //!

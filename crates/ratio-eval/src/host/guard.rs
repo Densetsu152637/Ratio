@@ -648,6 +648,7 @@ mod tests {
             },
             cancel: CancelToken::new(),
             deadline: None,
+            compactor: crate::host::CompactorMeter::default(),
         };
         let fields = refinement::begin_args(&[FieldSpec {
             field: "mode".to_owned(),

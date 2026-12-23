@@ -92,7 +92,7 @@ fn injected(builtin: &str, index: usize) -> Option<Arc<str>> {
         return Some(Arc::from(name));
     }
     if let Some(name) = crate::context_policy::injected(builtin, index) {
-        // The entry's section policy (`HOST_API_VERSION` 10).
+        // The entry's section policy (`HOST_API_VERSION` 11).
         return Some(Arc::from(name));
     }
     if let Some(name) = crate::commitments::injected(builtin, index) {

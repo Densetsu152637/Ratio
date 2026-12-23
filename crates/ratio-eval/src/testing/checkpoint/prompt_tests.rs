@@ -66,6 +66,7 @@ fn approve(host: &Arc<TestingHost>, key: EffectKey) -> Result<bool, HostError> {
             key,
             cancel: CancelToken::new(),
             deadline: None,
+            compactor: crate::host::CompactorMeter::default(),
         },
         ApprovalRequest {
             kind: ApprovalKind::Request,

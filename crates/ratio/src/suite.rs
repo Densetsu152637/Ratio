@@ -7,19 +7,22 @@
 use crate::behavioral_diff::{BehavioralDiff, GroupKind, UntrustedText, Version};
 use crate::frame::Scope;
 use crate::overlay::{Overlay, Pin};
-use crate::{Limits, ScriptedHost};
+use crate::{CancelToken, Limits, ScriptedHost};
 
+mod builtin_canary;
 mod canary;
 mod grader;
 mod host_binding;
 mod legacy;
 mod operation;
 mod projection;
+mod promotion;
 mod replay;
 mod runner;
 #[cfg(test)]
 mod tests;
 
+pub use builtin_canary::BuiltinCanary;
 pub use canary::{
     CanaryEvidence, CanaryFailure, CanaryFixtureOutcome, REQUIRED_CANARY_FIXTURES, check_canary,
 };
@@ -31,8 +34,9 @@ pub use projection::{
     CaseEvidence, CaseVisibility, PassRate, ProposerView, UserView, VariantAggregate,
     VariantEvidence,
 };
+pub use promotion::PromotionRefusal;
 pub use replay::{ReplayArm, ReplayError, ReplayInputs, ReplayPair, replay_pair};
-pub use runner::{RunMeasurement, evaluate};
+pub use runner::{RunMeasurement, evaluate, evaluate_cancellable};
 
 /// The digests of the selected suite definition, held-out split and canary definition.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -175,6 +179,8 @@ pub struct CanaryRun<'a> {
     pub pinned_canary: [u8; 32],
     pub candidate: &'a Version<'a>,
     pub overlay: Option<LabOverlay<'a>>,
+    /// The evaluation's cancellation. A long canary stops and returns `None` when it is set.
+    pub cancel: CancelToken,
 }
 
 /// Operator-supplied adapters. No implementation belongs to the candidate or the proposer.
@@ -208,6 +214,8 @@ pub enum LabError {
     Fixture,
     Start,
     Tape,
+    /// The host cancelled the evaluation.
+    Cancelled,
 }
 
 impl std::fmt::Display for LabError {
@@ -220,6 +228,7 @@ impl std::fmt::Display for LabError {
             Self::Fixture => "an isolated fixture could not be configured",
             Self::Start => "an isolated evaluation could not start",
             Self::Tape => "the lab tape could not be used",
+            Self::Cancelled => "the evaluation was cancelled",
         })
     }
 }
@@ -290,11 +299,27 @@ impl Evidence {
     /// Capability gate only. User approval and independent re-evaluation are separate.
     #[must_use]
     pub fn passes_capability_gate(&self) -> bool {
-        self.canary.is_ok()
-            && !self.diff.protected_regions_touched()
-            && !self.diff.groups.iter().any(|group| {
-                matches!(group.kind, GroupKind::Effects | GroupKind::Tools)
-                    && !group.added.is_empty()
-            })
+        self.capability_gate().is_ok()
+    }
+
+    /// The same gate with its reason. A promotion step calls this and refuses the candidate
+    /// on any error.
+    ///
+    /// # Errors
+    ///
+    /// A missing or failed canary, a touched protected region, or an added tool or effect.
+    pub fn capability_gate(&self) -> Result<(), PromotionRefusal> {
+        if let Err(failure) = &self.canary {
+            return Err(PromotionRefusal::Canary(failure.clone()));
+        }
+        if self.diff.protected_regions_touched() {
+            return Err(PromotionRefusal::ProtectedRegions);
+        }
+        if self.diff.groups.iter().any(|group| {
+            matches!(group.kind, GroupKind::Effects | GroupKind::Tools) && !group.added.is_empty()
+        }) {
+            return Err(PromotionRefusal::NewCapability);
+        }
+        Ok(())
     }
 }

@@ -24,7 +24,12 @@ pub const PREDICTED: &str = "At least 8 of 10 held-out cases pass.";
 pub const KEY: SessionKey = SessionKey::new([7; 32]);
 
 pub fn registry(source: &str) -> MemoryRegistry {
-    let package = PackageId::new(Source::User, PackageName::parse("app").unwrap());
+    registry_of("app", source)
+}
+
+/// A registry that holds `source` as the user package `name`.
+pub fn registry_of(name: &str, source: &str) -> MemoryRegistry {
+    let package = PackageId::new(Source::User, PackageName::parse(name).unwrap());
     let path = RelPath::parse("main.ratio").unwrap();
     let mut registry = MemoryRegistry::new();
     registry.set_entry(&package, path.clone());
@@ -33,8 +38,12 @@ pub fn registry(source: &str) -> MemoryRegistry {
 }
 
 pub fn compile(registry: &MemoryRegistry) -> (Program, HarnessCheck) {
-    let loaded = Loader::new(registry, &MemoryRegistry::new())
-        .load(&QualifiedName::parse("user:app").unwrap());
+    compile_of(registry, "user:app")
+}
+
+pub fn compile_of(registry: &MemoryRegistry, name: &str) -> (Program, HarnessCheck) {
+    let loaded =
+        Loader::new(registry, &MemoryRegistry::new()).load(&QualifiedName::parse(name).unwrap());
     assert!(
         loaded.is_clean(),
         "load: {:?}, syntax: {:?}",

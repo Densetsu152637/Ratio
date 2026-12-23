@@ -9,10 +9,15 @@ const ID_BITS: u32 = 53;
 
 /// Host-chosen secret bytes from which a session derives its candidate IDs.
 ///
-/// Generate the bytes at random and keep them from the model. With the same key a resumed
-/// session gives the same proposal the same ID. With a new key every earlier ID is unknown.
-/// In neither case does an earlier ID come to name a different candidate. A key the model
-/// can read would let it search for two proposals that share an ID.
+/// Generate the bytes at random. Store them with the session's secrets, and keep them out of
+/// traces, tapes and logs as well as away from the model: with the key, anyone can search for
+/// two proposals that share an ID.
+///
+/// With the same key a resumed session gives the same proposal the same ID. With a new key an
+/// earlier ID is unknown. Within one store an ID never names two candidates, because the store
+/// refuses a collision. A resumed session has an empty store and cannot see one, so there the
+/// guarantee is only overwhelmingly likely: a given earlier ID and a given new candidate
+/// coincide with a probability of about 1 in 2^53.
 #[derive(Clone)]
 pub struct SessionKey([u8; 32]);
 

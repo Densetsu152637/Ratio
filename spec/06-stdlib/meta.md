@@ -17,7 +17,7 @@
 | `meta.propose_overlay` | `(name: Untrusted<Str>, values: Json, hypothesis: Untrusted<Str>, predicted_effect: Untrusted<Str>) -> Int` | Stores a pending overlay pinned to the authorized base and returns a session-local candidate ID | `NotFound`, `Invalid` | `meta` |
 | `meta.propose_tool` | `(name: Untrusted<Str>, source: Untrusted<Str>) -> Int` | Checks isolated authored tool source and stores a pending candidate with a host-defined prediction | `Invalid` | `meta` |
 | `meta.propose_patch` | `(name: Untrusted<Str>, ops: [{ at: Untrusted<Str>, replace: Untrusted<Str> }], hypothesis: Untrusted<Str>, predicted_effect: Untrusted<Str>) -> Int` | Applies R2 rules using the host's authorized base and stores a pending patch candidate | `NotFound`, `Invalid` | `meta` |
-| `meta.candidate_status` | `(id: Int) -> Json` | Returns pending status or held-out counts for a candidate in this session | `NotFound`, `Invalid` | `meta` |
+| `meta.candidate_status` | `(id: Int) -> Json` | Returns pending status, or whether the candidate passes more held-out cases than its base. The host limits how many verdicts a session reads (chapter 11) | `NotFound`, `Invalid` | `meta` |
 
 ## The frame
 
@@ -47,6 +47,15 @@ issued call without a tape answer, recovery requires the original result for the
 session, effect key and candidate. If the host loses the binding that retained the
 result, an independently verified answer from a durable host journal is required.
 Without that answer, resume fails the call.
+
+The answer says whether the capability canary passed (`canary_passed`). A missing or failed
+canary leaves only that field and the held-out case count, so no score can be read as a pass.
+Step counts and wall time are omitted, not rounded: exact totals would carry more about the
+held-out split than an aggregate verdict needs. The host records the exact values.
+
+Cancelling the operation or its session stops the evaluation and its child runs. The call ends
+as `Cancelled`; the host retains that answer for the effect key and does not evaluate again,
+and the tape carries it, so a replay has the same outcome.
 
 ## The environment
 
