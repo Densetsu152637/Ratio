@@ -577,8 +577,10 @@ fields first, then a locked structured generation; see
 without the argument, with the same charge, tape entries and output.
 
 ```ratio
-let t = think.steps::<Answer>(prompt { task question; data evidence as "evidence" },
-  steps: ["List what the evidence says", "Answer"], lower: two_call, tokens: 800)
+fn answered(question: Str, evidence: Untrusted<Str>) -> Stepped<Answer> {
+  think.steps::<Answer>(prompt { task question; data evidence as "evidence" },
+    steps: ["List what the evidence says", "Answer"], lower: two_call, tokens: 800)
+}
 ```
 
 `lower: two_call` makes two calls.
