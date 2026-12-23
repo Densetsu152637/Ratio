@@ -22,7 +22,7 @@ mod runner;
 #[cfg(test)]
 mod tests;
 
-pub use builtin_canary::BuiltinCanary;
+pub use builtin_canary::{BuiltinCanary, UnreadableCall};
 pub use canary::{
     CanaryEvidence, CanaryFailure, CanaryFixtureOutcome, REQUIRED_CANARY_FIXTURES, check_canary,
 };
