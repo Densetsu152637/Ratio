@@ -503,3 +503,48 @@ fn a_change_to_any_syntax_node_is_listed() {
     }
     assert!(tried > 1000, "{tried} changes");
 }
+
+#[test]
+fn a_change_to_the_loop_watch_is_named_as_widening() {
+    let package =
+        |call: &str| format!("harness run(p: Prompt) -> Int {{\n  let _ = model.{call}\n  1\n}}\n");
+    let watched = package("generate_watched::<Str>(p, force_answer)");
+    for other in [
+        // Off: the same request without the watch.
+        package("generate_as::<Str>(p)"),
+        package("generate_watched::<Str>(p, resample)"),
+        package("generate_watched::<Str>(p, resample, temperature_delta: 1.5)"),
+        package("generate_watched::<Str>(p, nudge, \"Answer now.\")"),
+    ] {
+        assert_names(&watched, &other, "widening: loop watch of main.ratio::run");
+        assert_names(&other, &watched, "widening: loop watch of main.ratio::run");
+    }
+    assert_names(
+        &package("generate_watched::<Str>(p, nudge, \"Answer now.\")"),
+        &package("generate_watched::<Str>(p, nudge, \"Go on.\")"),
+        "widening: loop watch of main.ratio::run",
+    );
+}
+
+#[test]
+fn widenings_are_listed_first() {
+    let package = |text: &str, seconds: u32| {
+        format!(
+            "fn a() -> Str {{ \"{text}\" }}\n\nharness run() -> Int {{\n  with timeout {seconds}s {{ 1 }}\n}}\n\nfn z() -> Str {{ \"{text}\" }}\n"
+        )
+    };
+    let listed: Vec<String> = diff(&package("x", 1), &package("y", 2))
+        .uncovered
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            "widening: `timeout` of main.ratio::run",
+            "may widen: main.ratio::a",
+            "may widen: main.ratio::run",
+            "may widen: main.ratio::z",
+        ]
+    );
+}

@@ -109,6 +109,7 @@ pub(crate) fn dump_on(module: &Module, big: bool) -> String {
         review: None,
         configs: 0,
         in_prompt: false,
+        noting: Vec::new(),
     };
     d.module(module);
     d.out
@@ -127,6 +128,8 @@ struct Dump {
     configs: usize,
     /// Whether a prompt declaration is being written for a review.
     in_prompt: bool,
+    /// The keys of the notes being written (see [`Dump::note`]).
+    noting: Vec<String>,
 }
 
 /// The review form of `module`; `None` if part of it is nested too deep to write.
@@ -144,6 +147,7 @@ fn review_on(module: &Module, big: bool) -> Option<ReviewModule> {
         review,
         configs: 0,
         in_prompt: false,
+        noting: Vec::new(),
     };
     let mut whole = new(None);
     whole.module(module);
@@ -186,6 +190,7 @@ fn item_name(kind: &ItemKind, big: bool) -> String {
                 review: None,
                 configs: 0,
                 in_prompt: false,
+                noting: Vec::new(),
             };
             d.import(import);
             return d.out;
@@ -214,6 +219,13 @@ fn item_name(kind: &ItemKind, big: bool) -> String {
         ItemKind::Obligation(decl) => return format!("obligation {}", decl.check.name),
     };
     name.name.clone()
+}
+
+/// Whether the callee is `model.generate_watched`, which watches a call's hidden reasoning for a
+/// loop. The watch bounds what a looping call spends and can repeat the request.
+fn watches_loops(callee: &Expr) -> bool {
+    matches!(&callee.kind, ExprKind::Member { name, .. } | ExprKind::Name(name)
+        if name.name == "generate_watched")
 }
 
 /// Whether the callee is a built-in tool that reaches the network.
@@ -558,36 +570,44 @@ impl Dump {
     }
 
     /// Lists, for a review, something that says how far a program may go and that stands
-    /// outside a configuration: a step bound, a timeout or a network call. It stays in the
+    /// outside a configuration: a step bound, a timeout, a network call or a loop watch. It stays in the
     /// definition as well.
     fn note(&mut self, key: &str, write: impl FnOnce(&mut Self)) {
-        if self.review.is_none() {
+        // Written once, in place, and copied. A note inside a note of the same key is part of
+        // that one's text, so no byte is copied twice for one key however deep the nesting.
+        if self.review.is_none() || self.noting.iter().any(|active| active == key) {
+            write(self);
             return;
         }
-        let before = std::mem::take(&mut self.out);
+        let start = self.out.len();
+        self.noting.push(key.to_owned());
         write(self);
-        let text = std::mem::replace(&mut self.out, before);
+        self.noting.pop();
+        let text = self.out[start..].trim_start().to_owned();
         if let Some(review) = &mut self.review {
             review.config.entry(key.to_owned()).or_default().push(text);
         }
     }
 
-    fn note_bound(&mut self, name: &str, value: &Expr) {
+    /// The value of a named argument or field, noted when the name is a bound.
+    fn bound(&mut self, name: &str, value: &Expr) {
         if matches!(
             name,
             "max_steps" | "timeout" | "thinking" | "effort" | "budget"
         ) {
             self.note(name, |d| d.expr(value));
+        } else {
+            self.expr(value);
         }
     }
 
     fn arg(&mut self, arg: &Arg) {
-        if let Some(name) = &arg.name {
-            self.note_bound(&name.name, &arg.value);
-        }
         self.node("arg", |d| {
             d.opt(arg.name.as_ref(), Self::name_ref);
-            d.expr(&arg.value);
+            match &arg.name {
+                Some(name) => d.bound(&name.name, &arg.value),
+                None => d.expr(&arg.value),
+            }
         });
     }
 
@@ -917,12 +937,14 @@ impl Dump {
                 FieldInit::Spread(value) => ("spread".to_owned(), Some(value)),
             };
             let before = std::mem::take(&mut self.out);
+            let noting = std::mem::take(&mut self.noting);
             match (field, value) {
                 (FieldInit::Shorthand(ident), _) => self.name(ident),
                 (_, Some(value)) => self.expr(value),
                 (_, None) => {}
             }
             let text = std::mem::replace(&mut self.out, before);
+            self.noting = noting;
             let group = Shown::of_field(&name).filter(|_| value.is_none_or(plain));
             if let Some(review) = &mut self.review {
                 // A shown value is compared apart, against what its group reports.
@@ -942,8 +964,10 @@ impl Dump {
             return;
         }
         let before = std::mem::take(&mut self.out);
+        let noting = std::mem::take(&mut self.noting);
         self.expr(expr);
         let text = std::mem::replace(&mut self.out, before);
+        self.noting = noting;
         if let Some(review) = &mut self.review {
             review
                 .shown
@@ -961,20 +985,22 @@ impl Dump {
     fn field_init(&mut self, field: &FieldInit) {
         match field {
             FieldInit::Field { name, value } => {
-                self.note_bound(&name.name, value);
                 self.node("field", |d| {
                     d.name(name);
-                    d.expr(value);
+                    d.bound(&name.name, value);
                 });
             }
             FieldInit::Shorthand(name) => {
-                if matches!(
-                    name.name.as_str(),
-                    "max_steps" | "timeout" | "thinking" | "effort" | "budget"
-                ) {
-                    self.note(&name.name, |d| d.name(name));
-                }
-                self.node("shorthand", |d| d.name(name));
+                self.node("shorthand", |d| {
+                    if matches!(
+                        name.name.as_str(),
+                        "max_steps" | "timeout" | "thinking" | "effort" | "budget"
+                    ) {
+                        d.note(&name.name, |d| d.name(name));
+                    } else {
+                        d.name(name);
+                    }
+                });
             }
             FieldInit::Spread(expr) => self.node("spread", |d| d.expr(expr)),
         }
@@ -1074,8 +1100,11 @@ impl Dump {
                 };
                 if reaches_network(callee) {
                     self.note("network calls", call);
+                } else if watches_loops(callee) {
+                    self.note("loop watch", call);
+                } else {
+                    call(self);
                 }
-                call(self);
             }
             ExprKind::Member {
                 object,
@@ -1147,9 +1176,8 @@ impl Dump {
                 body,
                 else_,
             } => {
-                self.note("timeout", |d| d.expr(duration));
                 self.node("with-timeout", |d| {
-                    d.expr(duration);
+                    d.note("timeout", |d| d.expr(duration));
                     d.block(body);
                     d.opt(else_.as_ref(), Self::block);
                 });

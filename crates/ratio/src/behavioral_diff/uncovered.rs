@@ -36,7 +36,7 @@ pub struct Uncovered {
 
 /// The fields and bounds that say what a program may do or spend. A change of one is named as
 /// widening: which way it goes is not worked out.
-const RIGHTS: [&str; 16] = [
+const RIGHTS: [&str; 17] = [
     "budget",
     "thinking",
     "sections",
@@ -53,7 +53,15 @@ const RIGHTS: [&str; 16] = [
     "max_steps",
     "timeout",
     "network calls",
+    "loop watch",
 ];
+
+impl Uncovered {
+    /// Whether the part says what a program may do or spend.
+    fn is_widening(&self) -> bool {
+        matches!(&self.part, UncoveredPart::Configuration(field) if RIGHTS.contains(&field.as_str()))
+    }
+}
 
 impl fmt::Display for Uncovered {
     /// The part, with its name escaped, so that candidate text stays on one literal line.
@@ -66,7 +74,7 @@ impl fmt::Display for Uncovered {
                     "may widen: "
                 })?;
                 match field.as_str() {
-                    "network calls" => formatter.write_str("network calls of ")?,
+                    "network calls" | "loop watch" => write!(formatter, "{field} of ")?,
                     "max_steps" | "timeout" => write!(formatter, "`{field}` of ")?,
                     _ => write!(formatter, "configuration `{}` of ", field.escape_debug())?,
                 }
@@ -189,6 +197,8 @@ pub(super) fn compare(
         item: UntrustedText::new(name),
         part: UncoveredPart::Dependency,
     }));
+    // Widenings first, so that a long list cannot bury them; the order within each kind stays.
+    parts.sort_by_key(|part| !part.is_widening());
     Some(parts)
 }
 
