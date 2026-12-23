@@ -154,7 +154,8 @@ mod tests {
 
     #[test]
     fn text_that_does_not_repeat_is_not_a_loop() {
-        let text: String = (0..500).map(|i| format!("w{i} ")).collect();
+        let words: Vec<String> = (0..500).map(|i| i.to_string()).collect();
+        let text = words.join(" ");
         assert_eq!(first(&[&text]), None);
     }
 
