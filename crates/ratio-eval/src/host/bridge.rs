@@ -22,8 +22,8 @@ use crate::value::Value;
 mod response;
 
 pub(crate) use response::{
-    answer_mechanism, chat_tape_value, finish_name, locked_response_value, response_value,
-    value_response,
+    answer_mechanism, answer_signal, chat_tape_value, finish_name, locked_response_value,
+    response_value, value_response,
 };
 
 /// The internal model option binding a locked generation request to its snapshot.
@@ -282,6 +282,16 @@ pub(crate) fn model_digest_args(m: &ModelRequest) -> Vec<(Arc<str>, Value)> {
     }
     if m.require_schema {
         flags.push_str(" require_schema");
+    }
+    // Only a watched request has these, so every other digest is unchanged.
+    if let Some(watch) = &m.loop_watch {
+        flags.push_str(match watch.action {
+            crate::host::LoopAction::ForceAnswer => " watch",
+            crate::host::LoopAction::Stop => " watch_stop",
+        });
+        if let Some(r) = watch.resample {
+            let _ = write!(flags, " resample{}+{}", r.seed_offset, r.temperature_delta);
+        }
     }
     // `thinking_cap` is deliberately not digested (R-TC): a cap on `opts` is digested with them
     // already, and a frame's `thinking` never was, so a tape recorded before keeps its digests.
@@ -813,6 +823,7 @@ fn framed_call(
         require_schema: locked || spec.require_schema,
         secret: false,
         thinking_cap,
+        loop_watch: spec.loop_watch,
     };
     match spec.kind {
         CallKind::Generate => Call::Model(m),

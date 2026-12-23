@@ -4,11 +4,12 @@ Version: draft 0.55 (2026-12-23). Status: design; stages 1 to 10, 11a, 11b and 1
 implementation (the token reader, the parser, modules and names, the type checker, schemas and
 taint, the IR and core interpreter, the `text` and `re` built-ins with the offload pool, the
 `json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, the host, the tape and the scheduler, `control`, `rand`, `time` and `state`, and prompt rendering with `model` and `think`) and stage C (the checker's signatures for every built-in
-and `ratio check`) are built in this repository. This draft lists 536 built-ins.
+and `ratio check`) are built in this repository. This draft lists 537 built-ins.
 
-**Changes in draft 0.55.** Loops without a step cap, unfinished tasks and section policies
-(R-HL/S7). Two new checker codes (`C0069`, `C0070`), two lint rules (`W0109`, `W0110`), one
-grammar clause; two test built-ins (below).
+**Changes in draft 0.55.** The loop watch (chapter 05): `model.generate_watched`, `C0071` and
+host API version 12. Loops without a step cap, unfinished tasks and section policies
+(R-HL/S7). Two further checker codes (`C0069`, `C0070`), two lint rules (`W0109`, `W0110`), one
+grammar clause from the latter; two test built-ins (below).
 
 - **Reason free, constrain late** (chapter 05). The structured `think` built-ins take
   `lower: single | two_call` and `tokens`; the default is `single`. A `think.steps` whose answer

@@ -244,7 +244,10 @@ impl Scheduler {
                 decided(
                     resolver.generate(frame, &key, model),
                     Recovery::Reissue,
-                    |reply| {
+                    |mut reply| {
+                        if model.loop_watch.is_none() {
+                            reply.loop_signal = None;
+                        }
                         let value = bridge::response_value(&reply);
                         if rated {
                             let name = self

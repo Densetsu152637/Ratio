@@ -411,6 +411,7 @@ mod tests {
             raw: false,
             secret: false,
             thinking_cap: None,
+            loop_watch: None,
         };
         let response = block_on(Arc::clone(&host).generate_images(
             frame.clone(),

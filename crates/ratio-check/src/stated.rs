@@ -211,7 +211,9 @@ pub(crate) enum Haystack {
 pub(crate) fn haystack(module: &str, name: &str) -> Option<Haystack> {
     Some(match (module, name) {
         ("text", "locate") => Haystack::Arg("source"),
-        ("model", "generate_as" | "generate_rated" | "cascade") => Haystack::Sections,
+        ("model", "generate_as" | "generate_rated" | "generate_watched" | "cascade") => {
+            Haystack::Sections
+        }
         ("model", "extract") => Haystack::Arg("input"),
         ("think", "answer_from") => Haystack::Arg("passages"),
         _ => return None,

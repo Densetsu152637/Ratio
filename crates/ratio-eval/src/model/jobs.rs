@@ -14,6 +14,7 @@ mod request;
 mod simple;
 mod summarize;
 mod table;
+mod watched;
 
 pub(crate) use rated::{rated_job, usage_value};
 pub(crate) use reply_json::{json_int, json_num, json_str};

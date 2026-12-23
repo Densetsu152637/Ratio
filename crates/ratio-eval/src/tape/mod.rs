@@ -1705,6 +1705,7 @@ fn model_from(j: &J) -> Result<ModelCall, String> {
             logprobs,
             // Not recorded: no admission reads it.
             thinking_cap: false,
+            reasoning_stream: false,
         },
         min_reply: opt_from(j, "min_reply")?.unwrap_or(crate::frame::MIN_REPLY_TOKENS),
     })

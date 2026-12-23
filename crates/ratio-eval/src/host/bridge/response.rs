@@ -8,10 +8,49 @@ use crate::value::Value;
 /// top: [{ token, logprob }] }], mechanism?: "native" | "grammar" }`.
 pub(crate) fn response_value(r: &host::ModelResponse) -> Value {
     let v = tokens_value(r);
-    let Some(m) = r.constrained else {
-        return v;
+    let v = match r.constrained {
+        Some(m) => Value::record(constrained_fields(&v, m)).unwrap_or(v),
+        None => v,
     };
-    Value::record(constrained_fields(&v, m)).unwrap_or(v)
+    match r.loop_signal {
+        Some(s) => signal_value(&v, s),
+        None => v,
+    }
+}
+
+/// `v` with the reply's loop signal, `loop: { n, repeats }`.
+fn signal_value(v: &Value, signal: host::LoopSignal) -> Value {
+    let int = |x: u64| Value::int(i64::try_from(x).unwrap_or(i64::MAX));
+    let Ok(found) = Value::record(vec![("n", int(signal.n)), ("repeats", int(signal.repeats))])
+    else {
+        return v.clone();
+    };
+    let mut fields = vec![("loop", found)];
+    if v.as_text().is_some() {
+        fields.push(("text", v.clone()));
+    } else {
+        for name in ["mechanism", "text", "tokens"] {
+            if let Some(x) = v.field(name) {
+                fields.push((name, x));
+            }
+        }
+    }
+    Value::record(fields).unwrap_or_else(|_| v.clone())
+}
+
+/// The loop signal a taped answer holds ([`response_value`]'s `loop`).
+pub(crate) fn answer_signal(v: &Value) -> Option<host::LoopSignal> {
+    let found = v.field("loop").filter(|x| !x.is_none())?;
+    let number = |k: &str| {
+        found
+            .field(k)
+            .and_then(|x| x.as_int())
+            .and_then(|x| u64::try_from(x).ok())
+    };
+    Some(host::LoopSignal {
+        n: number("n")?,
+        repeats: number("repeats")?,
+    })
 }
 
 /// The locked reply's tape record, with explicit evidence of normal completion and no tool calls.
@@ -258,6 +297,7 @@ pub(crate) fn value_response(v: &Value) -> host::ModelResponse {
         finish,
         constrained: answer_mechanism(v).ok().flatten(),
         tool_calls: taped_tool_calls(v),
+        loop_signal: answer_signal(v),
     }
 }
 

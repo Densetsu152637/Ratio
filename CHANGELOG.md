@@ -5,13 +5,22 @@ Notable changes to the `ratio-lang` crates. Each slice's details are in `spec/RE
 
 ## Unreleased
 
-Spec draft 0.55. `HOST_API_VERSION` goes from 9 to 11; `TAPE_VERSION` stays 10 and `IR_VERSION` 2.
+Spec draft 0.55. `HOST_API_VERSION` goes from 9 to 12; `TAPE_VERSION` stays 10 and `IR_VERSION` 2.
 
 Version 10 of the host API is a source change at the `Host` boundary: `EffectCtx` has a new
 field, `compactor`.
 
 ### Added
 
+- `model.generate_watched`: structured generation with the host watching the call's hidden
+  reasoning for a loop. The program receives `signal?: LoopSignal` (`n`, `repeats`), and the
+  policy is `force_answer`, `resample` or `nudge`; there is no budget policy. The `nudge` text is
+  a string literal or a `const` (`C0071`). A backend that does not stream reasoning raises
+  `Unsupported`. Hosts (`HOST_API_VERSION` 12): feed reasoning deltas to `LoopDetector`, act on
+  `ModelRequest::loop_watch`, report `ModelResponse::loop_signal` and set
+  `Card::reasoning_stream`. The reasoning text does not reach the program, the tape or the
+  journal. The prelude gains `LoopPolicy`, `LoopSignal` and `Watched`, so closure and program
+  hashes change.
 - `lower: single | two_call` and `tokens` on the structured `think` built-ins: `two_call` asks a
   free call first and then the typed call with its draft as a `data` section, so it is two model
   calls. The default stays `single`, which keeps its charge, tape entries and output. A
@@ -39,7 +48,8 @@ field, `compactor`.
 
 ### Changed
 
-- **Breaking for hosts:** update compile-time assertions to `HOST_API_VERSION == 11`.
+- **Breaking for hosts:** update compile-time assertions to `HOST_API_VERSION == 12`,
+  and add `loop_watch` to a `ModelRequest` literal and `loop_signal` to a `ModelResponse` literal.
 - **Breaking for programs:** `LoopStop` gains `looping`, so a `match` on it without a `_` arm needs
   one, and `model.loop` takes `guard` before `opts`, so pass `opts` by name.
 - `context.safe_point` is admitted for one model call, because it can run the compactor. It is

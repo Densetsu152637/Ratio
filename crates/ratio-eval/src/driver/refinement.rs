@@ -227,6 +227,7 @@ mod tests {
             raw: false,
             secret: false,
             thinking_cap: Some(0),
+            loop_watch: None,
         };
         (frame, cx, request)
     }

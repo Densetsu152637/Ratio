@@ -38,6 +38,8 @@ pub struct ModelSpec {
     pub logprobs: bool,
     pub raw: bool,
     pub kind: CallKind,
+    /// The loop watch of `model.generate_watched`, `None` for every other call.
+    pub loop_watch: Option<crate::host::LoopWatch>,
     /// A cascade's `budget` node (slice R): the call is admitted against it and its
     /// ancestors, and the node's opening is the tape's `cap` event.
     pub(crate) cap: Option<Arc<super::CapNode>>,
@@ -66,6 +68,7 @@ impl ModelSpec {
             logprobs: false,
             raw: false,
             kind,
+            loop_watch: None,
             cap: None,
             rated: false,
             once: false,
