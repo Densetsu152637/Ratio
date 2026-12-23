@@ -67,7 +67,11 @@ impl Checker<'_> {
                 "T",
                 "a `Computed` is made only by an evaluator, never decoded from JSON",
             ),
-            ("model", "generate_as" | "chat_as" | "generate_rated" | "cascade" | "extract") => (
+            (
+                "model",
+                "generate_as" | "chat_as" | "generate_rated" | "generate_watched" | "cascade"
+                | "extract",
+            ) => (
                 "T",
                 "a `Computed` is made only by an evaluator, never written by a model",
             ),

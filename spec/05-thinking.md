@@ -371,6 +371,48 @@ The model's reasoning text is **not** exposed to programs. Imperium does not kee
 invite programs to treat a model's private reasoning as a reliable account of its answer.
 `Reply.usage.reasoning_tokens` reports its size where the backend says.
 
+### The loop watch
+
+A model can repeat itself in reasoning the program cannot see. `model.generate_watched::<T>(p,
+on_loop, nudge, temperature_delta, opts)` is `model.generate_as::<T>` with the host watching the
+call's reasoning stream (chapter 06, `model`). It returns `Watched<T>`: the validated
+`value: Untrusted<T>` and `signal?: LoopSignal`, `{ n: Int, repeats: Int }`, the first loop found
+(a block of `n` words seen `repeats` times in a row) or `none`.
+
+**What is observed.** The host feeds each reasoning delta to a detector (`LoopDetector`, chapter
+10) in memory. It reports a loop when a block of 1 to 64 whitespace-separated words comes at least
+4 times in a row and the copies span at least 32 words. Only the two numbers leave the host: no
+reasoning text reaches the program, the tape or the journal. Text written without spaces between
+words is not detected.
+
+**The policy**, `on_loop: LoopPolicy`, is applied to the first loop, once:
+
+- `force_answer`: the host closes the reasoning and has the model answer, by the same
+  continuation it uses at the thinking cap. One model call.
+- `resample`: the host stops the request, and the same request is made again with the seed one
+  higher and the temperature `temperature_delta` higher (default 0.2, from 0 to 2).
+- `nudge`: the host stops the request, and it is made again with `nudge` added after the prompt as
+  an instruction.
+
+The second request of `resample` and `nudge` is watched under `force_answer`, so it ends with an
+answer. No policy changes a budget, and there is no budget policy: every request is admitted and
+charged as any model call, repairs included (`opts.repairs` is shared by the two requests).
+
+**`nudge` is the program's own text.** It is a string literal without interpolation, or a `const`;
+anything else is `C0071`, a `Str` that the types call trusted included, since a text chosen by a
+model's label is one. The built-in is only called directly (`C0071` when named as a value).
+`nudge` is given with the `nudge` policy and no other (`Invalid`).
+
+**Trust.** The result is a model call's: its labels, the signal's included, are those of the
+call, and the signal is model-derived for `C0039` and `C0053`.
+
+**Backends.** A model whose card does not say that its backend streams reasoning
+(`Card::reasoning_stream`) raises `Unsupported` before anything is sent, and a `log.warn` event
+names it once per call site.
+
+**Replay.** The signal is recorded with the reply that carried it, so a replay makes the same
+requests and gives the same result. The watch is part of a watched request's digest only.
+
 ## Sampling
 
 ```ratio

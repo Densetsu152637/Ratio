@@ -243,6 +243,10 @@ codes! {
     /// caps the memories below 0, or takes an order that is not one of its own sections
     /// (chapter 04, "Section policies").
     ContextPolicy => "C0070",
+    /// `model.generate_watched`'s `nudge` that is not a string literal without interpolation or a
+    /// declared `const`, or the built-in named as a value, where no `nudge` can be read
+    /// (chapter 05, "The loop watch").
+    LoopNudge => "C0071",
 }
 
 impl Code {

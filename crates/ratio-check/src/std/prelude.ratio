@@ -498,3 +498,7 @@ enum ContextPart { manifest, memories, commitments, pins, turn }
 type ContextPolicy = {
   parts: [ContextPart], order?: [ContextPart], memories?: Int, commitments?: [KeyTarget],
 }
+// The hidden-reasoning loop watch of `model.generate_watched` (chapter 05, "The loop watch").
+enum LoopPolicy { force_answer, resample, nudge }
+type LoopSignal = { n: Int, repeats: Int }
+type Watched<T> = { value: Untrusted<T>, signal?: LoopSignal }

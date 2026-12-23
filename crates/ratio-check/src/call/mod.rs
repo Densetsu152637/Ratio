@@ -433,6 +433,19 @@ impl Checker<'_> {
             return TypeId::ERROR;
         }
         self.dialect_use(origin, r, span);
+        if let Origin::Std(s) = r.origin
+            && (self.std[s].name, name) == ("model", "generate_watched")
+        {
+            self.report(
+                origin,
+                Code::LoopNudge,
+                span,
+                "`model.generate_watched` must be called directly, not used as a value: its \
+                 `nudge` is read where it is written"
+                    .to_owned(),
+            );
+            return TypeId::ERROR;
+        }
         if let Some(why) = sig.traits.value_refusal(!sig.type_params.is_empty()) {
             // Every rule a built-in's attributes impose must hold for a value too;
             // these are enforced only where it is called, so it may only be called.

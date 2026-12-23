@@ -366,6 +366,8 @@ struct Scheduler {
     warned: HashSet<([u8; 32], u32)>,
     /// The call sites already warned that their model cannot enforce a thinking cap.
     cap_warned: HashSet<([u8; 32], u32)>,
+    /// Call sites already warned about a backend that cannot stream reasoning.
+    watch_warned: HashSet<([u8; 32], u32)>,
 }
 
 /// An evaluation, as a future.
@@ -439,6 +441,7 @@ impl Evaluation {
                 states_checked: false,
                 warned: HashSet::new(),
                 cap_warned: HashSet::new(),
+                watch_warned: HashSet::new(),
             },
         }
     }

@@ -1,0 +1,36 @@
+// expect: check-error C0071 at 24:50
+// expect: check-error C0071 at 29:50
+// expect: check-error C0071 at 34:11
+
+// T3-nudge-literal-only (chapter 05, "The loop watch"): the `nudge` of `model.generate_watched`
+// is a string literal or a declared `const`, and the built-in is only called directly. A
+// parameter, an interpolated string and a value of the built-in are refused.
+
+const NUDGE: Str = "Answer with what you have."
+
+fn literal(p: Prompt) -> Watched<Str> {
+  model.generate_watched::<Str>(p, nudge, nudge: "Answer with what you have.")
+}
+
+fn constant(p: Prompt) -> Watched<Str> {
+  model.generate_watched::<Str>(p, nudge, nudge: NUDGE)
+}
+
+fn other_policies(p: Prompt) -> Watched<Str> {
+  let a = model.generate_watched::<Str>(p, force_answer)
+  model.generate_watched::<Str>(p, resample, temperature_delta: 0.3)
+}
+fn param(p: Prompt, k: Str) -> Watched<Str> {
+  model.generate_watched::<Str>(p, nudge, nudge: k)
+}
+
+fn interpolated(p: Prompt, n: Int) -> Watched<Str> {
+  let unused = n
+  model.generate_watched::<Str>(p, nudge, nudge: "try {n}")
+}
+
+fn value(p: Prompt) -> () {
+  let unused = p
+  let f = model.generate_watched
+  ()
+}

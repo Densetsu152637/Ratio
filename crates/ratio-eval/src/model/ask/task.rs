@@ -12,6 +12,7 @@ use super::{
 use crate::builtins::{HostStep, Resume, Task, TaskStep};
 use crate::commitments::refinement::{BEGIN, COMMIT};
 use crate::error::{Kind, RtError, raise};
+use crate::host::LoopAction;
 use crate::json::QuoteMode;
 use crate::labels::Labels;
 use crate::machine::Cx;
@@ -114,6 +115,8 @@ pub(crate) struct ModelTask {
     sent: (bool, bool),
     /// The mechanism of the last answer.
     mechanism: Option<crate::host::Mechanism>,
+    /// The loop signal of the last answer (watched requests).
+    signal: Option<crate::host::LoopSignal>,
     /// The quotes of the reply, when the result type holds any.
     quotes: Option<QuoteRun>,
 }
@@ -145,6 +148,7 @@ impl ModelTask {
             warned: false,
             sent: (false, false),
             mechanism: None,
+            signal: None,
             quotes,
         }
     }
@@ -368,6 +372,7 @@ impl ModelTask {
             refinement_digest,
             attempt: self.attempt,
             temperature: req.temperature,
+            loop_watch: req.watch,
             max_tokens: req.max_tokens,
             logprobs: refinement_digest.is_none()
                 && (req.logprobs || matches!(req.out, Out::Tokens)),
@@ -412,6 +417,19 @@ impl ModelTask {
 
     fn answered(&mut self, cx: &mut Cx<'_>, req: Req, answer: &Value) -> Result<TaskStep, RtError> {
         self.labels |= answer.quick();
+        self.signal = req
+            .watch
+            .and_then(|_| crate::host::bridge::answer_signal(answer));
+        // A request stopped for a loop has no reply to decode, and enforced no schema.
+        let stopped = req.watch.is_some_and(|w| w.action == LoopAction::Stop);
+        if stopped && self.signal.is_some() {
+            if req.rated {
+                self.add_usage(answer);
+            }
+            let reply = self.reply(Value::unit(), Value::unit(), None, None);
+            let next = self.job.reply(cx, &self.c, reply)?;
+            return self.next(next);
+        }
         self.mechanism = self.claimed_mechanism(answer)?;
         if req.rated {
             self.add_usage(answer);
@@ -518,6 +536,7 @@ impl ModelTask {
             mechanism: self.mechanism,
             calls: self.made,
             quotes: self.quotes.as_ref().map(|q| q.stats),
+            signal: self.signal,
         }
     }
 

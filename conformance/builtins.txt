@@ -394,6 +394,7 @@ meta.features	() -> [Str]	engine	-
 model.generate	(p: Prompt, opts: GenOpts = {}) -> Untrusted<Str>	model ×1	-
 model.generate_as	<T>(p: Prompt, opts: GenOpts = {}) -> Untrusted<T>	model ×1..1+repairs	-
 model.generate_rated	<T>(p: Prompt, opts: GenOpts = {}) -> Rated<T>	model ×1..1+repairs	-
+model.generate_watched	<T>(p: Prompt, on_loop: LoopPolicy, nudge: Str? = none, temperature_delta: Float = 0.2, opts: GenOpts = {}) -> Watched<T>	model ×1..2 + repairs	-
 model.generate_n	(p: Prompt, n: Int, opts: GenOpts = {}) -> [Untrusted<Str>]	model ×n	-
 model.complete	(text: Str, opts: GenOpts = {}) -> Untrusted<Str>	model ×1	-
 model.stream	(p: Prompt, on_text: fn(Untrusted<Str>) -> (), until: fn(Untrusted<Str>, Untrusted<Str>) -> Bool = none, opts: GenOpts = {}) -> Untrusted<Streamed>	model ×1	-
