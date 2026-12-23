@@ -594,26 +594,26 @@ fn span<T>(name: Str, f: fn() -> T) -> T {}
     (
         "think",
         r"
-@effect(model) @schema(A) fn steps<A>(p: Prompt, steps: [Str], visible: Bool = true, opts: GenOpts = {}) -> Stepped<A> {}
+@effect(model) @schema(A) fn steps<A>(p: Prompt, steps: [Str], visible: Bool = true, opts: GenOpts = {}, lower: Lowering = single, tokens: Int? = none) -> Stepped<A> {}
 @pure fn scratchpad() -> Scratchpad {}
 @pure fn note(pad: Scratchpad, text: Untrusted<Str>) -> () {}
 @pure fn notes(pad: Scratchpad, last: Int? = none) -> Untrusted<Str> {}
 @effect(model) fn step_back(question: Untrusted<Str>, opts: GenOpts = {}) -> Untrusted<Str> {}
 @pure fn until<T>(init: T, step: fn(T) -> T, stop: Stop, score: fn(T) -> Float = none) -> Iterated<T> {}
-@effect(model) fn plan(goal: Untrusted<Str>, context: Prompt? = none, max_steps: Int = 8, opts: GenOpts = {}) -> Untrusted<Plan> {}
-@effect(model) fn replan(plan: Untrusted<Plan>, step: Untrusted<Str>, reason: Untrusted<Str>, opts: GenOpts = {}) -> Untrusted<Plan> {}
-@effect(model) fn decompose(task: Untrusted<Str>, max_parts: Int = 6, opts: GenOpts = {}) -> Untrusted<[Subtask]> {}
-@effect(model) fn hypothesize(observations: Untrusted<Str>, n: Int = 3, opts: GenOpts = {}) -> Untrusted<[Hypothesis]> {}
-@effect(model) fn reflect(trace: Untrusted<Str>, outcome: Str, opts: GenOpts = {}) -> Untrusted<Reflection> {}
-@effect(model) fn rubric(task: Untrusted<Str>, n: Int = 5, opts: GenOpts = {}) -> Untrusted<[Criterion]> {}
-@effect(model) fn critique(work: Untrusted<Str>, rubric: Str, opts: GenOpts = {}) -> Untrusted<Critique> {}
+@effect(model) fn plan(goal: Untrusted<Str>, context: Prompt? = none, max_steps: Int = 8, opts: GenOpts = {}, lower: Lowering = single, tokens: Int? = none) -> Untrusted<Plan> {}
+@effect(model) fn replan(plan: Untrusted<Plan>, step: Untrusted<Str>, reason: Untrusted<Str>, opts: GenOpts = {}, lower: Lowering = single, tokens: Int? = none) -> Untrusted<Plan> {}
+@effect(model) fn decompose(task: Untrusted<Str>, max_parts: Int = 6, opts: GenOpts = {}, lower: Lowering = single, tokens: Int? = none) -> Untrusted<[Subtask]> {}
+@effect(model) fn hypothesize(observations: Untrusted<Str>, n: Int = 3, opts: GenOpts = {}, lower: Lowering = single, tokens: Int? = none) -> Untrusted<[Hypothesis]> {}
+@effect(model) fn reflect(trace: Untrusted<Str>, outcome: Str, opts: GenOpts = {}, lower: Lowering = single, tokens: Int? = none) -> Untrusted<Reflection> {}
+@effect(model) fn rubric(task: Untrusted<Str>, n: Int = 5, opts: GenOpts = {}, lower: Lowering = single, tokens: Int? = none) -> Untrusted<[Criterion]> {}
+@effect(model) fn critique(work: Untrusted<Str>, rubric: Str, opts: GenOpts = {}, lower: Lowering = single, tokens: Int? = none) -> Untrusted<Critique> {}
 @effect(model) fn revise(work: Untrusted<Str>, critique: Untrusted<Critique>, opts: GenOpts = {}) -> Untrusted<Str> {}
 @pure fn refine<T>(draft: T, critique: fn(T) -> Untrusted<Critique>, revise: fn(T, Untrusted<Critique>) -> T, stop: Stop = { max_rounds: 3 }) -> Refined<T> {}
-@effect(model) fn verify(claim: Untrusted<Str>, evidence: [Untrusted<Str>], opts: GenOpts = {}) -> Untrusted<Verification> {}
+@effect(model) fn verify(claim: Untrusted<Str>, evidence: [Untrusted<Str>], opts: GenOpts = {}, lower: Lowering = single, tokens: Int? = none) -> Untrusted<Verification> {}
 @effect(model) fn formalise<T, Operands>(p: Prompt, kind: FormalKind, operands: Operands, formal: FormalOpts = {}, validate: fn(Computed<T>) -> [Str] = none, opts: GenOpts = {}) -> Formalised<T> {}
 @effect(model) fn answer_from(passages: [Passage], question: Untrusted<Str>, tokens: Int? = none, max_quotes: Int = 3, verify: Bool = false, opts: GenOpts = {}) -> Untrusted<PassageAnswer> {}
 @pure fn check<T>(value: T, checks: [Check<T>]) -> CheckReport {}
-@effect(model) fn counterexample(claim: Untrusted<Str>, context: Prompt? = none, opts: GenOpts = {}) -> Untrusted<Counterexample?> {}
+@effect(model) fn counterexample(claim: Untrusted<Str>, context: Prompt? = none, opts: GenOpts = {}, lower: Lowering = single, tokens: Int? = none) -> Untrusted<Counterexample?> {}
 @pure fn vote<T>(candidates: [T], key: fn(T) -> Untrusted<Str>) -> Vote<T> {}
 @pure fn self_consistency<T>(n: Int, sample: fn() -> T, key: fn(T) -> Untrusted<Str>, parallel: Bool = true, early_stop: Bool = false) -> Vote<T> {}
 @pure fn best_of<T>(n: Int, sample: fn() -> T, score: fn(T) -> Float, parallel: Bool = true, early_stop: Bool = false, good_enough: Float? = none) -> Scored<T> {}

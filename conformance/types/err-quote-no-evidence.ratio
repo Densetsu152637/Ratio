@@ -2,7 +2,7 @@
 // expect: check-error C0055 at 14:3
 
 // A conversation's messages and a step list's notes are no evidence a `Quote` can be checked
-// against: `model.chat_as` and `think.steps` refuse a type that holds one.
+// against: `model.chat_as` and `think.steps` lowered as `single` refuse a type that holds one.
 
 type Finding = { note: Str, quote: Quote }
 
@@ -11,5 +11,5 @@ fn chat(conv: Conversation) -> Untrusted<Finding> {
 }
 
 fn steps(p: Prompt) -> Stepped<Finding> {
-  think.steps::<Finding>(p, ["one"])
+  think.steps::<Finding>(p, ["one"], lower: single)
 }

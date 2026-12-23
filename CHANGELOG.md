@@ -12,6 +12,12 @@ field, `compactor`.
 
 ### Added
 
+- `lower: single | two_call` and `tokens` on the structured `think` built-ins: `two_call` asks a
+  free call first and then the typed call with its draft as a `data` section, so it is two model
+  calls. The default stays `single`, which keeps its charge, tape entries and output. A
+  `think.steps` whose answer holds a `Quote` now lowers as `two_call` and is accepted; writing
+  `lower: single` there is `C0055`. The lowered IR of calls of these built-ins names the two
+  new parameters, so the IR hashes of packages that call them change.
 - `TaskReport.unfinished` and `Report.unfinished` (R-HL/S7): a subagent that stopped at its step
   cap or loop guard says so, and its dispatcher continues it with `agents.resume` in the same
   session. `std:default`'s `@task` entry reports it. The lint rule `respawn_unfinished` (`W0109`)

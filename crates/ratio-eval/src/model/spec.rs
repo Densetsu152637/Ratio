@@ -33,6 +33,8 @@ pub struct ModelSpec {
     pub(crate) refinement_digest: Option<[u8; 32]>,
     pub attempt: u32,
     pub temperature: Option<f64>,
+    /// The draft bound of a `two_call` lowering, in place of the options' `max_tokens`.
+    pub max_tokens: Option<u64>,
     pub logprobs: bool,
     pub raw: bool,
     pub kind: CallKind,
@@ -60,6 +62,7 @@ impl ModelSpec {
             refinement_digest: None,
             attempt: 0,
             temperature: None,
+            max_tokens: None,
             logprobs: false,
             raw: false,
             kind,

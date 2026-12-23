@@ -10,6 +10,9 @@ and `ratio check`) are built in this repository. This draft lists 536 built-ins.
 (R-HL/S7). Two new checker codes (`C0069`, `C0070`), two lint rules (`W0109`, `W0110`), one
 grammar clause; two test built-ins (below).
 
+- **Reason free, constrain late** (chapter 05). The structured `think` built-ins take
+  `lower: single | two_call` and `tokens`; the default is `single`. A `think.steps` whose answer
+  holds a `Quote` lowers as `two_call`.
 - **Scripted typed subagents** (chapter 06, `eval`). `eval.script_agent` answers
   `agents.spawn_as`, `join_as` and `delegate_as` in `test` blocks, and `eval.agent_calls`
   returns what each call asked. `HOST_API_VERSION` and `TAPE_VERSION` do not change: both are

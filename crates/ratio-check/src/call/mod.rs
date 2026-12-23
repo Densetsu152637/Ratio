@@ -502,7 +502,8 @@ impl Checker<'_> {
                 .map(|(p, t)| (self.types.param_def(*p).name.clone(), *t))
                 .collect();
             let module = self.std[s].name;
-            self.quote_call_rules(b, module, name, &named, span);
+            // A built-in named as a value writes no arguments to read, so it stays refused.
+            self.quote_call_rules(b, module, name, &named, true, span);
             self.verified_call_rules(b, module, name, &named, span);
             self.computed_call_rules(b, module, name, &named, span);
         }
