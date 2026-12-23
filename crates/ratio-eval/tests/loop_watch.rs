@@ -18,6 +18,14 @@ use ratio_eval::tape::{RecordOptions, ReplayOptions, Tape, TapeHost};
 use ratio_eval::{CancelToken, Finished, Labels, Limits, Outcome, Prepared, Value};
 
 const SOURCE: &str = r#"
+fn named(policy: LoopPolicy) -> Str {
+  match policy {
+    force_answer => "force_answer",
+    resample => "resample",
+    nudge => "nudge",
+  }
+}
+
 fn force() -> Watched<Str> {
   model.generate_watched::<Str>(prompt { instruct "task" }, force_answer)
 }
@@ -247,9 +255,10 @@ fn a_backend_that_does_not_stream_reasoning_is_unsupported_and_logged_once_per_s
     assert_eq!(warnings, 1);
 }
 
-/// The policies are these three; there is none that spends or sets a budget.
+/// The policies are these three; there is none that spends or sets a budget. [`SOURCE`] checks
+/// cleanly, so its `match` over `LoopPolicy` without a `_` arm covers every variant.
 #[test]
 fn there_is_no_budget_policy() {
-    let prelude = include_str!("../../ratio-check/src/std/prelude.ratio");
-    assert!(prelude.contains("enum LoopPolicy { force_answer, resample, nudge }"));
+    assert!(SOURCE.contains("match policy {"));
+    let _ = support::prepared(SOURCE);
 }
