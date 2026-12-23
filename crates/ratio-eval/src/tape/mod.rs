@@ -91,7 +91,6 @@ mod refinement;
 mod resolver;
 mod resumable;
 mod resume;
-#[allow(dead_code)] // Scheduler timing queries and deadline release are wired in S4.
 pub(crate) mod resume_clock;
 mod resume_runtime;
 #[cfg(test)]

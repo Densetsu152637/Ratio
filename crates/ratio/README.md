@@ -4,7 +4,7 @@ The public facade of Ratio, the programming language for agent harnesses. A host
 Imperium depends on this crate alone and reaches the language through the `ratio` library; the
 crates behind it are implementation details.
 
-Today it re-exports the token reader (stage 1) and the parser (stage 2) of
+It re-exports the token reader (stage 1) and the parser (stage 2) of
 [`ratio-syntax`](../ratio-syntax/README.md), modules and names (stage 3) of
 [`ratio-names`](../ratio-names/README.md) as `ratio::names`, and the type checker (stage 4) of
 [`ratio-check`](../ratio-check/README.md) as `ratio::checker`. A host implements
@@ -34,6 +34,11 @@ their expressions. Rules for accepting a patch remain the responsibility of the 
 reports overrides that differ from the declared defaults in `tuning`. Direct uses of those
 values in lowered prompt expressions also appear in the prompts group.
 
+Besides the groups, the report lists `uncovered`, the changed parts that no group shows, and
+`lite_removed`, the modules whose change takes `dialect: lite` away. A diff is safe to judge from
+its groups only when `uncovered` is empty. `ratio::suite`'s `Evidence::capability_gate` refuses a
+candidate with uncovered changes, and one with `lite_removed` entries, which no acceptance lifts.
+
 ```rust
 use ratio::behavioral_diff::{BehavioralDiff, Version, overlay_diff};
 use ratio::overlay::Overlay;
@@ -49,7 +54,7 @@ fn review_overlay(base: Version<'_>, document: &str) -> Option<BehavioralDiff> {
 Stage 7 adds the `text` and `re` built-ins and the offload pool
 (`ratio::interp::Pool`, `Evaluation::offload_to`). It also names the specification draft
 (`SPEC_DRAFT`), the stage reached (`STAGE`) and its own version (`VERSION`, which `ratio
---version` prints). The rest of the standard library joins it in later stages; chapter 10 of the
+--version` prints). Chapter 10 of the
 [specification](../../spec/10-implementation.md#the-public-api) defines the API and its versions.
 
 Stage 10, frames, adds `ratio::frame` and `ratio::evaluate_in`: a host passes its session's

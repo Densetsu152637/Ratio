@@ -53,7 +53,7 @@ replay, advancing a millisecond per reading; timers fire at once.
 Models: a model named `local` or `local:<name>` is a local scripted model, which may take a
 labelled prompt; every other is hosted, and a labelled prompt to it is refused
 (`Denied { by: secrecy }`). All are priced at zero unless the script says what a reply cost.
-A routed reference (`model.route(location: local)`) cannot be told apart: under `HOST_API_VERSION` 4 it
+A routed reference (`model.route(location: local)`) cannot be told apart: it
 reaches every host as the frame's or the default model, with the route only in its options, so
 the guard treats it as hosted (see the deviations below).
 
@@ -248,8 +248,8 @@ These were decided at review; draft 0.32 of the specification states them:
   tested; a test has no authority, so nothing widens.
 - A test runs as the entry of a session at `test@<index>` (an entry frame), not a frame of a new
   kind `test`, which would need a change to the machine.
-- `ScriptedReply.tool_calls` is refused (`Invalid`): `HOST_API_VERSION` 4 carries no tool calls in a model
-  reply (`ModelResponse` has no field for them); it waits for a later host API. `finish` takes `stop`, `length` and `cancelled` only;
+- `ScriptedReply.tool_calls` is refused (`Invalid`) unless empty: the testing host does not script
+  tool calls yet (`ScriptedHost` does, with `Scripted::with_tool_calls`). `finish` takes `stop`, `length` and `cancelled` only;
   `error` takes the kinds a host raises (`ModelFailed`, `SchemaMismatch` as `ModelFailed`,
   `ToolFailed`, `RateLimited`, `Timeout`, `NotFound`, `Invalid`, `Unsupported`, `Denied`).
 - In a concurrent branch a reply named by `attempt` or `sample` also names its call, not only
@@ -261,8 +261,8 @@ These were decided at review; draft 0.32 of the specification states them:
 - The testing host answers `trust` and `as_task` with the value; `eval.mode` is not answered
   (`Unsupported`).
 - Local models are named (`local`, `local:<name>`); a routed reference reaches no host as its
-  route under `HOST_API_VERSION` 4 (the bridge names it by the frame's or the default model), which
-  a later host API should carry.
+  route (the bridge names it by the frame's or the default model), which a later host API should
+  carry.
 - A suite's report gives each run's tokens as one total: a tape keeps no split of input and
   output, and a replay must report what the recording did. `cost_per_pass` is the total cost
   over the passing runs; a scorer's model calls are scripted from `ratio_fixtures.scorer_model`;

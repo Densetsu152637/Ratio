@@ -23,7 +23,7 @@ const NOT_COVERED: &str = concat!(
     "    - what functions, harnesses and tools compute\n",
     "    - new uses of an effect or tool that the package already uses\n",
     "    - constants, tunable defaults and type declarations\n",
-    "    - configuration other than system and system_append\n",
+    "    - configuration other than system, system_append, the section policy, budget and thinking\n",
     "    - tests\n",
 );
 
