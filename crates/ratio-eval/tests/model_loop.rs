@@ -726,3 +726,285 @@ fn the_aedile_harness_runs_a_trivial_task_through_model_loop() {
     assert_eq!(h.chats().len(), 2, "two steps of the loop");
     assert_eq!(dispatched(&h), [vec!["k1".to_owned()]]);
 }
+
+/// R-HL/S7: loops with no step cap (`max_steps: none`), which a guard or a frame budget ends.
+const UNCAPPED: &str = r#"
+const LOOSE: Budget = {}
+
+fn guarded() -> LoopResult {
+  let c = context.current()
+  model.loop(c, max_steps: none, guard: { repeats: 3, period: 2 })
+}
+fn guarded_capped() -> LoopResult {
+  let c = context.current()
+  model.loop(c, max_steps: 3, guard: { repeats: 3, period: 2 })
+}
+harness budgeted() -> LoopResult with { budget: { model_calls: 4 } } {
+  model.loop(context.current(), max_steps: none)
+}
+fn stopped_by_the_budget() -> Bool {
+  match result(|| budgeted()) {
+    Ok { value } => false,
+    Err { error } => error.kind is Budget,
+  }
+}
+fn unbounded() -> LoopResult {
+  let c = context.current()
+  with { budget: LOOSE } { model.loop(c, max_steps: none) }
+}
+fn bad_guard() -> LoopResult {
+  let c = context.current()
+  model.loop(c, max_steps: none, guard: { repeats: 1 })
+}
+
+@task
+pub harness task(task: TaskInput) -> Report
+  with { context: main }
+{
+  let conv = context.main()
+  context.append_task(conv, task)
+  let r = model.loop(conv, max_steps: none, guard: {})
+  { text: r.text, ok: r.stopped is done, unfinished: r.stopped is looping }
+}
+"#;
+
+/// `steps` replies that each make the call `args` gives for the step, with the results `says`
+/// gives, then a reply without calls.
+fn working(
+    steps: usize,
+    args: impl Fn(usize) -> String,
+    says: impl Fn(usize) -> String,
+) -> Arc<ScriptedHost> {
+    working_pending(steps, args, says, vec![nothing_pending()])
+}
+
+/// As [`working`], with `context.pending` answered from `pending`, in order.
+fn working_pending(
+    steps: usize,
+    args: impl Fn(usize) -> String,
+    says: impl Fn(usize) -> String,
+    pending: Vec<Value>,
+) -> Arc<ScriptedHost> {
+    let calls: Vec<ToolCall> = (0..steps)
+        .map(|i| call(&format!("w{i}"), "read_file", &args(i)))
+        .collect();
+    let mut replies: Vec<Scripted> = calls
+        .iter()
+        .map(|c| with_calls("working", vec![c.clone()]))
+        .collect();
+    replies.push(Scripted::text("finished", Labels::NONE));
+    let answers = calls
+        .iter()
+        .enumerate()
+        .map(|(i, c)| ToolOutcome::results(&[ToolResult::ok(c, plain(&says(i)))]).value)
+        .collect();
+    host_pending(replies, answers, pending)
+}
+
+#[test]
+fn the_guard_stops_repeated_steps_and_cycles() {
+    let p = support::prepared(UNCAPPED);
+    // One step over and over: stopped after the third, whose calls are answered.
+    let h = working(10, |_| r#"{"path":"a"}"#.to_owned(), |_| "same".to_owned());
+    let got = shown(&p, &run(&p, "guarded", &h));
+    assert!(
+        got.contains(r#""stopped":"looping""#) && got.contains(r#""steps":3"#),
+        "{got}"
+    );
+    assert_eq!(h.chats().len(), 3);
+    assert_eq!(dispatched(&h).len(), 3, "no call is left unanswered");
+    // Two steps in turn: a cycle of two, three times over.
+    let h = working(
+        10,
+        |i| format!(r#"{{"path":"{}"}}"#, i % 2),
+        |_| "same".to_owned(),
+    );
+    let got = shown(&p, &run(&p, "guarded", &h));
+    assert!(
+        got.contains(r#""stopped":"looping""#) && got.contains(r#""steps":6"#),
+        "{got}"
+    );
+}
+
+/// Steering that arrives while the step that closes the cycle runs reaches the model: the guard
+/// starts afresh and needs the whole cycle again before it stops the loop.
+#[test]
+fn steering_pending_when_the_guard_trips_starts_it_afresh() {
+    let p = support::prepared(UNCAPPED);
+    let steered = |pending: Vec<Value>| {
+        working_pending(
+            10,
+            |_| r#"{"path":"a"}"#.to_owned(),
+            |_| "same".to_owned(),
+            pending,
+        )
+    };
+    let h = steered(vec![steering_pending(&p), nothing_pending()]);
+    let got = shown(&p, &run(&p, "guarded", &h));
+    assert!(
+        got.contains(r#""stopped":"looping""#) && got.contains(r#""steps":6"#),
+        "{got}"
+    );
+    assert_eq!(h.chats().len(), 6, "three steps, then three after steering");
+    assert_eq!(dispatched(&h).len(), 6, "no call is left unanswered");
+    // Steering does not lift the step cap: the loop stops there, and the message waits.
+    let h = steered(vec![steering_pending(&p)]);
+    let got = shown(&p, &run(&p, "guarded_capped", &h));
+    assert!(
+        got.contains(r#""stopped":"max_steps""#) && got.contains(r#""steps":3"#),
+        "{got}"
+    );
+    assert_eq!(h.chats().len(), 3);
+}
+
+/// The guard detects loops and caps nothing: a loop that makes progress runs past the default
+/// step cap to its end, whether its calls change or only their answers do.
+#[test]
+fn the_guard_does_not_cap_a_loop_that_makes_progress() {
+    let p = support::prepared(UNCAPPED);
+    for h in [
+        working(
+            70,
+            |i| format!(r#"{{"path":"{i}"}}"#),
+            |_| "same".to_owned(),
+        ),
+        working(
+            70,
+            |_| r#"{"path":"log"}"#.to_owned(),
+            |i| format!("line {i}"),
+        ),
+    ] {
+        let got = shown(&p, &run(&p, "guarded", &h));
+        assert!(
+            got.contains(r#""stopped":"done""#) && got.contains(r#""steps":71"#),
+            "{got}"
+        );
+    }
+}
+
+#[test]
+fn a_frame_budget_ends_a_loop_with_no_step_cap() {
+    let p = support::prepared(UNCAPPED);
+    let h = working(
+        10,
+        |i| format!(r#"{{"path":"{i}"}}"#),
+        |_| "same".to_owned(),
+    );
+    assert_eq!(shown(&p, &run(&p, "stopped_by_the_budget", &h)), "true");
+    assert_eq!(h.chats().len(), 4, "the budget's four model calls");
+}
+
+/// What the checker cannot see (a budget that is not written out) is refused when it runs.
+#[test]
+fn a_loop_that_nothing_ends_is_refused_before_any_model_call() {
+    let p = support::prepared(UNCAPPED);
+    for (entry, says) in [
+        ("unbounded", "max_steps: none"),
+        ("bad_guard", "guard.repeats"),
+    ] {
+        let h = working(1, |_| "{}".to_owned(), |_| "same".to_owned());
+        let got = shown(&p, &run(&p, entry, &h));
+        assert!(
+            got.starts_with("raise Invalid") && got.contains(says),
+            "{got}"
+        );
+        assert!(h.chats().is_empty(), "refused before any model call");
+    }
+}
+
+/// Runs the program's `@task` entry on a read-only brief.
+fn run_task(p: &Arc<Prepared>, h: &Arc<ScriptedHost>) -> Finished {
+    use ratio_eval::frame::FrameOrigin;
+    h.op("context.main", Ok(Value::int(5)));
+    h.op("context.append_task", Ok(Value::unit()));
+    h.load(p);
+    let entry = p
+        .loaded()
+        .harnesses
+        .iter()
+        .find_map(|o| match o {
+            FrameOrigin::Harness {
+                package,
+                entry_hash,
+                key,
+            } if key.ends_with("::task") => Some(FrameOrigin::Entry {
+                package: Arc::clone(package),
+                entry_hash: *entry_hash,
+                key: Arc::clone(key),
+            }),
+            _ => None,
+        })
+        .expect("the task harness");
+    h.start_entry(entry);
+    let task = Value::record(vec![
+        ("brief", Value::text("Read the file.")),
+        ("title", Value::text("Read")),
+        (
+            "access",
+            p.enum_value("Access", "read", None).expect("builds"),
+        ),
+        ("follow_up", Value::bool(false)),
+    ])
+    .expect("a record");
+    let session = h.session();
+    let eval = ratio_eval::evaluate_with(
+        Arc::clone(p),
+        p.find("main.ratio", "task").expect("the entry"),
+        vec![task],
+        Limits::default(),
+        CancelToken::new(),
+        &session,
+        Arc::clone(h) as Arc<dyn Host>,
+    )
+    .expect("starts");
+    support::with_timeout(move || ratio_eval::block_on(eval))
+}
+
+/// A looping subagent with no step cap is stopped by the guard, and says that it stopped
+/// unfinished.
+#[test]
+fn a_looping_subagent_is_stopped_by_the_guard_alone() {
+    let p = support::prepared(UNCAPPED);
+    let h = working(10, |_| r#"{"path":"a"}"#.to_owned(), |_| "same".to_owned());
+    let got = shown(&p, &run_task(&p, &h));
+    assert!(
+        got.contains(r#""ok":false"#) && got.contains(r#""unfinished":true"#),
+        "{got}"
+    );
+    assert_eq!(h.chats().len(), 3, "the guard's three repeats, not a cap");
+}
+
+/// A subagent whose model still calls tools at the step cap reports itself unfinished, and one
+/// that ends before the cap does not: `std:default`'s `@task` entry (its cap is the session's)
+/// and the conformance file's (its cap is 20).
+#[test]
+fn a_task_entry_reports_unfinished_only_at_its_step_cap() {
+    const DEFAULT: &str = include_str!("../../../std/default/main.ratio");
+    const CONFORMANCE: &str =
+        include_str!("../../../conformance/types/ok-s7-taskreport-unfinished.ratio");
+    for (source, cap) in [(DEFAULT, 4), (CONFORMANCE, 20)] {
+        let p = support::prepared(source);
+        // `working` replies with calls `steps` times, then once without.
+        for (steps, unfinished) in [(cap + 5, true), (cap, true), (cap - 1, false)] {
+            let h = working(
+                steps,
+                |i| format!(r#"{{"path":"{i}"}}"#),
+                |_| "same".to_owned(),
+            );
+            if source == DEFAULT {
+                let cap = i64::try_from(cap).expect("a small cap");
+                h.op(
+                    "session.info",
+                    Ok(Value::record(vec![("max_steps", Value::int(cap))]).expect("a record")),
+                );
+            }
+            let got = shown(&p, &run_task(&p, &h));
+            assert!(
+                got.contains(&format!(r#""ok":{}"#, !unfinished))
+                    && got.contains(&format!(r#""unfinished":{unfinished}"#)),
+                "cap {cap}, {steps} steps with calls: {got}"
+            );
+            assert_eq!(h.chats().len(), cap, "{steps} steps with calls");
+        }
+    }
+}

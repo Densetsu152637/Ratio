@@ -410,6 +410,8 @@ pub struct ScriptedHost {
     /// Plays a host that does not offer Ratio tools (`HOST_API_VERSION` 7, R-HL/S1).
     no_ratio_tools: AtomicBool,
     no_typed_agent_reports: AtomicBool,
+    /// Plays a host that assembles no section policy (`HOST_API_VERSION` 11).
+    no_context_policy: AtomicBool,
 }
 
 /// The scripted wall clock's first reading: 2026-01-01T00:00:00Z.
@@ -432,6 +434,11 @@ impl ScriptedHost {
     /// Refuses programs that use typed subagent reports.
     pub fn refuse_typed_agent_reports(&self) {
         self.no_typed_agent_reports.store(true, Ordering::SeqCst);
+    }
+
+    /// Refuses an append that carries a section policy.
+    pub fn refuse_context_policy(&self) {
+        self.no_context_policy.store(true, Ordering::SeqCst);
     }
 
     #[must_use]
@@ -463,6 +470,7 @@ impl ScriptedHost {
             wall: std::sync::atomic::AtomicI64::new(WALL_START),
             no_ratio_tools: AtomicBool::new(false),
             no_typed_agent_reports: AtomicBool::new(false),
+            no_context_policy: AtomicBool::new(false),
         }
     }
 
@@ -1880,6 +1888,10 @@ impl Host for ScriptedHost {
 
     fn offers_typed_agent_reports(&self) -> bool {
         !self.no_typed_agent_reports.load(Ordering::SeqCst)
+    }
+
+    fn offers_context_policy(&self) -> bool {
+        !self.no_context_policy.load(Ordering::SeqCst)
     }
 
     fn offers_ratio_tools(&self) -> bool {

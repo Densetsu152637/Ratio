@@ -28,6 +28,10 @@ pub struct Settings {
     /// An entry's addition to the main conversation's system prompt (`context: main` only;
     /// never inherited from a caller, unlike the others).
     pub system_append: Option<Value>,
+    /// An entry's section policy (`HOST_API_VERSION` 11; `context: main` only, and only its own
+    /// frame's and its `with` blocks'). A host reads it from the append that carries it
+    /// ([`crate::context_policy`]).
+    pub sections: Option<Value>,
     pub title: Option<Value>,
     /// Optional cap on direct agent starts within this frame and its descendants.
     pub max_agents: Option<u64>,
@@ -63,6 +67,7 @@ impl Settings {
             sampling: self.sampling.or_else(|| outer.sampling.clone()),
             system: self.system.or_else(|| outer.system.clone()),
             system_append: self.system_append.or_else(|| outer.system_append.clone()),
+            sections: self.sections.or_else(|| outer.sections.clone()),
             title: self.title.or_else(|| outer.title.clone()),
             max_agents: super::scope::min_cap(self.max_agents, outer.max_agents),
         }
@@ -286,6 +291,7 @@ pub(crate) fn read(p: &Prepared, cfg: &Value) -> Result<(Request, Settings), Str
         sampling: field(cfg, "sampling"),
         system: field(cfg, "system"),
         system_append: field(cfg, "system_append"),
+        sections: field(cfg, "sections"),
         title: field(cfg, "title"),
         max_agents: field(cfg, "max_agents")
             .map(|value| count(&value, "max_agents"))

@@ -358,7 +358,7 @@ fn once<T>(key: Str, f: fn() -> T) -> T {}
 @effect(model) fn logprobs(p: Prompt, opts: GenOpts = {}) -> Untrusted<TokenText> {}
 @effect(model) fn chat(conv: Conversation, tools: ToolSet? = none, opts: GenOpts = {}) -> ModelReply {}
 @effect(model) @schema(T) fn chat_as<T>(conv: Conversation, instructions: Prompt? = none, opts: GenOpts = {}) -> Untrusted<T> {}
-@effect(model) @effect(any_tool) fn loop_(conv: Conversation, max_steps: Int = 50, tools: ToolSet? = none, until: fn(ModelReply) -> Bool = none, concurrent: Bool = true, opts: GenOpts = {}) -> LoopResult {}
+@effect(model) @effect(any_tool) fn loop_(conv: Conversation, max_steps: Int? = 50, tools: ToolSet? = none, until: fn(ModelReply) -> Bool = none, concurrent: Bool = true, guard: LoopGuard? = none, opts: GenOpts = {}) -> LoopResult {}
 @effect(model) fn choose(input: Untrusted<Str>, options: [Str], opts: GenOpts = {}) -> Chosen {}
 @effect(model) @schema(T) fn generate_rated<T>(p: Prompt, opts: GenOpts = {}) -> Rated<T> {}
 @pure fn prioritize<P>(p: P, priority: Int) -> P {}

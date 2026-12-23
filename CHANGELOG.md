@@ -5,11 +5,37 @@ Notable changes to the `ratio-lang` crates. Each slice's details are in `spec/RE
 
 ## Unreleased
 
-`HOST_API_VERSION` 10. This is a source change at the `Host` boundary: `EffectCtx` has a new
+Spec draft 0.55. `HOST_API_VERSION` goes from 9 to 11; `TAPE_VERSION` stays 10 and `IR_VERSION` 2.
+
+Version 10 of the host API is a source change at the `Host` boundary: `EffectCtx` has a new
 field, `compactor`.
+
+### Added
+
+- `TaskReport.unfinished` and `Report.unfinished` (R-HL/S7): a subagent that stopped at its step
+  cap or loop guard says so, and its dispatcher continues it with `agents.resume` in the same
+  session. `std:default`'s `@task` entry reports it. The lint rule `respawn_unfinished` (`W0109`)
+  reports a dispatcher that spawns the unfinished task's brief again.
+- `model.loop(max_steps: none)` (R-HL/S7) sets no step cap. It needs a `guard` or a frame `budget`,
+  which the checker requires (`C0069`) and the interpreter verifies.
+- `model.loop`'s `guard: { repeats, period }` (R-HL/S7) stops a loop whose steps repeat, with
+  `stopped: looping`. It detects loops and caps nothing: a loop that makes progress runs on, and
+  a pending steering message starts the guard afresh instead of stopping the loop.
+- Section policies (R-HL/S7): `context { manifest; memories <= 2k; commitments(task.keys); pins;
+  turn }` after a `@turn` or `@task` entry's configuration says which blocks its message is
+  assembled from, in which order, and the token cap of the memories (`C0070` for a bad one). An
+  overlay may set the order and the cap through `tune(evolvable)` constants. `TaskInput.keys`
+  carries the commitment keys a dispatcher names. The lint rule `turn_not_appended` (`W0110`)
+  warns of an entry on the main conversation that never appends its turn.
+- `Host::offers_context_policy` and `ratio::context_policy` (R-HL/S7): a host opts in to section
+  policies and reads one from the append's request, with a reference assembler that refuses a
+  message without a manifest. A host that does not opt in is never sent one (`Unsupported`).
 
 ### Changed
 
+- **Breaking for hosts:** update compile-time assertions to `HOST_API_VERSION == 11`.
+- **Breaking for programs:** `LoopStop` gains `looping`, so a `match` on it without a `_` arm needs
+  one, and `model.loop` takes `guard` before `opts`, so pass `opts` by name.
 - `context.safe_point` is admitted for one model call, because it can run the compactor. It is
   refused when the frame has no model call left, and one that does not compact is charged nothing.
 

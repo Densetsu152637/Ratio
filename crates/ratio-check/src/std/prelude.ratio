@@ -22,8 +22,11 @@ enum PayloadKind { ci_log, pr_comment, issue, review, page, other }
 type Attachment = { name: Untrusted<Str>, kind: Str, text?: Untrusted<Str>, image?: Image, path?: Untrusted<Str>, bytes: Int }
 type Reply = { text: Untrusted<Str>, status: ReplyStatus }
 enum ReplyStatus { done, step_limit, question, stopped }
-type TaskInput = { brief: Brief, title: Untrusted<Str>, access: Access, profile?: AgentProfile, follow_up: Bool }
-type Report = { text: Untrusted<Str>, ok: Bool, question?: Untrusted<Str> }
+type TaskInput = {
+  brief: Brief, title: Untrusted<Str>, access: Access, profile?: AgentProfile, follow_up: Bool,
+  keys?: [KeyTarget],
+}
+type Report = { text: Untrusted<Str>, ok: Bool, question?: Untrusted<Str>, unfinished?: Bool }
 enum Access { read, write }
 type AgentProfile = { name: Str, file_instructions?: TrustedPrompt, spawn_prompt?: Untrusted<Str>, workflow?: Str }
 
@@ -81,6 +84,7 @@ type HarnessConfig = {
   tools?: ToolSet, permissions?: PermissionRequest, budget?: Budget, limits?: Limits,
   context?: ContextMode, sees?: Sees, system?: TrustedPrompt, system_append?: TrustedPrompt,
   title?: Str, attended?: Bool, commitments?: CommitmentView, max_agents?: Int,
+  sections?: ContextPolicy,
 }
 
 // Tools
@@ -184,7 +188,7 @@ type Prices = { input: Money, output: Money, cached_input?: Money }
 type TokenText = { text: Str, tokens: [TokenLogprob] }
 type TokenLogprob = { token: Str, logprob: Float, top: [TopLogprob] }
 type TopLogprob = { token: Str, logprob: Float }
-enum LoopStop { done, max_steps, until }
+enum LoopStop { done, max_steps, until, looping }
 type LoopResult = { text: Untrusted<Str>, steps: Int, stopped: LoopStop, last: ModelReply }
 type Chosen = { index: Int, label: Untrusted<Str>, confidence?: Float }
 enum Verdict { pass, fail, unsure }
@@ -304,7 +308,7 @@ type ScriptResult = { output: Str, summary: Str, error?: Str }
 enum AgentStatus { running, idle, done, failed, interrupted, paused }
 type TaskReport = {
   task: Task<Report>, ok: Bool, report: Untrusted<Str>, question?: Untrusted<Str>,
-  usage?: Usage, status: AgentStatus,
+  usage?: Usage, status: AgentStatus, unfinished?: Bool,
 }
 type SpawnOpts = {
   agent?: Str, model?: ModelRef, tier?: Tier, location?: Location, tags?: [Str],
@@ -484,3 +488,11 @@ enum Formalised<T> {
 enum Sat { sat, unsat, unknown }
 type Span = { start: Int, end: Int }
 enum Evaluator { local, Mcp { server: Str, tool: Str } }
+
+// R-HL/S7: `model.loop`'s loop guard, and an entry's section policy (the `context { … }` clause
+// of chapter 04). Declared last so that no earlier enum's index moves.
+type LoopGuard = { repeats?: Int, period?: Int }
+enum ContextPart { manifest, memories, commitments, pins, turn }
+type ContextPolicy = {
+  parts: [ContextPart], order?: [ContextPart], memories?: Int, commitments?: [KeyTarget],
+}

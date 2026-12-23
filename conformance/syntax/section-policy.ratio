@@ -1,0 +1,25 @@
+// expect: parse-ok
+
+// A section policy after an entry's configuration, on one line and over several, and `context`
+// as an ordinary name everywhere else.
+@task
+harness one(task: TaskInput) -> Report with { context: main } context { manifest; memories <= 2k; commitments(task.keys); pins; turn } { task }
+
+@task
+harness lines(task: TaskInput) -> Report
+  with { context: main }
+  context {
+    order ORDER
+    manifest
+    memories
+    turn
+  }
+{
+  task
+}
+
+harness bare(t: Turn) -> Reply context { manifest; turn } { t }
+
+harness named() -> context { context }
+
+fn uses(context: Int) -> Int { context }

@@ -39,6 +39,7 @@ mod checked_token_tests;
 pub mod commitments;
 #[cfg(test)]
 mod computed_tests;
+pub mod context_policy;
 pub mod control;
 mod driver;
 mod drop;

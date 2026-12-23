@@ -1,0 +1,51 @@
+// expect: check-ok
+
+// An entry's section policy: which blocks its message is assembled from, in which order, and
+// how many tokens the recalled memories may take. The order and the cap may be tuned.
+meta { canary: "context-policy" }
+
+tune(evolvable) MEMORY_TOKENS: Int in 0..=8000 = 2000
+tune(evolvable) ORDER: [ContextPart] in [
+  [manifest, memories, commitments, pins, turn],
+  [manifest, commitments, memories, pins, turn],
+] = [manifest, memories, commitments, pins, turn]
+
+@task
+pub harness task(task: TaskInput) -> Report
+  with { context: main }
+  context { manifest; memories <= 2k; commitments(task.keys); pins; turn }
+{
+  let conv = context.main()
+  context.append_task(conv, task)
+  let reply = model.chat(conv)
+  { text: reply.text, ok: true }
+}
+
+@task
+pub harness tuned(task: TaskInput) -> Report
+  with { context: main }
+  context {
+    order ORDER
+    manifest
+    memories <= MEMORY_TOKENS
+    commitments([KeyTarget.Key { name: "auth.token_format" }])
+    pins
+    turn
+  }
+{
+  let conv = context.main()
+  context.append_task(conv, task)
+  let reply = model.chat(conv)
+  { text: reply.text, ok: true }
+}
+
+// The clause is sugar for the field `sections`, and the shortest policy names two sections.
+@turn
+pub harness turn(turn: Turn) -> Reply
+  with { context: main, sections: { parts: [ContextPart.manifest, ContextPart.turn] } }
+{
+  let conv = context.main()
+  context.append_turn(conv, turn)
+  let reply = model.chat(conv)
+  { text: reply.text, status: ReplyStatus.done }
+}

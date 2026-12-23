@@ -261,6 +261,8 @@ fn every_configuration_field_is_covered_or_listed_as_not_covered() {
         .iter()
         .map(|(name, ..)| (*name).to_owned())
         .collect();
+    // `sections` is written on an entry only, so it has its own case below.
+    listed.push("sections".to_owned());
     declared.sort();
     listed.sort();
     assert_eq!(
@@ -280,6 +282,17 @@ fn every_configuration_field_is_covered_or_listed_as_not_covered() {
             None => assert!(diff.is_empty(), "{name} is covered: {diff:?}"),
         }
     }
+
+    let entry = |sections: &str| {
+        compile(&format!(
+            "@task\npub harness task(task: TaskInput) -> Report\n  with {{ context: main }}\n  \
+             context {{ {sections} }}\n{{\n  context.append_task(context.main(), task)\n  \
+             {{ text: \"appended\", ok: true }}\n}}\n"
+        ))
+    };
+    let (before, after) = (entry("manifest; pins; turn"), entry("manifest; turn"));
+    let diff = behavioral_diff(version(&before), version(&after)).unwrap();
+    assert!(diff.is_empty(), "sections is covered: {diff:?}");
 }
 
 const TUNED: &str = r#"

@@ -400,7 +400,7 @@ model.stream	(p: Prompt, on_text: fn(Untrusted<Str>) -> (), until: fn(Untrusted<
 model.logprobs	(p: Prompt, opts: GenOpts = {}) -> Untrusted<TokenText>	model ×1	-
 model.chat	(conv: Conversation, tools: ToolSet? = none, opts: GenOpts = {}) -> ModelReply	model ×1	-
 model.chat_as	<T>(conv: Conversation, instructions: Prompt? = none, opts: GenOpts = {}) -> Untrusted<T>	model ×1..1+repairs	-
-model.loop	(conv: Conversation, max_steps: Int = 50, tools: ToolSet? = none, until: fn(ModelReply) -> Bool = none, concurrent: Bool = true, opts: GenOpts = {}) -> LoopResult	model ×1..max_steps, plus each dispatched tool's own permission	-
+model.loop	(conv: Conversation, max_steps: Int? = 50, tools: ToolSet? = none, until: fn(ModelReply) -> Bool = none, concurrent: Bool = true, guard: LoopGuard? = none, opts: GenOpts = {}) -> LoopResult	model ×1..max_steps, plus each dispatched tool's own permission	-
 model.classify	<E>(input: Untrusted<Str>, opts: GenOpts = {}) -> Classified<Untrusted<E>>	model ×1	-
 model.choose	(input: Untrusted<Str>, options: [Str], opts: GenOpts = {}) -> Chosen	model ×1	-
 model.extract	<T>(input: Untrusted<Str>, what: Str? = none, opts: GenOpts = {}) -> Untrusted<T>	model ×1..3	-

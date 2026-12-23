@@ -680,6 +680,14 @@ syntax/rule-9-arguments.ratio main.ratio C0001 23:8 no value named `g` is in sco
 syntax/rule-9-arguments.ratio main.ratio C0001 24:3 no value named `f` is in scope
 syntax/rule-9-arguments.ratio main.ratio C0001 24:8 no value named `y` is in scope
 syntax/rule-9-arguments.ratio main.ratio C0001 24:13 no value named `z` is in scope
+syntax/section-policy.ratio main.ratio C0004 6:138 expected `{ ok: Bool, question?: Untrusted<Str>, text: Untrusted<Str>, unfinished?: Bool }` in the result, found `{ access: Access, brief: Brief, follow_up: Bool, keys?: [KeyTarget], profile?: { file_instructions?: TrustedPrompt, n…`
+syntax/section-policy.ratio main.ratio C0001 12:11 no value named `ORDER` is in scope
+syntax/section-policy.ratio main.ratio C0004 18:3 expected `{ ok: Bool, question?: Untrusted<Str>, text: Untrusted<Str>, unfinished?: Bool }` in the result, found `{ access: Access, brief: Brief, follow_up: Bool, keys?: [KeyTarget], profile?: { file_instructions?: TrustedPrompt, n…`
+syntax/section-policy.ratio main.ratio C0070 21:32 a section policy is only for a `@turn` or `@task` entry that sets `context: main`: it assembles that entry's message
+syntax/section-policy.ratio main.ratio C0004 21:61 expected `{ status: ReplyStatus, text: Untrusted<Str> }` in the result, found `{ attachments: [{ bytes: Int, image?: Image, kind: Untrusted<Str>, name: Untrusted<Str>, path?: Untrusted<Str>, text?…`
+syntax/section-policy.ratio main.ratio C0002 23:20 no type named `context`
+syntax/section-policy.ratio main.ratio C0001 23:30 `context` is a module, not a value; use one of its members
+syntax/section-policy.ratio main.ratio C0032 25:9 `context` shadows the standard module `context`
 syntax/semicolons-in-a-block.ratio main.ratio C0004 5:3 expected `()` in the result, found `Int`
 syntax/variant-literals.ratio main.ratio C0008 4:11 the variant `Denied` is in several enums (`Outcome`, `ErrorKind`); qualify it
 syntax/variant-literals.ratio main.ratio C0008 5:11 the variant `Denied` is in several enums (`Outcome`, `ErrorKind`); qualify it
@@ -1027,6 +1035,14 @@ types/err-constant-cycle.ratio main.ratio C0017 7:7 the constant `B` depends on 
 types/err-constant-cycle.ratio main.ratio C0017 8:7 the constant `C` depends on itself
 types/err-constant-cycle.ratio main.ratio C0017 14:7 the constant `SELF` depends on itself
 types/err-context-mode.ratio main.ratio C0009 4:3 this `match` does not cover `ContextMode.none`
+types/err-context-policy.ratio main.ratio C0070 15:48 a section policy is only for a `@turn` or `@task` entry that sets `context: main`: it assembles that entry's message
+types/err-context-policy.ratio main.ratio C0070 19:46 a section policy is only for a `@turn` or `@task` entry that sets `context: main`: it assembles that entry's message
+types/err-context-policy.ratio main.ratio C0070 24:75 a section policy keeps `manifest`
+types/err-context-policy.ratio main.ratio C0070 29:71 a section policy keeps `turn`
+types/err-context-policy.ratio main.ratio C0070 34:69 the policy names `pins` twice
+types/err-context-policy.ratio main.ratio C0070 39:104 the memory cap is below 0
+types/err-context-policy.ratio main.ratio C0070 45:87 an order names each section of the policy once, and no other
+types/err-context-policy.ratio main.ratio C0070 50:10 a section policy belongs to an entry's own declaration, not to a call's override or a `with` block
 types/err-duplicate.ratio main.ratio C0030 7:16 the variant `a` is declared twice
 types/err-duplicate.ratio main.ratio C0030 9:20 the field `x` is declared twice
 types/err-duplicate.ratio main.ratio C0030 11:14 the parameter `a` is declared twice
@@ -1063,6 +1079,10 @@ types/err-launder-nested-generic.ratio main.ratio C0035 16:9 expected `fn(Untrus
 types/err-launder-pipe.ratio main.ratio C0035 12:3 expected `fn(Untrusted<Str>) -> Str`, found `fn(Str) -> Str`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
 types/err-launder-return-closure.ratio main.ratio C0035 12:38 expected `fn(Untrusted<Str>) -> Str`, found `fn(Str) -> Str`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
 types/err-launder-two-closures.ratio main.ratio C0035 8:7 expected `fn(Untrusted<Str>) -> Str`, found `fn(Str) -> Str`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+types/err-loop-no-step-cap.ratio main.ratio C0069 9:31 `max_steps: none` sets no step cap, so this loop needs a `guard` (such as `guard: {}`) or a frame whose `budget` caps `tokens`, `cost`, `wall`, `model_calls` or `tool_calls`
+types/err-loop-no-step-cap.ratio main.ratio C0069 14:31 `max_steps: none` sets no step cap, so this loop needs a `guard` (such as `guard: {}`) or a frame whose `budget` caps `tokens`, `cost`, `wall`, `model_calls` or `tool_calls`
+types/err-loop-no-step-cap.ratio main.ratio C0069 19:31 `max_steps: none` sets no step cap, so this loop needs a `guard` (such as `guard: {}`) or a frame whose `budget` caps `tokens`, `cost`, `wall`, `model_calls` or `tool_calls`
+types/err-loop-no-step-cap.ratio main.ratio C0069 24:44 `max_steps: none` sets no step cap, so this loop needs a `guard` (such as `guard: {}`) or a frame whose `budget` caps `tokens`, `cost`, `wall`, `model_calls` or `tool_calls`
 types/err-map-key.ratio main.ratio C0027 4:9 `Float` cannot be a map key (keys are `Str`, `Untrusted<Str>`, `Int`, `Bool` or a unit-only enum)
 types/err-map-key.ratio main.ratio C0027 8:9 `[Str]` cannot be a map key (keys are `Str`, `Untrusted<Str>`, `Int`, `Bool` or a unit-only enum)
 types/err-match-too-complex.ratio main.ratio C0023 4:3 this `match` is too large to check for exhaustiveness

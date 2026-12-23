@@ -85,8 +85,10 @@ type Attachment = { name: Untrusted<Str>, kind: Str, text?: Untrusted<Str>, imag
 // `image` is present only for accepted PNG/JPEG attachments (4 MiB, 4,096 px/side, 8,388,608 pixels max); always untrusted.
 type Reply = { text: Untrusted<Str>, status: ReplyStatus }
 enum ReplyStatus { done, step_limit, question, stopped }
-type TaskInput = { brief: Brief, title: Untrusted<Str>, access: Access, profile?: AgentProfile, follow_up: Bool }
-type Report = { text: Untrusted<Str>, ok: Bool, question?: Untrusted<Str> }
+type TaskInput = { brief: Brief, title: Untrusted<Str>, access: Access, profile?: AgentProfile, follow_up: Bool,
+                   keys?: [KeyTarget] }                            // the commitment keys the dispatcher named
+type Report = { text: Untrusted<Str>, ok: Bool, question?: Untrusted<Str>,
+                unfinished?: Bool }                                // stopped at a step cap with work left
 type Question = { question: Str, options: [Str], recommended: Str, secret?: Bool }
                                             // session.ask; an absent `secret` is false
 enum Access { read, write }
@@ -193,7 +195,10 @@ type HarnessConfig = { model?: ModelRef, effort?: Effort, thinking?: Thinking, s
                        tools?: ToolSet, permissions?: PermissionRequest, budget?: Budget,
                        limits?: Limits, context?: ContextMode, sees?: Sees, system?: TrustedPrompt,
                        system_append?: TrustedPrompt, title?: Str, attended?: Bool,
-                       commitments?: CommitmentView }
+                       commitments?: CommitmentView, sections?: ContextPolicy }
+enum ContextPart { manifest, memories, commitments, pins, turn }   // a section policy (chapter 04)
+type ContextPolicy = { parts: [ContextPart], order?: [ContextPart], memories?: Int,
+                       commitments?: [KeyTarget] }
 
 // Tools
 // ToolName: a tool's name, checked against the universe; ToolSet: a set of names and patterns

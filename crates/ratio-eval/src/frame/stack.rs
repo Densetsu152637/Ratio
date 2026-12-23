@@ -202,12 +202,14 @@ impl AuthoredGate {
 }
 
 /// Every setting left out is inherited from the caller, except a harness's title, which
-/// defaults to its name (chapter 04), and `system_append`, which is only ever the frame's own.
+/// defaults to its name (chapter 04), `system_append`, which is only ever the frame's own, and
+/// `sections`, which is an entry's own and its blocks'.
 fn inherit_settings(kind: FrameKind, settings: Settings, parent: &Settings) -> Settings {
     match kind {
         FrameKind::Entry | FrameKind::Harness => settings.over(&Settings {
             title: None,
             system_append: None,
+            sections: None,
             ..parent.clone()
         }),
         FrameKind::Block => settings.over(&Settings {

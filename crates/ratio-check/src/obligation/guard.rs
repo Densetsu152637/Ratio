@@ -307,8 +307,34 @@ impl Lint<'_, '_> {
 
     fn tune_config(&mut self, config: &ast::RecordLit) {
         for field in &config.fields {
-            if let ast::FieldInit::Field { value, .. } | ast::FieldInit::Spread(value) = field {
-                self.refuse_tuned(value);
+            match field {
+                // An entry's section policy: its order and its memory cap may be tuned, since an
+                // order is always each of the policy's sections (chapter 04).
+                ast::FieldInit::Field { name, value }
+                    if name.name == ratio_syntax::policy::FIELD =>
+                {
+                    self.policy_config(value);
+                }
+                ast::FieldInit::Field { value, .. } | ast::FieldInit::Spread(value) => {
+                    self.refuse_tuned(value);
+                }
+                ast::FieldInit::Shorthand(_) => {}
+            }
+        }
+    }
+
+    fn policy_config(&mut self, value: &Expr) {
+        let ExprKind::Record(policy) = &value.kind else {
+            return self.refuse_tuned(value);
+        };
+        for field in &policy.fields {
+            match field {
+                ast::FieldInit::Field { name, .. }
+                    if matches!(name.name.as_str(), "order" | "memories") => {}
+                ast::FieldInit::Field { value, .. } | ast::FieldInit::Spread(value) => {
+                    self.refuse_tuned(value);
+                }
+                ast::FieldInit::Shorthand(_) => {}
             }
         }
     }

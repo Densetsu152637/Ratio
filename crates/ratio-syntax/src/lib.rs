@@ -11,6 +11,7 @@ mod dump;
 mod lexer;
 mod number;
 mod parser;
+pub mod policy;
 mod printer;
 mod stack;
 mod token;

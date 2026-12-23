@@ -81,7 +81,7 @@ use crate::value::Value;
 /// A host asserts the version it was written for at compile time:
 ///
 /// ```
-/// const _: () = assert!(ratio_eval::host::HOST_API_VERSION == 10);
+/// const _: () = assert!(ratio_eval::host::HOST_API_VERSION == 11);
 /// ```
 ///
 /// Version 2 (stage 11b) adds [`Host::wall_clock`] and [`WallClock`], and to what an evaluation
@@ -163,7 +163,13 @@ use crate::value::Value;
 /// made while it answered a call ([`CompactorMeter`]); Ratio counts them against the run's
 /// budget. `context.safe_point` is admitted for one model call, so it is refused when none is
 /// left. The tape format is unchanged: the calls are part of the recorded completion.
-pub const HOST_API_VERSION: u32 = 10;
+///
+/// Version 11 adds an entry's section policy: the `policy` argument of `context.append_turn` and
+/// `context.append_task` ([`ContextPolicy`](crate::context_policy::ContextPolicy), with a
+/// reference assembler), sent only to a host that answers [`Host::offers_context_policy`], and
+/// the configuration setting it is read from ([`Settings::sections`](crate::frame::Settings)).
+/// An append without a policy is the request it was, so every earlier tape replays.
+pub const HOST_API_VERSION: u32 = 11;
 
 /// The longest a `drain`-class tool may declare it runs once started (chapter 10, host
 /// contract): the drain fence waits for no call longer than this.

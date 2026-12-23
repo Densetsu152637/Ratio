@@ -259,9 +259,18 @@ const_decl      = "const" , IDENT , [ ":" , type ] , "=" , expr ;
 fn_decl         = "fn" , IDENT , [ type_params ] , "(" , [ params ] , ")" , [ "->" , type ]
                 , [ effects_clause ] , block , [ where_block ] ;
 harness_decl    = "harness" , IDENT , "(" , [ params ] , ")" , [ "->" , type ]
-                , [ effects_clause ] , [ "with" , record_lit ] , block , [ where_block ] ;
+                , [ effects_clause ] , [ "with" , record_lit ] , [ section_policy ]
+                , block , [ where_block ] ;
 tool_decl       = "tool" , IDENT , "(" , [ params ] , ")" , [ "->" , type ]
-                , [ effects_clause ] , [ "with" , record_lit ] , block , [ where_block ] ;
+                , [ effects_clause ] , [ "with" , record_lit ] , [ section_policy ]
+                , block , [ where_block ] ;
+section_policy  = "context" , "{" , [ policy_section , { ";" , policy_section } , [ ";" ] ] , "}" ;
+policy_section  = "manifest" | "memories" , [ "<=" , expr ] | "commitments" , "(" , expr , ")"
+                | "pins" | "turn" | "order" , expr ;
+                  (* chapter 04, "Section policies". Every word is contextual: "context" is read
+                     by its text when "{" follows it after a declaration's configuration. The
+                     clause is sugar for the configuration field `sections`; the checker allows it
+                     only on an entry (C0070) *)
 effects_clause  = "effects" , ":" , IDENT ;
                   (* R-RT/EFFECT, chapter 03 "Effect classes": "effects" is contextual, read by
                      its text when ":" follows it in a declaration head; the only class is

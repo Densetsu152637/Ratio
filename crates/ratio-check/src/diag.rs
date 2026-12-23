@@ -235,6 +235,14 @@ codes! {
     Tune => "C0067",
     /// An invalid delegation slot or protocol contract (R-HL/R3).
     Slot => "C0068",
+    /// A `model.loop` whose `max_steps` is or may be `none` (no step cap) with neither a `guard`
+    /// nor a `budget` written on a frame that encloses it in the text (chapter 06, `model`).
+    LoopBound => "C0069",
+    /// A section policy (`context { … }`, the configuration field `sections`) that is not an
+    /// entry's own with `context: main`, leaves out `manifest` or `turn`, names a section twice,
+    /// caps the memories below 0, or takes an order that is not one of its own sections
+    /// (chapter 04, "Section policies").
+    ContextPolicy => "C0070",
 }
 
 impl Code {

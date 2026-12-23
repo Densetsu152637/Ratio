@@ -306,6 +306,23 @@ impl Lexer<'_> {
         }
     }
 
+    /// Whether the `{` just read follows the `context` of a section policy (chapter 04): the word
+    /// after a complete return type or configuration, not a type or an effect class of that name.
+    fn at_section_policy(&self) -> bool {
+        let Some(at) = self.last_sig else {
+            return false;
+        };
+        let word = matches!(
+            self.out.get(at).map(|t| &t.kind),
+            Some(TokenKind::Ident(name)) if name == crate::policy::CLAUSE
+        );
+        let before = at.checked_sub(1).and_then(|i| self.out.get(i));
+        word && !matches!(
+            before.map(|t| &t.kind),
+            Some(TokenKind::Arrow | TokenKind::Dot | TokenKind::Colon)
+        )
+    }
+
     fn resolve_head_brace(&mut self, index: usize, prompt: bool, item: bool) -> BraceKind {
         let record_type = matches!(
             self.prev_kind(),
@@ -318,6 +335,10 @@ impl Lexer<'_> {
         );
         if record_type {
             return BraceKind::Record;
+        }
+        if item && !prompt && self.at_section_policy() {
+            // The head goes on: its body's `{` is still to come.
+            return BraceKind::Block;
         }
         let _ = self.pendings.remove(index);
         if item && self.stack.is_empty() {
