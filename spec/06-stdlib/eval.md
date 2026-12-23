@@ -41,8 +41,16 @@ in the output's `ratio.metrics` (chapter 08).
 
 ## Scripting the host in tests
 
-The two script built-ins are engine effects (`operate` operations of family `Eval`) and secrecy
-sinks. They are refused twice: the interpreter raises `Invalid` for either before any host is
+The scripting built-ins (`eval.script_model`, `eval.script_tool`, `eval.script_agent` and
+`eval.agent_calls`) are **test code only**: the checker accepts one, called or named as a value,
+only where it is written inside a `test` block, closures in the block included, and reports
+`C0072` anywhere else. Code outside a `test` block, a helper function of the same file or a
+dependency included, can therefore neither script its own answers nor find out from one of these
+that it is under test. A helper returns the replies (`[ScriptedAgentReply]`, say) or takes the
+calls (`[AgentCall]`) as a parameter, and the `test` block makes the call.
+
+The script built-ins are engine effects (`operate` operations of family `Eval`) and secrecy
+sinks. At run time they are refused twice more: the interpreter raises `Invalid` for either before any host is
 asked unless the evaluation carries the **test flag**, which only the test runner sets (no host
 and no program can); and every host but the testing host answers them with `Invalid` (the host
 contract suite checks it). Being effects, they are refused in constants, configuration and
@@ -66,8 +74,9 @@ without a `label`, and keeps it. A reply gives exactly one ending:
 - `refused: <DeniedBy>`: the host refuses to start the agent (`Denied { by }` at the spawn);
 - `error: <ErrorKind>`: collecting the report raises that kind (as a scripted model reply's);
 - `unfinished: true`: the agent stopped at its step limit without submitting a report, so
-  collecting raises `Timeout`. A typed report has no other place for this: a report type with
-  its own `unfinished` field, such as `Report`, scripts it in `json`.
+  collecting raises `Timeout`, as under every host (chapter 06, `agents`, *Unfinished tasks*). A
+  typed report has no other place for this: a report type with its own `unfinished` field, such
+  as `Report`, scripts it in `json`.
 
 In a concurrent branch only a reply with the call's `label` answers, and several different
 ones with that label fail the test, as for tools. A call no reply answers, and a `join_as` of
@@ -79,7 +88,8 @@ type AgentCall = {
   order: Int,            // 0 for the first spawn, in the order the host received them
   group?: Str,           // the brief's `phase:` tag
   label?: Str,           // `SpawnOpts.title`
-  brief?: Str, brief_digest: Str,   // the brief; "sha256:<hex>"
+  brief?: Untrusted<Str>,           // the brief: it may come from untrusted input
+  brief_digest: Str,                // "sha256:<hex>"
   package?: Str, agent?: Str, model?: ModelRef, tier?: Tier, access?: Access, tags: [Str],
   schema: Json,          // the reply schema the call asked for
   repairs: Int,

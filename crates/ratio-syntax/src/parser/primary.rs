@@ -55,6 +55,18 @@ impl Parser {
             TokenKind::Keyword(
                 Keyword::Return | Keyword::Break | Keyword::Continue | Keyword::Raise,
             ) => return self.jump_as_operand(),
+            // `{ test }`: a lone reserved word where a shorthand field would stand.
+            TokenKind::Keyword(k) if matches!(self.nth(1), TokenKind::RBrace) => {
+                let word = k.as_str();
+                self.error_here(
+                    Code::UnexpectedToken,
+                    format!(
+                        "expected an expression, found `{word}`; a reserved word has no field \
+                         shorthand, write `{word}: value`"
+                    ),
+                );
+                return self.error_expr();
+            }
             _ => {
                 self.expected("an expression");
                 return self.error_expr();
@@ -358,7 +370,7 @@ impl Parser {
                 return Some(FieldInit::Spread(p.expr()));
             }
             let Some(name) = p.ident_opt() else {
-                p.expected("a field (`name: value`, `name` or `..base`)");
+                p.field_name_expected("a field (`name: value`, `name` or `..base`)", "value");
                 return None;
             };
             if p.eat(&TokenKind::Colon) {

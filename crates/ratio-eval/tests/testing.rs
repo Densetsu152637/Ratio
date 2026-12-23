@@ -325,14 +325,27 @@ fn max_id(p: &ratio_ir::Program) -> u32 {
 #[test]
 fn the_script_built_ins_are_refused_without_the_test_flag() {
     // An evaluation that is not a test's: the interpreter refuses before any host is asked.
-    let p = support::prepared(
-        "pub fn main() -> () { eval.script_model([{ text: \"x\" }]) }\npub fn tool() -> () { eval.script_tool(\"read_file\", []) }\n",
-    );
+    // The checker allows the calls in `test` blocks only, so the entries are test blocks,
+    // evaluated here without the runner's flag.
+    let loaded = support::load_files(&[(
+        "main.ratio",
+        "test \"main\" { eval.script_model([{ text: \"x\" }]) }\ntest \"tool\" { eval.script_tool(\"read_file\", []) }\n",
+    )]);
+    let checked = ratio_check::check(&loaded);
+    assert!(checked.is_clean(), "{:?}", checked.diagnostics);
+    let program = ratio_ir::lower_tests(&loaded, &checked).expect("lowers");
+    let p = ratio_eval::prepare(&program).expect("prepares");
     for name in ["main", "tool"] {
         let host = Arc::new(ScriptedHost::new("turn", Scope::session()));
         host.load(&p);
         let session = host.session();
-        let entry = p.find("main.ratio", name).unwrap();
+        let item = program
+            .modules
+            .iter()
+            .flat_map(|m| m.items.iter().flatten())
+            .find(|i| i.test.as_deref() == Some(name))
+            .expect("the test block");
+        let entry = p.find("main.ratio", &item.name).unwrap();
         let eval = ratio_eval::evaluate_with(
             Arc::clone(&p),
             entry,

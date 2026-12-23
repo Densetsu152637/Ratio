@@ -247,6 +247,10 @@ codes! {
     /// declared `const`, or the built-in named as a value, where no `nudge` can be read
     /// (chapter 05, "The loop watch").
     LoopNudge => "C0071",
+    /// A scripting built-in of the testing host (`eval.script_model`, `eval.script_tool`,
+    /// `eval.script_agent`, `eval.agent_calls`) named outside a `test` block (chapter 06,
+    /// `eval`, "Scripting the host in tests").
+    TestOnly => "C0072",
 }
 
 impl Code {

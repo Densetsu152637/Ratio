@@ -58,13 +58,14 @@ fn review(variant: Str) -> Bool {
   trust(first.ok, "a test")
 }
 
-fn check_review(variant: Str) -> () {
-  eval.script_agent([
+fn replies() -> [ScriptedAgentReply] {
+  [
     { label: "runtime", json: json.encode({ ok: true, note: "fine" }) },
     { label: "runtime", json: json.encode({ ok: true, note: "fine" }) },
-  ])
-  eval.expect(review(variant), "the report reaches the program")
-  let calls = eval.agent_calls()
+  ]
+}
+
+fn check_calls(calls: [AgentCall]) -> () {
   assert(calls.len() == 1, "asked once")
   assert(calls[0].order == 0, "first call")
   assert(calls[0].label == "runtime", "label")
@@ -83,10 +84,26 @@ fn check_review(variant: Str) -> () {
 fn a_wrong_program_fails_each_check() {
     let r = run(&format!(
         r#"{HEADER}
-test "right" {{ check_review("right") }}
-test "asks twice" {{ check_review("twice") }}
-test "another tier" {{ check_review("tier") }}
-test "another schema" {{ check_review("schema") }}
+test "right" {{
+  eval.script_agent(replies())
+  eval.expect(review("right"), "the report reaches the program")
+  check_calls(eval.agent_calls())
+}}
+test "asks twice" {{
+  eval.script_agent(replies())
+  eval.expect(review("twice"), "the report reaches the program")
+  check_calls(eval.agent_calls())
+}}
+test "another tier" {{
+  eval.script_agent(replies())
+  eval.expect(review("tier"), "the report reaches the program")
+  check_calls(eval.agent_calls())
+}}
+test "another schema" {{
+  eval.script_agent(replies())
+  eval.expect(review("schema"), "the report reaches the program")
+  check_calls(eval.agent_calls())
+}}
 "#
     ));
     passes(&r, "right");
@@ -109,15 +126,25 @@ fn ask(brief: Str, title: Str) -> Str {
   trust(a, "a test")
 }
 
-fn check_order(first: Str, second: Str) -> () {
-  eval.script_agent([{ json: json.encode("one") }, { json: json.encode("two") }])
+fn ask_both(first: Str, second: Str) -> () {
   assert_eq(ask(first, ""), "one")
   assert_eq(ask(second, ""), "two")
-  assert_eq([c.brief ?? "" for c in eval.agent_calls()], ["a", "b"])
 }
 
-test "in order" { check_order("a", "b") }
-test "another order" { check_order("b", "a") }
+fn two() -> [ScriptedAgentReply] {
+  [{ json: json.encode("one") }, { json: json.encode("two") }]
+}
+
+test "in order" {
+  eval.script_agent(two())
+  ask_both("a", "b")
+  assert_eq([c.brief ?? "" for c in eval.agent_calls()], ["a", "b"])
+}
+test "another order" {
+  eval.script_agent(two())
+  ask_both("b", "a")
+  assert_eq([c.brief ?? "" for c in eval.agent_calls()], ["a", "b"])
+}
 
 test "by label, whatever the order" {
   eval.script_agent([
@@ -266,17 +293,20 @@ test "a spare submission" {
 #[test]
 fn a_long_brief_is_a_digest_and_reading_calls_is_top_level() {
     let r = run(r#"
+fn reply() -> [ScriptedAgentReply] { [{ json: json.encode("a") }] }
+
 fn ask() -> () {
-  eval.script_agent([{ json: json.encode("a") }])
   let _ = agents.delegate_as::<Str>("twelve bytes")
 }
 
 test "within the limit" {
+  eval.script_agent(reply())
   ask()
   assert_eq(eval.agent_calls(max_brief: 12)[0].brief, "twelve bytes")
 }
 
 test "over the limit" {
+  eval.script_agent(reply())
   ask()
   let call = eval.agent_calls(max_brief: 11)[0]
   assert_eq(call.brief, none)

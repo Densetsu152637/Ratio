@@ -1,0 +1,33 @@
+// expect: test-pass 3
+
+// JSON whose members are reserved words is typed, in both directions (chapter 02, "Field
+// names"): a value is built, read, matched, written as JSON and read back against the type.
+type Idea = { test: Str, type: Str, match: Int }
+
+test "built, read and matched" {
+  let idea: Idea = { test: "a", type: "b", match: 1 }
+  assert_eq(idea.test, "a")
+  assert_eq(idea.type, "b")
+  match idea {
+    { test: t, type: "b", match: 1 } => assert_eq(t, "a"),
+    _ => assert(false),
+  }
+}
+
+test "written as JSON that fits the schema" {
+  let idea: Idea = { test: "a", type: "b", match: 1 }
+  let written = json.parse("\{\"test\": \"a\", \"type\": \"b\", \"match\": 1\}")
+  assert_eq(json.encode(idea), written)
+  assert_eq(json.validate(json.encode(idea), json.schema::<Idea>()).len(), 0)
+}
+
+test "JSON is checked against the type" {
+  let good = json.parse("\{\"test\": \"x\", \"type\": \"y\", \"match\": 2\}")
+  let idea = json.decode::<Idea>(good)
+  assert_eq(idea.match, 2)
+  assert_eq(idea.test, "x")
+  let bad = json.parse("\{\"test\": \"x\", \"type\": \"y\", \"match\": \"no\"\}")
+  assert(json.validate(bad, json.schema::<Idea>()).len() > 0)
+  let lacking = json.parse("\{\"type\": \"y\", \"match\": 2\}")
+  assert(json.validate(lacking, json.schema::<Idea>()).len() > 0)
+}

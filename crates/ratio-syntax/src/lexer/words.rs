@@ -48,7 +48,7 @@ impl Lexer<'_> {
             stmt_start: self.at_stmt_start(),
             after_prompt_body: self.closed_prompt_body,
         };
-        let word = if member {
+        let word = if member || self.field_name_here(text) {
             Word::Ident
         } else if let Some(keyword) = Keyword::from_word(text) {
             Word::Keyword(keyword)
@@ -78,6 +78,33 @@ impl Lexer<'_> {
             }
             Word::Contextual(_) | Word::Ident => {}
         }
+    }
+
+    /// Whether the word just read is a field's name although it is reserved (`{ test: Str }`):
+    /// inside braces and before the field's `:` (or `?:`), where no keyword can stand. A prompt
+    /// body's braces hold sections rather than fields.
+    fn field_name_here(&self, text: &str) -> bool {
+        let in_braces = matches!(
+            self.stack.last(),
+            Some(Frame::Delim {
+                delim: Delim::Brace(kind),
+                ..
+            }) if *kind != BraceKind::PromptBody
+        );
+        // `let none: T = …` annotates a literal pattern, and a name after `var`, `const` or in a
+        // closure's parameters declares a variable: those words stay keywords.
+        let declares = match self.prev_kind() {
+            Some(TokenKind::Keyword(Keyword::Let | Keyword::Var | Keyword::Const)) => true,
+            Some(TokenKind::Pipe) => true,
+            Some(TokenKind::Comma) => self.closure_params == Some(self.stack.len()),
+            _ => false,
+        };
+        if !in_braces || declares || Keyword::from_word(text).is_none() {
+            return false;
+        }
+        let next = skip_trivia(self.rest());
+        let next = next.strip_prefix('?').map_or(next, skip_trivia);
+        next.starts_with(':') && !next.starts_with("::")
     }
 
     fn contextual(&self, text: &str, stmt_start: bool) -> Option<Contextual> {

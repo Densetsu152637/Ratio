@@ -137,6 +137,8 @@ pub(crate) struct Body {
     /// The frame being checked, or one that encloses it in the text, writes a `budget` that ends
     /// a loop with no step cap (`C0069`).
     pub(crate) capped: bool,
+    /// What is being checked is the body of a `test` block, closures written in it included.
+    pub(crate) test: bool,
 }
 
 impl Body {
@@ -157,6 +159,7 @@ impl Body {
             in_do: 0,
             closure_hint: None,
             capped: false,
+            test: false,
         }
     }
 

@@ -67,6 +67,13 @@ fn finish(brief: Untrusted<Str>, rounds: Int) -> TaskReport {
 }
 ```
 
+**Typed reports at the step limit.** A typed task (`spawn_as`, `delegate_as`) that stops at
+its step limit or loop guard without having submitted a report has no `TaskReport` to say so.
+Collecting it, with `join_as` or inside `delegate_as`, raises `Timeout`: a host raises that kind
+and no other for this stop, and returns no value made from the agent's unsubmitted text. A report
+the agent did submit is validated and returned as usual. The testing host does the same for a
+scripted `unfinished: true` (chapter 06, `eval`).
+
 `agents.resume` adds a turn to the same session. Spawning the same brief again starts a second
 agent that knows nothing of the first one's work; `ratio lint` reports it (`W0109`).
 

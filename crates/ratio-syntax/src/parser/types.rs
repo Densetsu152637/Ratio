@@ -125,7 +125,7 @@ impl Parser {
                 docs.extend(p.take_docs());
             }
             let Some(name) = p.ident_opt() else {
-                p.expected("a field name");
+                p.field_name_expected("a field name", "Type");
                 return None;
             };
             let optional = p.eat(&TokenKind::Question);
