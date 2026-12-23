@@ -28,7 +28,7 @@ pub struct Settings {
     /// An entry's addition to the main conversation's system prompt (`context: main` only;
     /// never inherited from a caller, unlike the others).
     pub system_append: Option<Value>,
-    /// An entry's section policy (`HOST_API_VERSION` 10; `context: main` only, and only its own
+    /// An entry's section policy (`HOST_API_VERSION` 11; `context: main` only, and only its own
     /// frame's and its `with` blocks'). A host reads it from the append that carries it
     /// ([`crate::context_policy`]).
     pub sections: Option<Value>,

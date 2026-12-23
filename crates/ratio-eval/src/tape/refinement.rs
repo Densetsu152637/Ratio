@@ -242,6 +242,7 @@ mod tests {
             key: req.key(),
             cancel: CancelToken::default(),
             deadline: None,
+            compactor: crate::host::CompactorMeter::default(),
         };
         let mut future = Arc::clone(&tape).operate_refinement(req.frame, cx, op);
         let mut cx = Context::from_waker(Waker::noop());

@@ -1,20 +1,25 @@
 //! Native operation adapter for a host-authorized candidate and pinned suite.
 
 use std::collections::{HashMap, hash_map::Entry};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
-use ratio_eval::host::{DeniedBy, EffectKey, Guard, HostError, Operation};
+use ratio_eval::host::{CancelOutcome, DeniedBy, EffectKey, Guard, HostError, Operation};
 use ratio_eval::tape::Resolution;
 
-use crate::Value;
+use crate::{CancelToken, Value};
 
-use super::{EvaluationLab, LabCandidate, LabServices, PassRate, ProposerView, VariantAggregate};
+use super::{
+    EvaluationLab, Evidence, LabCandidate, LabError, LabServices, PassRate, VariantAggregate,
+};
 
 type EvaluationResult = Result<Value, HostError>;
 
 enum Attempt {
     Issued,
-    Finished(EvaluationResult),
+    Finished {
+        result: EvaluationResult,
+        evidence: Option<Arc<Evidence>>,
+    },
 }
 
 /// Opt-in native `meta.evaluate` binding for one session and one authorized candidate.
@@ -73,6 +78,28 @@ impl<'base, 'candidate, S: LabServices> EvaluationBinding<'base, 'candidate, S> 
     /// Refuses malformed or unauthorized requests and returns a fixed error if the lab
     /// cannot complete the evaluation.
     pub fn operate(&self, session: &str, key: &EffectKey, op: &Operation) -> EvaluationResult {
+        self.operate_cancellable(session, key, op, &CancelToken::new())
+    }
+
+    /// [`EvaluationBinding::operate`], stopped by the host's `cancel` token.
+    ///
+    /// Pass the call's `EffectCtx::cancel`, which the interpreter fires when the operation
+    /// or its session is cancelled, and run this off the interpreter's thread so that it can
+    /// fire. The canary receives the same token, the running arm stops and no further arm
+    /// starts. The attempt is retained as cancelled: a duplicate and
+    /// [`EvaluationBinding::resolve`] give that same answer and nothing runs again.
+    ///
+    /// # Errors
+    ///
+    /// As [`EvaluationBinding::operate`], and `Cancelled` when `cancel` stopped the
+    /// evaluation.
+    pub fn operate_cancellable(
+        &self,
+        session: &str,
+        key: &EffectKey,
+        op: &Operation,
+        cancel: &CancelToken,
+    ) -> EvaluationResult {
         self.authorize(session, op)?;
         {
             let mut attempts = self.attempts.lock().map_err(|_| unavailable())?;
@@ -80,7 +107,7 @@ impl<'base, 'candidate, S: LabServices> EvaluationBinding<'base, 'candidate, S> 
                 Entry::Occupied(entry) => {
                     return match entry.get() {
                         Attempt::Issued => Err(unavailable()),
-                        Attempt::Finished(result) => result.clone(),
+                        Attempt::Finished { result, .. } => result.clone(),
                     };
                 }
                 Entry::Vacant(entry) => {
@@ -89,16 +116,41 @@ impl<'base, 'candidate, S: LabServices> EvaluationBinding<'base, 'candidate, S> 
             }
         }
 
-        let result = self
-            .lab
-            .evaluate(&self.candidate)
-            .map_err(|_| unavailable())
-            .and_then(|evidence| aggregate_text(evidence.proposer_view()).ok_or_else(unavailable));
-        self.attempts
-            .lock()
-            .map_err(|_| unavailable())?
-            .insert(key.clone(), Attempt::Finished(result.clone()));
+        let (result, evidence) = match self.lab.evaluate_cancellable(&self.candidate, cancel) {
+            Ok(evidence) => (
+                aggregate_text(&evidence).ok_or_else(unavailable),
+                Some(Arc::new(evidence)),
+            ),
+            Err(LabError::Cancelled) => (Err(HostError::Cancelled(CancelOutcome::Aborted)), None),
+            Err(_) => (Err(unavailable()), None),
+        };
+        self.attempts.lock().map_err(|_| unavailable())?.insert(
+            key.clone(),
+            Attempt::Finished {
+                result: result.clone(),
+                evidence,
+            },
+        );
         result
+    }
+
+    /// The host's record of a completed evaluation, found by candidate handle and issue.
+    /// `None` for another session or candidate, an unknown or unfinished issue, and an
+    /// evaluation that produced no evidence. It is never part of the proposer's answer.
+    #[must_use]
+    pub fn evidence(
+        &self,
+        session: &str,
+        candidate_id: i64,
+        key: &EffectKey,
+    ) -> Option<Arc<Evidence>> {
+        if self.session != session || self.candidate_id != candidate_id {
+            return None;
+        }
+        match self.attempts.lock().ok()?.get(key)? {
+            Attempt::Finished { evidence, .. } => evidence.clone(),
+            Attempt::Issued => None,
+        }
     }
 
     /// Return the original result for this exact authorized operation, if retained.
@@ -114,7 +166,7 @@ impl<'base, 'candidate, S: LabServices> EvaluationBinding<'base, 'candidate, S> 
             return Resolution::Unknown;
         };
         match attempts.get(key) {
-            Some(Attempt::Finished(result)) => Resolution::Answer(result.clone()),
+            Some(Attempt::Finished { result, .. }) => Resolution::Answer(result.clone()),
             Some(Attempt::Issued) | None => Resolution::Unknown,
         }
     }
@@ -138,31 +190,38 @@ fn unavailable() -> HostError {
     }
 }
 
-fn aggregate_text(view: ProposerView) -> Option<Value> {
+fn aggregate_text(evidence: &Evidence) -> Option<Value> {
+    let view = evidence.proposer_view();
+    let cases = view.cases();
+    // Without a passing canary there are no scores to read as a pass.
+    if evidence.canary().is_err() {
+        return Some(Value::text(&format!(
+            "{{\"canary_passed\":false,\"held_out_cases\":{cases}}}"
+        )));
+    }
     // A fixed schema and fixed-width scores bound the payload independently of suite size.
     let baseline = variant_json(view.baseline(), view.baseline_score()?);
     let candidate = variant_json(view.candidate(), view.candidate_score()?);
-    let cases = view.cases();
     let regressions = view.regressions();
     Some(Value::text(&format!(
-        "{{\"held_out_cases\":{cases},\"regressions\":{regressions},\
+        "{{\"canary_passed\":true,\"held_out_cases\":{cases},\"regressions\":{regressions},\
          \"baseline\":{baseline},\"candidate\":{candidate}}}"
     )))
 }
 
+/// Exact step and time totals stay in the host's evidence: the answer omits them, because
+/// they would tell the caller more about the held-out split than a verdict needs.
 fn variant_json(aggregate: VariantAggregate, score: PassRate) -> String {
     let VariantAggregate {
         passed,
-        steps,
+        steps: _,
         tokens,
-        wall,
+        wall: _,
         cost,
     } = aggregate;
     let PassRate { rate, lower, upper } = score;
-    let wall_micros = wall.as_micros();
     format!(
-        "{{\"passed\":{passed},\"steps\":{steps},\"tokens\":{tokens},\
-         \"wall_micros\":{wall_micros},\"cost_microusd\":{cost},\
+        "{{\"passed\":{passed},\"tokens\":{tokens},\"cost_microusd\":{cost},\
          \"pass_rate\":{rate:.6},\"wilson_lower\":{lower:.6},\"wilson_upper\":{upper:.6}}}"
     )
 }

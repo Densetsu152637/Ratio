@@ -395,6 +395,7 @@ mod tests {
             },
             cancel: CancelToken::new(),
             deadline: None,
+            compactor: crate::host::CompactorMeter::default(),
         };
         let request = |builtin| ModelRequest {
             builtin: Arc::from(builtin),

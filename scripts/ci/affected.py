@@ -45,6 +45,8 @@ EXTRA_READERS = {
     "README.md": {"ratio-cli", "ratio-lang"},
     # The CLI registry test compares the packaged lint reference with ratio lint --list.
     "crates/ratio-lint/README.md": {"ratio-cli"},
+    # The behavioral diff test reads the fields of the configuration record.
+    "crates/ratio-check/src/std/prelude.ratio": {"ratio-lang"},
 }
 # Packages whose tests scan the whole workspace (spawn points, manifests, `cargo metadata`): they
 # run whenever any package is affected. None of Ratio's tests do; `--check-readers` still fails when

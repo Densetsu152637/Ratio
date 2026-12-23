@@ -21,9 +21,9 @@ grammar clause; no new built-in.
   entry's configuration says which blocks its message is assembled from, in which order, and the
   memory cap; the order and the cap take evolvable `tune` constants. `TaskInput` gains `keys?`.
   `W0110` warns of an entry that never appends its turn.
-- Chapter 10: `HOST_API_VERSION` 10 (`Host::offers_context_policy`, the `policy` argument,
+- Chapter 10: `HOST_API_VERSION` 11 (`Host::offers_context_policy`, the `policy` argument,
   `Settings::sections`). `TAPE_VERSION` stays 10 and `IR_VERSION` 2.
-- **Compatibility.** A host written for version 9 updates its version assertion and refuses
+- **Compatibility.** A host written for version 10 updates its version assertion and refuses
   policies until it opts in. A `match` on `LoopStop` with no `_` arm needs one for `looping`. The
   prelude grew, so closure and program hashes change, as does the hash of a package that uses one
   of the grown types (`TaskInput`, `Report`, `HarnessConfig`), calls `model.loop` or imports
@@ -189,7 +189,7 @@ shared type; `HOST_API_VERSION` stays 5 and the IR version 2, and no package has
   as before, it cannot be an input of a formal evaluation, `C0058`). `compact` is admitted for
   and charged one model call against the frame's budgets, the floor of its `model ×1..6`
   row; the compactor's further calls and its tokens are the host's and are not reported to the
-  evaluator. Neither counts as a `model` effect in a harness's effect summary any more; the
+  evaluator (since host API version 10 they are reported and charged, chapter 10). Neither counts as a `model` effect in a harness's effect summary any more; the
   guarded-effect lint is unchanged (`model` is not a guarded kind).
 - Compatibility: every closure hash changes, because it names the digest of the built-in table
   and the two declarations changed it, whether or not a package calls either built-in; every

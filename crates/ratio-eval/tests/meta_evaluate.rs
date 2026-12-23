@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use ratio_eval::frame::{FrameCtx, Scope};
-use ratio_eval::host::{EffectKey, OpFamily, Operation};
+use ratio_eval::host::{CancelOutcome, EffectKey, HostError, OpFamily, Operation};
 use ratio_eval::scripted::ScriptedHost;
 use ratio_eval::tape::{
     RecordMode, RecordOptions, ReplayOptions, Resolution, Resolver, ResumeOptions, TapeError,
@@ -192,6 +192,28 @@ fn replay_reads_the_recorded_result_and_never_falls_through_to_live_evaluation()
         run(&program, &host, &replay, 24),
         Outcome::Raised(_)
     ));
+    assert!(host.ops_seen().is_empty());
+}
+
+#[test]
+fn a_cancelled_evaluation_replays_with_the_same_outcome() {
+    let program = support::prepared(SOURCE);
+    let original = Arc::new(ScriptedHost::new("turn", Scope::session()));
+    original.operation_handler(|_, _| Some(Err(HostError::Cancelled(CancelOutcome::Aborted))));
+    let tape = Arc::new(TapeHost::record(
+        original.clone(),
+        RecordOptions::new(KEY).unwrap(),
+    ));
+    let live = run(&program, &original, &tape, 23);
+    assert!(!matches!(live, Outcome::Returned(_)), "{live:?}");
+
+    let host = host(LIVE);
+    let replay = Arc::new(
+        TapeHost::replay(host.clone(), &tape.tape(), ReplayOptions::default())
+            .expect("valid recording"),
+    );
+    let replayed = run(&program, &host, &replay, 23);
+    assert_eq!(format!("{replayed:?}"), format!("{live:?}"));
     assert!(host.ops_seen().is_empty());
 }
 

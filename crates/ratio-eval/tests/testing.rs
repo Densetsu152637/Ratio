@@ -864,6 +864,35 @@ fn a_live_host_gives_the_scripted_report() {
     for (t, i, s) in seeds.iter() {
         assert_eq!(*s, run_seed("live", t, *i));
     }
+
+    // Replaying the tapes keeps the `eval.score`s a `"self"` scorer reads.
+    let tapes: std::collections::HashMap<(String, u32), String> = live
+        .tasks
+        .iter()
+        .flat_map(|t| {
+            t.runs
+                .iter()
+                .map(|r| ((t.id.clone(), r.index), r.tape.clone().unwrap()))
+        })
+        .collect();
+    let replayed = run(
+        &harness,
+        "user:app",
+        [0; 32],
+        &suite,
+        tasks,
+        None,
+        &RunHost::Replay(Arc::new(move |id: &str, i: u32| {
+            tapes.get(&(id.to_owned(), i)).cloned()
+        })),
+    )
+    .unwrap();
+    assert!(
+        replayed.tasks[0].runs[0].pass,
+        "{}",
+        replayed.to_json(false)
+    );
+    assert_eq!(replayed.to_json(false), live.to_json(false));
 }
 
 /// A live host that cannot be made stops the suite, naming the run.
@@ -971,9 +1000,8 @@ pub harness turn(turn: Turn) -> Reply {
     assert_eq!(live.to_json(false), scripted.to_json(false));
 }
 
-/// The tapes of a live run replay, with no host of the caller's, to the same report. (A replay
-/// does not call the host again, so the run's `eval.score`s are not re-recorded: this suite
-/// scores with a package, not `"self"`.)
+/// The tapes of a live run replay, with no host of the caller's, to the same report, here
+/// with a scorer package.
 #[test]
 fn live_tapes_replay_to_the_same_report() {
     use ratio_eval::suite::{LiveHost, LiveRun, RunHost, Scorer, Suite, run};

@@ -376,6 +376,7 @@ impl Scheduler {
         let key = admitted.key.to_string();
         let answered = tape.prefix_has_entry(&key);
         if answered
+            && admitted.reservations.is_empty()
             && let Some(event) = crate::tape::issue_event(&admitted.key, &admitted.call)
             && !tape.consume_prefix_event(&event)
         {
@@ -444,7 +445,10 @@ impl Scheduler {
     ) {
         // For a call with no admission, attempt its write-ahead entry before dispatch.
         // Private refinement checks whether the recorder could retain that entry.
+        // An admitted operation (a compaction, a safe point) has its `admit` line instead: a
+        // tape refuses a call that is both admitted and issued.
         if !self.resuming()
+            && a.reservations.is_empty()
             && let Some(ev) = crate::tape::issue_event(&a.key, &a.call)
         {
             self.record(ev);
@@ -457,7 +461,9 @@ impl Scheduler {
             key: a.key,
             cancel: token.clone(),
             deadline: self.deadline(id),
+            compactor: crate::host::CompactorMeter::default(),
         };
+        let compactor = ecx.compactor.clone();
         let call = match a.call {
             Call::Stream(m) => {
                 return self.start_stream(id, req, m, a.reservations, ecx, a.input);
@@ -484,6 +490,7 @@ impl Scheduler {
             bound,
             cancelling: None,
             input_bearing: a.input_bearing,
+            compactor,
         });
         self.first_poll(id, flight, cx);
     }
@@ -715,8 +722,9 @@ impl Scheduler {
                 })
             }
             Call::Op(o) => {
-                // A compaction is charged the model call it was admitted for; the compactor's
-                // further calls (up to six) and its tokens are the host's, not reported to it.
+                // A compaction is charged at least the model call it was admitted for. What the
+                // compactor really used is reported through `EffectCtx::compactor` and
+                // counted when the call completes, as for any call that compacts.
                 let charge = Amounts {
                     model_calls: u64::from(is_compaction(&o)),
                     ..Amounts::default()

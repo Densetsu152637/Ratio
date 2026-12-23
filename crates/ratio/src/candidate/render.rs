@@ -23,15 +23,16 @@ const NOT_COVERED: &str = concat!(
     "    - what functions, harnesses and tools compute\n",
     "    - new uses of an effect or tool that the package already uses\n",
     "    - constants, tunable defaults and type declarations\n",
-    "    - configuration other than system, budget and thinking\n",
+    "    - configuration other than system, system_append, budget and thinking\n",
     "    - tests\n",
 );
 
 /// Write the plain-text review of a stored candidate.
 ///
-/// A patch review starts with the patch check's warning, if there is one, and the source of
-/// every changed item. A tool review starts with the tool's source. The behavioral diff
-/// follows, and the proposal's rationale comes last.
+/// Every review starts with the target and the closure hash of its base. A patch review then
+/// has the patch check's warning, if there is one, and the source of every changed item. A
+/// tool review has the tool's source. The behavioral diff follows, and the proposal's
+/// rationale comes last.
 ///
 /// Send the output to a plain-text surface at least 78 columns wide, such as a CLI's standard
 /// output. No case identifiers or per-case held-out evaluation data enter this formatter.
@@ -40,6 +41,7 @@ const NOT_COVERED: &str = concat!(
 ///
 /// Returns any error from the output writer.
 pub fn write_candidate(out: &mut impl Write, candidate: &Candidate) -> fmt::Result {
+    write_target(out, candidate)?;
     let diff = candidate.diff();
     match candidate.change() {
         Change::Overlay(_) => write_diff(out, diff, OVERLAY_EMPTY)?,
@@ -60,6 +62,16 @@ pub fn write_candidate(out: &mut impl Write, candidate: &Candidate) -> fmt::Resu
         }
     }
     write_rationale(out, candidate.rationale())
+}
+
+fn write_target(out: &mut impl Write, candidate: &Candidate) -> fmt::Result {
+    writeln!(out, "Target")?;
+    write_literal(out, candidate.name())?;
+    writeln!(out, "Base closure hash")?;
+    match candidate.base_closure_hash() {
+        Some(hash) => writeln!(out, "  {}", crate::checker::hex(&hash)),
+        None => writeln!(out, "  None, because this is a new tool."),
+    }
 }
 
 fn write_source_changes(
@@ -174,14 +186,24 @@ fn write_literal(out: &mut impl Write, text: &str) -> fmt::Result {
 /// Whether a character shows nothing, or changes how its neighbours show. The standard
 /// library's debug escape covers control, format, unassigned, private-use and combining
 /// characters and every space except U+0020. The listed letters and the symbol are assigned
-/// but blank.
+/// but blank. The ranges hold every right-to-left letter and number: a terminal that reorders
+/// such text could move the mark away from the start of its line.
 fn is_hidden(ch: char) -> bool {
     if ch.is_ascii() {
         return ch.is_ascii_control();
     }
     matches!(
         ch,
-        '\u{115f}' | '\u{1160}' | '\u{2800}' | '\u{3164}' | '\u{ffa0}'
+        '\u{115f}'
+            | '\u{1160}'
+            | '\u{2800}'
+            | '\u{3164}'
+            | '\u{ffa0}'
+            | '\u{590}'..='\u{8ff}'
+            | '\u{fb1d}'..='\u{fdff}'
+            | '\u{fe70}'..='\u{feff}'
+            | '\u{10800}'..='\u{10fff}'
+            | '\u{1e800}'..='\u{1efff}'
     ) || ch.escape_debug().nth(1).is_some()
 }
 
@@ -285,6 +307,44 @@ mod tests {
         }
         let visible = "\"quoted\" 'text' \\ caf\u{e9} \u{65e5}\u{672c}";
         assert_eq!(literal(visible), format!("    | {visible}\n"));
+    }
+
+    /// The first and last code points of the Unicode blocks whose text runs right to left, with
+    /// letters and digits from the scripts most often written.
+    #[test]
+    fn text_a_terminal_may_reorder_is_escaped() {
+        let reordered = [
+            '\u{590}',
+            '\u{5d0}',
+            '\u{5ea}',
+            '\u{627}',
+            '\u{661}',
+            '\u{6cc}',
+            '\u{710}',
+            '\u{7c0}',
+            '\u{840}',
+            '\u{8ff}',
+            '\u{fb1d}',
+            '\u{fb50}',
+            '\u{fdff}',
+            '\u{fe70}',
+            '\u{fefc}',
+            '\u{10800}',
+            '\u{10d30}',
+            '\u{10fff}',
+            '\u{1e800}',
+            '\u{1e943}',
+            '\u{1ee00}',
+            '\u{1efff}',
+        ];
+        for ch in reordered {
+            assert_eq!(
+                literal(&format!("{ch} | 1")),
+                format!("    | {} | 1\n", ch.escape_unicode()),
+            );
+        }
+        let long = "\u{5d0}".repeat(200);
+        assert!(literal(&long).is_ascii());
     }
 
     #[test]

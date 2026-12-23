@@ -581,6 +581,7 @@ fn a_labelled_conversation_reaches_no_hosted_model() {
         },
         cancel: CancelToken::new(),
         deadline: None,
+        compactor: ratio_eval::host::CompactorMeter::default(),
     };
     let req = ChatRequest {
         builtin: Arc::from("model.chat"),
@@ -632,6 +633,7 @@ fn a_chat_naming_another_conversation_is_refused() {
         },
         cancel: CancelToken::new(),
         deadline: None,
+        compactor: ratio_eval::host::CompactorMeter::default(),
     };
     let req = ChatRequest {
         builtin: Arc::from("model.chat"),

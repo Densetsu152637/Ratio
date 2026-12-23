@@ -83,6 +83,13 @@ impl BehavioralDiff {
                 .all(|group| group.removed.is_empty() && group.added.is_empty())
     }
 
+    /// Whether instruction text differs between versions, so that a client warns about it.
+    #[must_use]
+    pub fn instruction_text_changed(&self) -> bool {
+        let instructions = &self.groups[0];
+        !instructions.removed.is_empty() || !instructions.added.is_empty()
+    }
+
     /// Whether an invariant or obligation guarantee differs between versions.
     #[must_use]
     pub fn protected_regions_touched(&self) -> bool {

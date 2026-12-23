@@ -12,13 +12,15 @@ use candidate_support::{
 use ratio::behavioral_diff::Version;
 use ratio::candidate::session::CandidateSession;
 use ratio::candidate::{
-    CandidateError, CandidateId, CandidateStatus, CandidateStore, HeldOutAggregates, Rationale,
+    CandidateError, CandidateId, CandidateStatus, CandidateStore, Change, HeldOutAggregates,
+    Rationale, Verdict,
 };
 use ratio::checker::HarnessCheck;
 use ratio::ir::Program;
 use ratio::{MemoryRegistry, ScriptedHost};
 
-/// The full review of the driver's patch, which changes only an ordinary function's body.
+/// The review of the driver's patch after its target and base. The patch changes only an
+/// ordinary function's body.
 const PATCH_REVIEW: &str = concat!(
     "WARNING: instruction text changed\n",
     "Source changes\n",
@@ -38,7 +40,7 @@ const PATCH_REVIEW: &str = concat!(
     "    - what functions, harnesses and tools compute\n",
     "    - new uses of an effect or tool that the package already uses\n",
     "    - constants, tunable defaults and type declarations\n",
-    "    - configuration other than system, budget and thinking\n",
+    "    - configuration other than system, system_append, budget and thinking\n",
     "    - tests\n",
     "\nHypothesis (untrusted)\n",
     "    | **kept as plain text**\n",
@@ -46,8 +48,12 @@ const PATCH_REVIEW: &str = concat!(
     "    | At least 8 of 10 held-out cases pass.\n",
 );
 
-/// The full review of the driver's tool: its name appears in the diff, its body only as source.
+/// The complete review of the driver's tool: its name appears in the diff, its body only as source.
 const TOOL_REVIEW: &str = concat!(
+    "Target\n",
+    "    | authored:session/candidate_tool\n",
+    "Base closure hash\n",
+    "  None, because this is a new tool.\n",
     "Tool source\n",
     "    | pub tool label() -> Int { 1 }\n",
     "Behavioral diff\n",
@@ -58,13 +64,21 @@ const TOOL_REVIEW: &str = concat!(
     "    - what functions, harnesses and tools compute\n",
     "    - new uses of an effect or tool that the package already uses\n",
     "    - constants, tunable defaults and type declarations\n",
-    "    - configuration other than system, budget and thinking\n",
+    "    - configuration other than system, system_append, budget and thinking\n",
     "    - tests\n",
     "\nHypothesis (untrusted)\n",
     "    | The proposed tool may help complete the task.\n",
     "\nPredicted effect (untrusted)\n",
     "    | The held-out passing count will improve over the baseline.\n",
 );
+
+/// The lines that start the review of a change to `user:app`.
+fn review_head(base: [u8; 32]) -> String {
+    format!(
+        "Target\n    | user:app\nBase closure hash\n  {}\n",
+        ratio::checker::hex(&base),
+    )
+}
 
 fn published_value(program: &Program, host: &Arc<ScriptedHost>) -> i64 {
     let prepared = ratio::prepare(program).unwrap();
@@ -137,14 +151,15 @@ fn an_overlay_without_effect_says_which_values_were_compared() {
         )
         .unwrap();
     let review = review_text(store.review(id).unwrap());
-    assert!(
-        review.starts_with("Behavioral diff\n  Every proposed value equals its current default.\n"),
-        "{review}"
+    let expected = format!(
+        "{}Behavioral diff\n  Every proposed value equals its current default.\n",
+        review_head(program.packages[0].closure_hash),
     );
+    assert!(review.starts_with(&expected), "{review}");
 }
 
 #[test]
-fn s3_c_candidate_status_returns_only_held_out_aggregates() {
+fn s3_c_the_host_reads_exact_counts_and_a_program_reads_one_bit() {
     let (program, summary) = compile(&registry(BASE));
     let mut store = CandidateStore::new(KEY);
     let id = propose_overlay(&mut store, &program, &summary);
@@ -159,15 +174,97 @@ fn s3_c_candidate_status_returns_only_held_out_aggregates() {
             HeldOutAggregates {
                 cases: 10,
                 passing: 8,
+                baseline_passing: 7,
             },
         )
         .unwrap();
-    let Some(CandidateStatus::Evaluated(HeldOutAggregates { cases, passing })) =
-        store.candidate_status(id)
-    else {
-        panic!("candidate status must be projected as held-out aggregates")
+    let Some(CandidateStatus::Evaluated(totals)) = store.candidate_status(id) else {
+        panic!("the host's record must hold the aggregates")
     };
-    assert_eq!((cases, passing), (10, 8));
+    assert_eq!(
+        (totals.cases, totals.passing, totals.baseline_passing),
+        (10, 8, 7)
+    );
+    assert_eq!(
+        store.read_verdict(id).unwrap(),
+        Verdict::Evaluated { improved: true }
+    );
+}
+
+#[test]
+fn evidence_with_impossible_counts_is_refused() {
+    let (program, summary) = compile(&registry(BASE));
+    let mut store = CandidateStore::new(KEY);
+    let id = propose_overlay(&mut store, &program, &summary);
+    for (cases, passing, baseline_passing) in [(0, 0, 0), (10, 11, 5), (10, 5, 11)] {
+        let result = store.record_held_out(
+            id,
+            HeldOutAggregates {
+                cases,
+                passing,
+                baseline_passing,
+            },
+        );
+        assert!(matches!(result, Err(CandidateError::InvalidEvidence)));
+    }
+    assert_eq!(store.read_verdict(id).unwrap(), Verdict::Pending);
+}
+
+#[test]
+fn a_patch_is_built_from_its_stored_source_on_the_base_it_pins() {
+    use ratio::interp::trusted_patch::{PatchOp, Proposal};
+
+    let published = registry(BASE);
+    let builtin = MemoryRegistry::new();
+    let (program, summary) = compile(&published);
+    let base_pin = program.packages[0].closure_hash;
+    let mut store = CandidateStore::new(KEY);
+    let id = store
+        .propose_patch(
+            &published,
+            &builtin,
+            &Proposal {
+                name: "user:app",
+                base_version: "1.0.0",
+                ops: &[PatchOp {
+                    at: "fn work",
+                    replace: r#"fn work() -> Str { "candidate" }"#,
+                }],
+            },
+            &BTreeSet::new(),
+            |_| true,
+            Rationale::new(HYPOTHESIS, PREDICTED).unwrap(),
+        )
+        .unwrap();
+    let candidate = store.review(id).unwrap().clone();
+    assert_eq!(candidate.base_closure_hash(), Some(base_pin));
+    let Change::Patch { source, .. } = candidate.change() else {
+        panic!("a patch proposal stores a patch")
+    };
+
+    let built = candidate.build_patch(&published, &builtin).unwrap();
+    let reviewed = compile(&registry(source)).0.packages[0].closure_hash;
+    assert_eq!(built.name(), "user:app");
+    assert_eq!(built.closure_hash(), reviewed);
+    assert_ne!(built.closure_hash(), base_pin);
+    let prepared = ratio::prepare(built.version().program).unwrap();
+    let host = Arc::new(ScriptedHost::new("turn", ratio::frame::Scope::session()));
+    let text = run_fixture(&prepared, &host, "work", Vec::new());
+    assert_eq!(text.as_text(), Some("candidate"));
+
+    // The base has the same name and version, and another closure.
+    let moved = registry(&BASE.replace("= 12", "= 23"));
+    let result = candidate.build_patch(&moved, &builtin);
+    assert!(matches!(result, Err(CandidateError::StaleBase)));
+    let result = candidate.build_patch(&MemoryRegistry::new(), &builtin);
+    assert!(matches!(result, Err(CandidateError::StaleBase)));
+
+    let overlay = propose_overlay(&mut store, &program, &summary);
+    let result = store
+        .review(overlay)
+        .unwrap()
+        .build_patch(&published, &builtin);
+    assert!(matches!(result, Err(CandidateError::InvalidTarget)));
 }
 
 #[test]
@@ -278,21 +375,27 @@ fn every_s3_tool_is_candidate_only_through_the_scripted_host() {
             .unwrap()
             .unwrap()
     };
-    assert_plain_review(&review(overlay));
+    let overlay_review = review(overlay);
+    assert_plain_review(&overlay_review);
+    assert!(review_text(&overlay_review).starts_with(&review_head(base_pin)));
     assert_eq!(review_text(&review(tool)), TOOL_REVIEW);
-    assert_eq!(review_text(&review(patch)), PATCH_REVIEW);
+    assert_eq!(
+        review_text(&review(patch)),
+        format!("{}{PATCH_REVIEW}", review_head(base_pin)),
+    );
     session
         .record_held_out(
             CandidateId(u64::try_from(overlay).unwrap()),
             HeldOutAggregates {
                 cases: 10,
                 passing: 8,
+                baseline_passing: 7,
             },
         )
         .unwrap();
     let status = run_and_check_live("candidate_status", vec![ratio::Value::int(overlay)]);
     let json = ratio::interp::to_json_text(&prepared, &status);
-    assert_eq!(json, r#"{"status":"evaluated","cases":10,"passing":8}"#);
+    assert_eq!(json, r#"{"status":"evaluated","improved":true}"#);
 
     let operations = host.operations();
     assert_eq!(
