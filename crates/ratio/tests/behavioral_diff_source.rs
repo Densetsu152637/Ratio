@@ -548,3 +548,18 @@ fn widenings_are_listed_first() {
         ]
     );
 }
+
+#[test]
+fn a_changed_field_named_by_a_reserved_word_is_listed() {
+    let tool = |fields: &str| {
+        format!(
+            "type Input = {{ {fields} }}\n/// Label.\npub tool label(input: Untrusted<Input>) -> Int {{ 1 }}"
+        )
+    };
+    let base = tool("test: Str, type: Int");
+    assert_listed(&[
+        (&base, &tool("test: Bool, type: Int")),
+        (&base, &tool("test: Str, type: Int?")),
+        (&base, &tool("match: Str, type: Int")),
+    ]);
+}
