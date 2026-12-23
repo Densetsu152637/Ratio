@@ -1,0 +1,22 @@
+// expect: parse-ok
+
+// A field may be named by a reserved word wherever only a field name can stand (chapter 02,
+// "Field names"): record and variant types, literals, patterns and member access.
+type Idea = { test: Str, type?: Str, match: Int }
+enum Shape { Wrapped { if: Int, for: Str } }
+fn build() -> Idea {
+  let idea: Idea = { test: "a", type: "b", match: 1 }
+  let { test: t, type: _, .. } = idea
+  let shape = Wrapped { if: idea.match, for: t }
+  match shape { Wrapped { if: n, .. } if n > 0 => idea, _ => { ..idea, match: 0 } }
+}
+
+// Attributes and a comma do not hide a field's name; `let none: T` stays a literal pattern.
+type Marked = {
+  a: Int,
+  @x(1) test: Str,
+}
+fn literal() -> Int {
+  let none: Int = 1
+  1
+}

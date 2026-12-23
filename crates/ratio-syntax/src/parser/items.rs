@@ -3,11 +3,12 @@
 
 use super::{ITEM_WORDS, Parser, point};
 use crate::ast::{
-    Attribute, Block, ConstDecl, EnumDecl, FnDecl, HarnessDecl, Ident, Import, ImportPath, Item,
-    ItemKind, ObligationDecl, Param, PromptDecl, SourceName, StateDecl, StmtKind, StringLit,
-    TestDecl, TuneDecl, Type, TypeDecl, Variant,
+    Attribute, Block, ConstDecl, EnumDecl, Expr, FnDecl, HarnessDecl, Ident, Import, ImportPath,
+    Item, ItemKind, ObligationDecl, Param, PromptDecl, RecordLit, SourceName, StateDecl, StmtKind,
+    StringLit, TestDecl, TuneDecl, Type, TypeDecl, Variant,
 };
 use crate::diag::Code;
+use crate::policy;
 use crate::token::{BraceKind, Contextual, Keyword, TokenKind};
 
 impl Parser {
@@ -449,6 +450,7 @@ impl Parser {
         } else {
             None
         };
+        let config = self.section_policy(config);
         let body = self.block();
         let where_ = self.where_block();
         HarnessDecl {
@@ -461,6 +463,84 @@ impl Parser {
             where_,
             tool,
         }
+    }
+
+    /// `context { manifest; memories <= 2k; … }` after a harness's configuration: the section
+    /// policy, kept as the configuration's last field (`crate::policy`). `context` is a name the
+    /// parser reads by its text when a `{` follows it there, so it is not reserved.
+    fn section_policy(&mut self, config: Option<RecordLit>) -> Option<RecordLit> {
+        let at_clause = matches!(self.kind(), TokenKind::Ident(word) if word == policy::CLAUSE)
+            && matches!(self.nth(1), TokenKind::LBrace(_));
+        if !at_clause {
+            return config;
+        }
+        let keyword = self.span();
+        self.bump();
+        let start = self.span();
+        self.bump();
+        let mut parts: Vec<Ident> = Vec::new();
+        let (mut order, mut memories, mut commitments) = (None, None, None);
+        loop {
+            while self.eat_semi() {}
+            if self.at(&TokenKind::RBrace) || self.at_hard_stop() {
+                break;
+            }
+            let known = matches!(self.kind(), TokenKind::Ident(word)
+                if word == "order" || policy::PARTS.contains(&word.as_str()));
+            if !known {
+                self.expected(
+                    "a section of the policy (`manifest`, `memories`, `commitments`, `pins`, \
+                     `turn`) or `order`",
+                );
+                self.recover_stmt();
+                continue;
+            }
+            let word = self.ident("a section");
+            match word.name.as_str() {
+                "order" => {
+                    order = Some(self.policy_value());
+                }
+                "memories" => {
+                    if self.eat(&TokenKind::Le) {
+                        memories = Some(self.policy_value());
+                    }
+                    parts.push(word);
+                }
+                "commitments" => {
+                    if self.expect(&TokenKind::LParen, "`(` and the commitment keys") {
+                        commitments = Some(self.policy_value());
+                        self.close(&TokenKind::RParen, "`)`");
+                    }
+                    parts.push(word);
+                }
+                _ => parts.push(word),
+            }
+            if !(self.at_semi() || self.at(&TokenKind::RBrace)) {
+                self.expected("`;` or a line end after the section");
+                self.recover_stmt();
+            }
+        }
+        self.close(&TokenKind::RBrace, "`}` after the section policy");
+        let body = self.finish(start);
+        let clause = policy::Clause {
+            parts: parts.iter().collect(),
+            order,
+            memories,
+            commitments,
+        };
+        let field = policy::field(clause, keyword, body);
+        let mut config = config.unwrap_or_else(|| RecordLit {
+            fields: Vec::new(),
+            span: self.finish(keyword),
+        });
+        config.fields.push(field);
+        Some(config)
+    }
+
+    fn policy_value(&mut self) -> Expr {
+        let before = self.holes.len();
+        let value = self.expr();
+        self.capture(before, value)
     }
 
     /// `effects: class` after a `fn`'s or a harness's return type (R-RT/EFFECT, chapter 03

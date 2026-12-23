@@ -148,12 +148,14 @@ impl StreamTask {
             .alloc(rendered.len() as u64)
             .map_err(|_| util::fault(&self.c, crate::value::Fault::Heap, self.labels))?;
         let spec = ModelSpec {
+            loop_watch: None,
             rendered: Arc::new(rendered),
             schema: None,
             require_schema: false,
             refinement_digest: None,
             attempt: 0,
             temperature: None,
+            max_tokens: None,
             logprobs: false,
             raw: false,
             kind: CallKind::Stream,

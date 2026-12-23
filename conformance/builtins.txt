@@ -352,6 +352,8 @@ eval.tape	() -> TapeInfo?	engine	-
 eval.golden	(name: Str, value: Untrusted<Str>) -> Bool	effect	-
 eval.script_model	(replies: [ScriptedReply]) -> ()	engine	-
 eval.script_tool	(name: Str, replies: [ScriptedToolReply]) -> ()	engine	-
+eval.script_agent	(replies: [ScriptedAgentReply]) -> ()	engine	-
+eval.agent_calls	(max_brief: Int = 4096) -> [AgentCall]	engine	-
 memory.search	(query: Untrusted<Str>, scope: MemoryScope? = none, kind: MemoryType? = none, limit: Int = 8) -> Untrusted<[MemoryHit]>	tool:memory_search	-
 memory.read	(name: Untrusted<Str>, scope: MemoryScope? = none) -> Untrusted<MemoryEntry>	tool:memory_read	-
 memory.remember	(entry: NewMemory) -> ()	memory.write, tool:memory_remember	-
@@ -394,13 +396,14 @@ meta.features	() -> [Str]	engine	-
 model.generate	(p: Prompt, opts: GenOpts = {}) -> Untrusted<Str>	model ×1	-
 model.generate_as	<T>(p: Prompt, opts: GenOpts = {}) -> Untrusted<T>	model ×1..1+repairs	-
 model.generate_rated	<T>(p: Prompt, opts: GenOpts = {}) -> Rated<T>	model ×1..1+repairs	-
+model.generate_watched	<T>(p: Prompt, on_loop: LoopPolicy, nudge: Str? = none, temperature_delta: Float = 0.2, opts: GenOpts = {}) -> Watched<T>	model ×1..2 + repairs	-
 model.generate_n	(p: Prompt, n: Int, opts: GenOpts = {}) -> [Untrusted<Str>]	model ×n	-
 model.complete	(text: Str, opts: GenOpts = {}) -> Untrusted<Str>	model ×1	-
 model.stream	(p: Prompt, on_text: fn(Untrusted<Str>) -> (), until: fn(Untrusted<Str>, Untrusted<Str>) -> Bool = none, opts: GenOpts = {}) -> Untrusted<Streamed>	model ×1	-
 model.logprobs	(p: Prompt, opts: GenOpts = {}) -> Untrusted<TokenText>	model ×1	-
 model.chat	(conv: Conversation, tools: ToolSet? = none, opts: GenOpts = {}) -> ModelReply	model ×1	-
 model.chat_as	<T>(conv: Conversation, instructions: Prompt? = none, opts: GenOpts = {}) -> Untrusted<T>	model ×1..1+repairs	-
-model.loop	(conv: Conversation, max_steps: Int = 50, tools: ToolSet? = none, until: fn(ModelReply) -> Bool = none, concurrent: Bool = true, opts: GenOpts = {}) -> LoopResult	model ×1..max_steps, plus each dispatched tool's own permission	-
+model.loop	(conv: Conversation, max_steps: Int? = 50, tools: ToolSet? = none, until: fn(ModelReply) -> Bool = none, concurrent: Bool = true, guard: LoopGuard? = none, opts: GenOpts = {}) -> LoopResult	model ×1..max_steps, plus each dispatched tool's own permission	-
 model.classify	<E>(input: Untrusted<Str>, opts: GenOpts = {}) -> Classified<Untrusted<E>>	model ×1	-
 model.choose	(input: Untrusted<Str>, options: [Str], opts: GenOpts = {}) -> Chosen	model ×1	-
 model.extract	<T>(input: Untrusted<Str>, what: Str? = none, opts: GenOpts = {}) -> Untrusted<T>	model ×1..3	-
@@ -454,24 +457,24 @@ state.get	() -> State	sees:state	-
 state.set	(v: State) -> ()	sees:state, entry	-
 state.update	(f: fn(State) -> State) -> State	sees:state, entry	-
 state.reset	() -> ()	sees:state, entry	-
-think.steps	<A>(p: Prompt, steps: [Str], visible: Bool = true, opts: GenOpts = {}) -> Stepped<A>	model ×1..3	-
+think.steps	<A>(p: Prompt, steps: [Str], visible: Bool = true, opts: GenOpts = {}, lower: Lowering = single, tokens: Int? = none) -> Stepped<A>	model ×1..3	-
 think.scratchpad	() -> Scratchpad	pure	-
 think.note	(pad: Scratchpad, text: Untrusted<Str>) -> ()	pure	-
 think.notes	(pad: Scratchpad, last: Int? = none) -> Untrusted<Str>	pure	-
 think.step_back	(question: Untrusted<Str>, opts: GenOpts = {}) -> Untrusted<Str>	model ×1	-
 think.until	<T>(init: T, step: fn(T) -> T, stop: Stop, score: fn(T) -> Float = none) -> Iterated<T>	as step	-
-think.plan	(goal: Untrusted<Str>, context: Prompt? = none, max_steps: Int = 8, opts: GenOpts = {}) -> Untrusted<Plan>	model ×1..3	-
-think.replan	(plan: Untrusted<Plan>, step: Untrusted<Str>, reason: Untrusted<Str>, opts: GenOpts = {}) -> Untrusted<Plan>	model ×1..3	-
-think.decompose	(task: Untrusted<Str>, max_parts: Int = 6, opts: GenOpts = {}) -> Untrusted<[Subtask]>	model ×1..3	-
-think.hypothesize	(observations: Untrusted<Str>, n: Int = 3, opts: GenOpts = {}) -> Untrusted<[Hypothesis]>	model ×1	-
-think.reflect	(trace: Untrusted<Str>, outcome: Str, opts: GenOpts = {}) -> Untrusted<Reflection>	model ×1	-
-think.rubric	(task: Untrusted<Str>, n: Int = 5, opts: GenOpts = {}) -> Untrusted<[Criterion]>	model ×1	-
-think.critique	(work: Untrusted<Str>, rubric: Str, opts: GenOpts = {}) -> Untrusted<Critique>	model ×1..3	-
+think.plan	(goal: Untrusted<Str>, context: Prompt? = none, max_steps: Int = 8, opts: GenOpts = {}, lower: Lowering = single, tokens: Int? = none) -> Untrusted<Plan>	model ×1..3	-
+think.replan	(plan: Untrusted<Plan>, step: Untrusted<Str>, reason: Untrusted<Str>, opts: GenOpts = {}, lower: Lowering = single, tokens: Int? = none) -> Untrusted<Plan>	model ×1..3	-
+think.decompose	(task: Untrusted<Str>, max_parts: Int = 6, opts: GenOpts = {}, lower: Lowering = single, tokens: Int? = none) -> Untrusted<[Subtask]>	model ×1..3	-
+think.hypothesize	(observations: Untrusted<Str>, n: Int = 3, opts: GenOpts = {}, lower: Lowering = single, tokens: Int? = none) -> Untrusted<[Hypothesis]>	model ×1	-
+think.reflect	(trace: Untrusted<Str>, outcome: Str, opts: GenOpts = {}, lower: Lowering = single, tokens: Int? = none) -> Untrusted<Reflection>	model ×1	-
+think.rubric	(task: Untrusted<Str>, n: Int = 5, opts: GenOpts = {}, lower: Lowering = single, tokens: Int? = none) -> Untrusted<[Criterion]>	model ×1	-
+think.critique	(work: Untrusted<Str>, rubric: Str, opts: GenOpts = {}, lower: Lowering = single, tokens: Int? = none) -> Untrusted<Critique>	model ×1..3	-
 think.revise	(work: Untrusted<Str>, critique: Untrusted<Critique>, opts: GenOpts = {}) -> Untrusted<Str>	model ×1	-
 think.refine	<T>(draft: T, critique: fn(T) -> Untrusted<Critique>, revise: fn(T, Untrusted<Critique>) -> T, stop: Stop = { max_rounds: 3 }) -> Refined<T>	as callbacks	-
-think.verify	(claim: Untrusted<Str>, evidence: [Untrusted<Str>], opts: GenOpts = {}) -> Untrusted<Verification>	model ×1..2	-
+think.verify	(claim: Untrusted<Str>, evidence: [Untrusted<Str>], opts: GenOpts = {}, lower: Lowering = single, tokens: Int? = none) -> Untrusted<Verification>	model ×1..2	-
 think.check	<T>(value: T, checks: [Check<T>]) -> CheckReport	as checks	-
-think.counterexample	(claim: Untrusted<Str>, context: Prompt? = none, opts: GenOpts = {}) -> Untrusted<Counterexample?>	model ×1	-
+think.counterexample	(claim: Untrusted<Str>, context: Prompt? = none, opts: GenOpts = {}, lower: Lowering = single, tokens: Int? = none) -> Untrusted<Counterexample?>	model ×1	-
 think.vote	<T>(candidates: [T], key: fn(T) -> Untrusted<Str>) -> Vote<T>	pure	-
 think.self_consistency	<T>(n: Int, sample: fn() -> T, key: fn(T) -> Untrusted<Str>, parallel: Bool = true, early_stop: Bool = false) -> Vote<T>	as sample ×n	-
 think.best_of	<T>(n: Int, sample: fn() -> T, score: fn(T) -> Float, parallel: Bool = true, early_stop: Bool = false, good_enough: Float? = none) -> Scored<T>	as callbacks ×n	-

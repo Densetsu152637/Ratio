@@ -15,6 +15,7 @@ a hosted model without a configured price is refused under a cost cap.
 | `model.generate` | `(p: Prompt, opts: GenOpts = {}) -> Untrusted<Str>` | Renders `p` (chapter 05) into a request of its own, without touching any conversation, and returns the reply text | `ModelFailed`, `Timeout`, `Invalid` (empty prompt) | `model ×1` |
 | `model.generate_as` | `<T>(p: Prompt, opts: GenOpts = {}) -> Untrusted<T>` | Structured generation against `T`'s schema, using the strongest mechanism the backend has, then validation; repairs up to `opts.repairs` (default 2). A `Quote` in `T` is checked against the prompt's evidence (`opts.quote`; chapter 05, "Quoted fields") | `SchemaMismatch`, `ModelFailed`, `Invalid` (a `Quote` in `T` with no evidence to check it against, or a bad `opts.quote`) | `model ×1..1+repairs` |
 | `model.generate_rated` | `<T>(p: Prompt, opts: GenOpts = {}) -> Rated<T>` | `model.generate_as::<T>` with log probabilities asked: `{ value: Untrusted<T>, confidence?: Float, model: Str, usage: Usage, attempts: Int }`. `confidence` is the length-normalised probability `exp(mean logprob)` over the tokens of the reply that validated (repairs' tokens excluded); for a unit-only enum `T` it is the label confidence of `model.classify` (below); `none` when the reply has no usable tokens. `model` is the resolved model (from the user's model table, trusted); `usage` sums every call, repairs included (`cached_tokens` 0, `reasoning_tokens` none and `duration` 0 s, which the host does not report); `attempts` counts the calls. `quotes` is present when `T` holds a `Quote` and says what its check did to the reply that was returned (chapter 05, "Quoted fields") | `SchemaMismatch`, `ModelFailed`, `Invalid` (as `generate_as`) | `model ×1..1+repairs` |
+| `model.generate_watched` | `<T>(p: Prompt, on_loop: LoopPolicy, nudge: Str? = none, temperature_delta: Float = 0.2, opts: GenOpts = {}) -> Watched<T>` | `model.generate_as::<T>` with the call's hidden reasoning watched for a loop: `{ value: Untrusted<T>, signal?: LoopSignal }`. The policies, the literal-only `nudge` and what is recorded are in chapter 05, "The loop watch" | `SchemaMismatch`, `ModelFailed`, `Unsupported` (a backend that does not stream reasoning), `Invalid` (as `generate_as`; `nudge` without its policy or the reverse; `temperature_delta` outside 0..2) | `model ×1..2 + repairs` |
 | `model.generate_n` | `(p: Prompt, n: Int, opts: GenOpts = {}) -> [Untrusted<Str>]` | `n` independent samples (the backend's `n` when it supports it, else `n` calls run in parallel within the frame's width); results in sample order. Temperature defaults to 0.8 when the frame sets none | `ModelFailed` (any sample), `Invalid` (`n` < 1 or > 64) | `model ×n` |
 | `model.complete` | `(text: Str, opts: GenOpts = {}) -> Untrusted<Str>` | Raw text completion without a chat template, for endpoints with a completions route (local llama.cpp, vLLM). A raw completion has no channel separation, so its text is an instruction position: trusted text only | `Unsupported`, `ModelFailed` | `model ×1` |
 | `model.stream` | `(p: Prompt, on_text: fn(Untrusted<Str>) -> (), until: fn(Untrusted<Str>, Untrusted<Str>) -> Bool = none, opts: GenOpts = {}) -> Untrusted<Streamed>` | As `generate`, calling `on_text` with each text delta as it arrives (in order, on the frame's task). After each delta it calls `until` (when given) with the delta and the text so far; when `until` returns `true`, the request is cancelled (as an `abort`, chapter 03) and the call returns the text so far with `stopped: until`. Returns `{ text, stopped: done \| until \| max_tokens }` (below). `on_text` may not make effects other than `session.stream` and logging; `until` may make none, and both must be a closure written in place, a named function or (for `until`) a call of `think.loop_guard`, so the checker can see their effects (`C0041` refuses an effectful callback and one whose effects cannot be checked: a parameter, a `let`-bound closure, or a call of a function value inside it) | `ModelFailed`, `Invalid` (effectful callback) | `model ×1` |
@@ -83,7 +84,7 @@ generation, and documentation here makes no claim of live runtime availability.
 | --- | --- | --- | --- | --- |
 | `model.chat` | `(conv: Conversation, tools: ToolSet? = none, opts: GenOpts = {}) -> ModelReply` | Runs a safe point on `conv` (steering, background notices, due compaction), sends the conversation with its system prompt and the offered tools (`tools`, default the frame's offered set, always intersected with the frame's tool set; `opts.tool_choice` as chapter 05), appends the assistant message to `conv`, and returns it. The reply's `tool_calls` are the calls the model requested, in its order, each with its `id` (unique within the reply), `name` and `arguments`, labelled as the reply is and with the arguments' own labels; `finish` is `tool_calls` when the model stopped for them. A reply with tool calls to a `model.chat` offering `tools: []` fails (`ModelFailed`), as does one whose calls have an empty or repeated id or arguments that are not JSON. On the main conversation it streams `text_delta` to clients | `ModelFailed`, `Invalid` (`conv` has unanswered tool calls, belongs to another frame, or is the main conversation before the turn was appended) | `model ×1` |
 | `model.chat_as` | `<T>(conv: Conversation, instructions: Prompt? = none, opts: GenOpts = {}) -> Untrusted<T>` | A structured reply on a conversation: appends `instructions` (if given) as a user message, asks for a `T` with no tools offered, by the mechanisms of `generate_as`, appends the reply, and returns it decoded. The interpreter renders the instructions (chapter 05, rule 6 included) with the `format` part and sends them rendered; no host renders a prompt. The rendered `format` part is always sent as the request's instructions, so a call without `instructions` sends that part alone, and the host appends it to the conversation as the user's message as it would given instructions. A repair sends the instructions again with the reply and its violations as data. `T` may not hold a `Quote` (`C0055`; `Invalid` if one reaches the call): a conversation's messages are not evidence | `SchemaMismatch`, `ModelFailed`, `Invalid` (as `chat`, or a `Quote` in `T`), `Unsupported` (`decoding: constrained` on a model that enforces no schema) | `model ×1..1+repairs` |
-| `model.loop` | `(conv: Conversation, max_steps: Int = 50, tools: ToolSet? = none, until: fn(ModelReply) -> Bool = none, concurrent: Bool = true, opts: GenOpts = {}) -> LoopResult` | The tool-using agent loop: `model.chat`; if the reply has no tool calls, stop; else `tools.dispatch_all` the calls (concurrently when `concurrent` and the engine allows) and repeat; stop early when `until` is given and holds after a step. Returns `{ text, steps, stopped: done \| max_steps \| until, last: ModelReply }` | `ModelFailed`, `Invalid` (`max_steps` below 1), and whatever a step's `model.chat`, `tools.dispatch_all` or `context.pending` raises | `model ×1..max_steps`, plus each dispatched tool's own permission |
+| `model.loop` | `(conv: Conversation, max_steps: Int? = 50, tools: ToolSet? = none, until: fn(ModelReply) -> Bool = none, concurrent: Bool = true, guard: LoopGuard? = none, opts: GenOpts = {}) -> LoopResult` | The tool-using agent loop: `model.chat`; if the reply has no tool calls, stop; else `tools.dispatch_all` the calls (concurrently when `concurrent` and the engine allows) and repeat; stop early when `until` is given and holds after a step, or when `guard` finds the steps repeating. `max_steps: none` is no step cap (below). Returns `{ text, steps, stopped: done \| max_steps \| until \| looping, last: ModelReply }` | `ModelFailed`, `Invalid` (`max_steps` below 1; `none` with neither a guard nor a budget; a guard out of range), and whatever a step's `model.chat`, `tools.dispatch_all` or `context.pending` raises | `model ×1..max_steps`, plus each dispatched tool's own permission |
 
 `model.loop` is the native loop's body in one built-in; `std:default` (chapter 08) shows it
 written out in Ratio, which is how a harness changes one part of it. It is evaluated over the
@@ -96,7 +97,7 @@ implements nothing for it beyond `chat` with tool calls, the typed tool answers 
 tool calls ends the loop (`done`, whatever `until` would say); otherwise its calls are
 dispatched, so the conversation never ends with unanswered calls; then `until`, when given, is
 called with the reply (`until`); then, if `steps` has reached `max_steps`, the loop stops
-(`max_steps`). `text` is the last reply's text and `last` the last reply; the result carries
+(`max_steps`; *The loop guard*, below, comes between the two). `text` is the last reply's text and `last` the last reply; the result carries
 the labels of every reply, every tool result, every `context.pending` answer and every `until`
 answer. As `std:default`'s `run`, a reply without tool calls is followed by
 `context.pending(conv)`: when a steering message is pending, the loop goes on to another step
@@ -104,7 +105,33 @@ answer. As `std:default`'s `run`, a reply without tool calls is followed by
 message at its safe point; otherwise it ends (`done`). `max_steps` has no upper bound: the
 frame's budgets end a long loop. Unlike `run`, which stops at once at a `max_steps` of 0,
 `model.loop` refuses a `max_steps` below 1 (`Invalid`), because a `LoopResult`'s `last` needs a
-reply. `model.chat_as` is evaluated since slice D: its request reaches the host's `chat` with its
+reply.
+
+**No step cap.** `max_steps: none` sets no cap on the loop's steps. Something else must then be
+able to end it: a `guard`, or a `budget` that caps `tokens`, `cost`, `wall`, `model_calls` or
+`tool_calls` on the harness or the `with` block the call is written in. The checker refuses the
+call otherwise (`C0069`). `until` is no bound, since it may never hold, and neither is a budget of
+the interpreter's own `steps`, which every session caps. A `max_steps` whose type is optional
+counts as `none`, and a `guard` whose type is optional as absent. The interpreter checks the values
+again and raises `Invalid` before the first model call.
+
+**The loop guard.** `guard: { repeats, period }` (3 and 4 by default; 2 to 16 and 1 to 16) detects
+a loop that repeats itself. It caps nothing. After each step's calls have run it digests the step:
+the calls' names and arguments, and their results' outcomes and texts. When the last steps are one
+step, or one cycle of up to `period` steps, made `repeats` times in a row, the loop stops
+(`looping`) with every call answered. A step whose arguments or results differ is progress, a poll
+whose answer changes included, and is never counted, however long the loop runs. `until` is asked
+first. Before it stops as `looping`, the loop asks `context.pending(conv)`: a pending steering
+message changes what the model is asked, so it starts the guard afresh and the loop goes on to
+another step (after the `max_steps` check), whose `model.chat` takes the message. A steering
+message that keeps the loop going past a reply without tool calls starts it afresh too. The digest
+costs an interpreter step per 64 bytes, charged only when a guard is given.
+
+```ratio
+type LoopGuard = { repeats?: Int, period?: Int }
+```
+
+`model.chat_as` is evaluated since slice D: its request reaches the host's `chat` with its
 rendered instructions and its schema.
 
 ## Language tasks

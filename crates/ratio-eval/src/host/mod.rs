@@ -51,6 +51,7 @@ mod guard;
 mod interface;
 mod models;
 mod tools;
+mod watch;
 
 use std::fmt;
 use std::future::Future;
@@ -70,6 +71,7 @@ pub use models::{
 };
 pub(crate) use tools::read_results as tools_read_results;
 pub use tools::{CallOutcome, MAX_TOOL_CALLS, ToolCall, ToolResult, answered_in, tool_calls_in};
+pub use watch::{LoopAction, LoopDetector, LoopSignal, LoopWatch, Resample};
 
 use crate::frame::FrameCtx;
 pub use crate::frame::Structured;
@@ -81,7 +83,7 @@ use crate::value::Value;
 /// A host asserts the version it was written for at compile time:
 ///
 /// ```
-/// const _: () = assert!(ratio_eval::host::HOST_API_VERSION == 9);
+/// const _: () = assert!(ratio_eval::host::HOST_API_VERSION == 12);
 /// ```
 ///
 /// Version 2 (stage 11b) adds [`Host::wall_clock`] and [`WallClock`], and to what an evaluation
@@ -158,7 +160,24 @@ use crate::value::Value;
 /// [`Host::supports_images`] for the selected model and accepts attachments through
 /// [`Host::generate_images`], [`Host::stream_images`], [`Host::chat_images`] and
 /// [`Host::count_image_tokens`]. The tape format is unchanged.
-pub const HOST_API_VERSION: u32 = 9;
+///
+/// Version 10 adds [`EffectCtx::compactor`], where a host reports the model calls its compactor
+/// made while it answered a call ([`CompactorMeter`]); Ratio counts them against the run's
+/// budget. `context.safe_point` is admitted for one model call, so it is refused when none is
+/// left. The tape format is unchanged: the calls are part of the recorded completion.
+///
+/// Version 11 adds an entry's section policy: the `policy` argument of `context.append_turn` and
+/// `context.append_task` ([`ContextPolicy`](crate::context_policy::ContextPolicy), with a
+/// reference assembler), sent only to a host that answers [`Host::offers_context_policy`], and
+/// the configuration setting it is read from ([`Settings::sections`](crate::frame::Settings)).
+/// An append without a policy is the request it was, so every earlier tape replays.
+///
+/// Version 12 adds the hidden-reasoning loop watch of `model.generate_watched`: the stream hook
+/// [`LoopDetector`], which a host feeds a call's reasoning deltas, the watch a request carries
+/// ([`ModelRequest::loop_watch`]), the signal a reply carries ([`ModelResponse::loop_signal`]) and
+/// the card's [`Card::reasoning_stream`](crate::frame::Card::reasoning_stream). The reasoning
+/// text does not cross the boundary. A request without a watch is the request it was.
+pub const HOST_API_VERSION: u32 = 12;
 
 /// The longest a `drain`-class tool may declare it runs once started (chapter 10, host
 /// contract): the drain fence waits for no call longer than this.
@@ -227,6 +246,43 @@ pub struct EffectCtx {
     /// budget: the host bounds the call by it (a request timeout; `run_command`'s effective
     /// timeout). `None`: unbounded by the program.
     pub deadline: Option<Instant>,
+    /// Where the host reports the model calls its compactor made while it answered this call
+    /// (`HOST_API_VERSION` 10): see [`CompactorMeter`].
+    pub compactor: CompactorMeter,
+}
+
+/// The model calls a compactor made while a host call was answered (`HOST_API_VERSION` 10).
+///
+/// A host that compacts, for `context.compact`, `context.safe_point` or implicitly before a
+/// model call, records each of the compactor's model calls here before the call's future
+/// resolves, also when the call then fails. Ratio counts them against the run's budget with
+/// the call. A call recorded after the future resolved is not counted. Streams have no
+/// conversation to compact, and their meter is not read.
+#[derive(Clone, Debug, Default)]
+pub struct CompactorMeter(Arc<std::sync::Mutex<crate::frame::Amounts>>);
+
+impl CompactorMeter {
+    /// Records one model call the compactor made, with what it used.
+    pub fn record(&self, usage: Usage) {
+        let mut total = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        total.tokens = total
+            .tokens
+            .saturating_add(usage.input_tokens)
+            .saturating_add(usage.output_tokens);
+        total.cost = total.cost.saturating_add(usage.cost);
+        total.model_calls = total.model_calls.saturating_add(1);
+    }
+
+    /// Everything recorded so far.
+    pub(crate) fn used(&self) -> crate::frame::Amounts {
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
 }
 
 /// A tool's cancellation class (chapter 06, `tools`).

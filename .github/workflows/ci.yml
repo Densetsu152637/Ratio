@@ -25,7 +25,7 @@ concurrency:
 # Windows leg has one), HOSTED the usual hosted label. CONTRIBUTING.md has the job table.
 
 jobs:
-  # Select full CI, the release-train node lane, or ordinary CI with the existing
+  # Select full CI, the release-branch (quick) lane, or ordinary CI with the existing
   # documentation and affected-package fast paths. Docs, license and workflows always run.
   changes:
     runs-on: ubuntu-latest
@@ -36,9 +36,11 @@ jobs:
       pull-requests: read
     outputs:
       scope: ${{ steps.classify.outputs.scope }}
+      windows: ${{ steps.classify.outputs.windows }}
       fast_path: ${{ steps.classify.outputs.scope == 'existing' && ((steps.decide.outputs.docs_only == 'true' && steps.decide.outputs.base_green == 'true') || steps.affected.outputs.rust_affected == 'false') }}
       # What a pull request affects (scripts/ci/affected.py); everything else runs everything.
-      # Full and quick lanes do not use affected-package outputs.
+      # The quick and existing lanes test the affected packages; the full lane does not use these.
+      rust_affected: ${{ steps.affected.outputs.rust_affected }}
       rust_packages: ${{ steps.affected.outputs.rust_packages }}
       rust_syntax_conformance: ${{ steps.affected.outputs.rust_syntax_conformance }}
       rust_lint_conformance: ${{ steps.affected.outputs.rust_lint_conformance }}
@@ -67,9 +69,15 @@ jobs:
           else
             scope="$(python3 "$script")"
           fi
-          case "$scope" in quick | existing | full) ;; *) exit 1 ;; esac
+          windows=false
+          case "$scope" in
+            quick-windows) scope=quick windows=true ;;
+            quick | existing | full) ;;
+            *) exit 1 ;;
+          esac
+          echo "windows=$windows" >> "$GITHUB_OUTPUT"
           echo "scope=$scope" >> "$GITHUB_OUTPUT"
-          echo "CI scope: $scope" >> "$GITHUB_STEP_SUMMARY"
+          echo "CI scope: $scope (Windows: $windows)" >> "$GITHUB_STEP_SUMMARY"
       # The decision script's own tests, as changed by this pull request. A failure fails this
       # job, which runs the full CI and fails the CI gate.
       - name: Test the decision script
@@ -108,7 +116,7 @@ jobs:
       # Which Rust packages a pull request changes, with their dependents. Pushes, merge groups and
       # any doubt run everything.
       - id: affected
-        if: ${{ steps.classify.outputs.scope == 'existing' }}
+        if: ${{ steps.classify.outputs.scope != 'full' }}
         env:
           EVENT_NAME: ${{ github.event_name }}
           DIFF_BASE: ${{ github.event.pull_request.base.sha }}
@@ -128,7 +136,9 @@ jobs:
             python3 scripts/ci/affected.py
           fi
 
-  # Ordinary release-train nodes run the cheap Rust checks once on hosted Linux.
+  # Pull requests into a release branch: clippy and the tests of the changed packages and their
+  # dependents on hosted Linux (RATIO_RUST_PACKAGES empty means all of them), or format and clippy
+  # only when no Rust is affected. The `rust` job's Linux cache is reused.
   quick:
     needs: changes
     if: ${{ needs.changes.outputs.scope == 'quick' }}
@@ -143,8 +153,67 @@ jobs:
           toolchain: 1.99.1
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: rust
       - uses: ./.github/actions/sccache
-      - run: bash scripts/check-rust.sh --quick
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        continue-on-error: true
+        with:
+          tool: cargo-nextest@0.9.152
+      - env:
+          RATIO_RUST_PACKAGES: ${{ needs.changes.outputs.rust_packages }}
+          RATIO_RUST_EVAL: ${{ needs.changes.outputs.rust_eval }}
+          RATIO_RUST_CLI: ${{ needs.changes.outputs.rust_cli }}
+          RUST_AFFECTED: ${{ needs.changes.outputs.rust_affected }}
+        run: |
+          if [ "$RUST_AFFECTED" = false ]; then
+            bash scripts/check-rust.sh --quick
+          else
+            bash scripts/check-rust.sh
+          fi
+      # The tests behind `r6-token-pilot`, which no other step of this lane builds. An empty
+      # package list means the whole workspace is affected.
+      - name: R6 token pilot
+        if: >-
+          needs.changes.outputs.rust_affected != 'false' &&
+          (needs.changes.outputs.rust_packages == '' ||
+          contains(format(' {0} ', needs.changes.outputs.rust_packages), ' ratio-check ') ||
+          contains(format(' {0} ', needs.changes.outputs.rust_packages), ' ratio-ir ') ||
+          contains(format(' {0} ', needs.changes.outputs.rust_packages), ' ratio-eval '))
+        run: |
+          cargo test --locked -p ratio-check --features r6-token-pilot --test obligations checked_token_
+          cargo test --locked -p ratio-check --features r6-token-pilot --test signatures --test attributes
+          cargo test --locked -p ratio-eval --features r6-token-pilot --lib checked_token_tests
+
+  # The same checks on Windows, only when platform code changed (scripts/ci/train-scope.py).
+  quick-windows:
+    name: quick (windows)
+    needs: changes
+    if: ${{ needs.changes.outputs.scope == 'quick' && needs.changes.outputs.windows == 'true' }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: 1.99.1
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: rust
+      - uses: ./.github/actions/sccache
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        continue-on-error: true
+        with:
+          tool: cargo-nextest@0.9.152
+      - shell: bash
+        env:
+          RATIO_RUST_PACKAGES: ${{ needs.changes.outputs.rust_packages }}
+          RATIO_RUST_EVAL: ${{ needs.changes.outputs.rust_eval }}
+          RATIO_RUST_CLI: ${{ needs.changes.outputs.rust_cli }}
+        run: bash scripts/check-rust.sh
 
   # fmt, clippy -D warnings and every test, on the three platforms Imperium ships for. On a pull
   # request, clippy and the tests cover the affected packages only (RATIO_RUST_PACKAGES).
@@ -174,6 +243,8 @@ jobs:
           toolchain: 1.99.1
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: rust
       - uses: ./.github/actions/sccache
       # cargo-nextest runs the tests in parallel across test binaries (.config/nextest.toml);
       # check-rust.sh falls back to `cargo test` without it and runs the doctests with `cargo test --doc`.
@@ -336,7 +407,7 @@ jobs:
           bash scripts/ci/test-stable-markers.sh
           python3 scripts/ci/check-runner-routing.py
 
-  # The required check outside experimental PRs. A quick node must pass the quick job.
+  # The required check outside experimental PRs. A quick node must pass the quick job(s).
   # Heavy jobs must pass unless the quick lane or an existing fast path explicitly lets them skip.
   #
   # A pull request into `experimental` has its own gate below (`gate-any-os`, named `CI gate
@@ -346,13 +417,15 @@ jobs:
   gate:
     name: CI gate
     if: ${{ always() && !(github.event_name == 'pull_request' && github.base_ref == 'experimental') }}
-    needs: [changes, quick, rust, conformance, msrv, docs, license, workflows]
+    needs: [changes, quick, quick-windows, rust, conformance, msrv, docs, license, workflows]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
       FAST_PATH: ${{ needs.changes.outputs.fast_path == 'true' }}
       QUICK: ${{ needs.changes.outputs.scope == 'quick' }}
       QUICK_RESULT: ${{ needs.quick.result }}
+      WINDOWS: ${{ needs.changes.outputs.windows == 'true' }}
+      WINDOWS_RESULT: ${{ needs.quick-windows.result }}
       HEAVY: rust=${{ needs.rust.result }} conformance=${{ needs.conformance.result }} msrv=${{ needs.msrv.result }}
       ALWAYS: changes=${{ needs.changes.result }} docs=${{ needs.docs.result }} license=${{ needs.license.result }} workflows=${{ needs.workflows.result }}
     steps:
@@ -361,6 +434,10 @@ jobs:
           status=0
           if [ "$QUICK" = true ] && [ "$QUICK_RESULT" != success ]; then
             echo "::error::quick: $QUICK_RESULT"
+            status=1
+          fi
+          if [ "$WINDOWS_RESULT" != success ] && { [ "$WINDOWS" = true ] || [ "$WINDOWS_RESULT" != skipped ]; }; then
+            echo "::error::quick (windows): $WINDOWS_RESULT"
             status=1
           fi
           for job in $HEAVY; do

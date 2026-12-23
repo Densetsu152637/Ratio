@@ -20,8 +20,9 @@
 //! answers fails with "no scripted reply", naming the request's `model.prompt_hash` and its
 //! first 200 characters; the failure is also kept ([`ScriptedHost::script_failures`]).
 //!
-//! The host never answers `eval.script_model` or `eval.script_tool`: those script the testing
-//! host only ([`crate::testing`]), and every other host answers them `Invalid`.
+//! The host never answers `eval.script_model`, `eval.script_tool`, `eval.script_agent` or
+//! `eval.agent_calls`: those script and read the testing host
+//! only ([`crate::testing`]), and every other host answers them `Invalid`.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
@@ -51,6 +52,24 @@ pub(crate) use checkpoint::ScriptCheckpoint;
 pub use images::{ImageCallPart, ImageModelCall};
 
 use images::{ModelMedia, scripted_input_tokens};
+
+/// The reply to a request its watch stops: the signal and a token's usage, and no scripted
+/// reply taken.
+fn stopped_for_loop(
+    req: &ModelRequest,
+    signal: Option<crate::host::LoopSignal>,
+) -> Option<ModelResponse> {
+    let watch = req.loop_watch?;
+    (watch.action == crate::host::LoopAction::Stop && signal.is_some()).then(|| ModelResponse {
+        usage: Usage {
+            output_tokens: 1,
+            ..Usage::default()
+        },
+        finish: crate::host::Finish::Cancelled,
+        loop_signal: signal,
+        ..ModelResponse::default()
+    })
+}
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -295,6 +314,8 @@ struct Record {
 type OperationHandler =
     dyn Fn(&FrameCtx, &Operation) -> Option<Result<Value, HostError>> + Send + Sync;
 
+type ToolHandler = dyn Fn(&ToolInvocation) -> Option<Result<Value, HostError>> + Send + Sync;
+
 /// A frame's effective authority at a scripted host boundary.
 #[derive(Clone, Debug)]
 pub struct ScopeObservation {
@@ -319,12 +340,16 @@ struct State {
     counts: Vec<(String, Countable)>,
     /// Every count received, admission's included.
     count_calls: usize,
+    embed_calls: usize,
     /// Chat requests received, as the host saw them.
     chats: Vec<ChatRequest>,
     /// Engine operations received whole (their rendered prompt arguments included).
     operations: Vec<Operation>,
     ops: HashMap<String, VecDeque<Result<Value, String>>>,
+    /// What the compactor used while each next call of a built-in was answered.
+    compactions: HashMap<String, VecDeque<Vec<Usage>>>,
     operation_handler: Option<Arc<OperationHandler>>,
+    tool_handler: Option<Arc<ToolHandler>>,
     /// The commitments store (R-HL/S8): what `commitments.*` is answered from when no answer
     /// is queued for it.
     commitments: crate::commitments::store::Store,
@@ -363,6 +388,8 @@ struct State {
     streamed: Vec<(usize, bool)>,
     /// Token log probabilities given with the next replies, in order.
     tokens: VecDeque<Vec<crate::host::TokenLogprob>>,
+    /// The reasoning each next watched call streams, as deltas, in order.
+    reasoning: VecDeque<Vec<String>>,
     /// The main-conversation system prompts the entry frames applied, in order, each with how
     /// it was applied (replacing the host's or appended to it).
     main_systems: Vec<MainSystem>,
@@ -404,6 +431,8 @@ pub struct ScriptedHost {
     /// Plays a host that does not offer Ratio tools (`HOST_API_VERSION` 7, R-HL/S1).
     no_ratio_tools: AtomicBool,
     no_typed_agent_reports: AtomicBool,
+    /// Plays a host that assembles no section policy (`HOST_API_VERSION` 11).
+    no_context_policy: AtomicBool,
 }
 
 /// The scripted wall clock's first reading: 2026-01-01T00:00:00Z.
@@ -426,6 +455,11 @@ impl ScriptedHost {
     /// Refuses programs that use typed subagent reports.
     pub fn refuse_typed_agent_reports(&self) {
         self.no_typed_agent_reports.store(true, Ordering::SeqCst);
+    }
+
+    /// Refuses an append that carries a section policy.
+    pub fn refuse_context_policy(&self) {
+        self.no_context_policy.store(true, Ordering::SeqCst);
     }
 
     #[must_use]
@@ -457,6 +491,7 @@ impl ScriptedHost {
             wall: std::sync::atomic::AtomicI64::new(WALL_START),
             no_ratio_tools: AtomicBool::new(false),
             no_typed_agent_reports: AtomicBool::new(false),
+            no_context_policy: AtomicBool::new(false),
         }
     }
 
@@ -656,6 +691,48 @@ impl ScriptedHost {
         self
     }
 
+    /// The reasoning the next watched call (`ModelRequest::loop_watch`) with none queued yet
+    /// streams. The host feeds it to a [`LoopDetector`](crate::host::LoopDetector): on a loop
+    /// under [`LoopAction::Stop`](crate::host::LoopAction::Stop) the call takes no scripted
+    /// reply; otherwise it is answered as scripted, with the signal.
+    pub fn reasoning(&self, deltas: &[&str]) -> &Self {
+        lock(&self.st)
+            .reasoning
+            .push_back(deltas.iter().map(|d| (*d).to_owned()).collect());
+        self
+    }
+
+    /// What the watch finds in the next queued reasoning. The text goes no further.
+    fn watched_signal(&self, req: &ModelRequest) -> Option<crate::host::LoopSignal> {
+        req.loop_watch?;
+        let deltas = lock(&self.st).reasoning.pop_front()?;
+        let mut detector = crate::host::LoopDetector::new();
+        deltas.iter().find_map(|d| detector.push(d))
+    }
+
+    /// Reports the compactor's model calls while the next call of `builtin` that has none queued
+    /// yet is answered, as a host that compacts does through
+    /// [`EffectCtx::compactor`](crate::host::EffectCtx::compactor). Answered operations,
+    /// generations and chats report them; streams do not.
+    pub fn compacts(&self, builtin: &str, calls: &[Usage]) -> &Self {
+        lock(&self.st)
+            .compactions
+            .entry(builtin.to_owned())
+            .or_default()
+            .push_back(calls.to_vec());
+        self
+    }
+
+    fn report_compaction(&self, builtin: &str, cx: &EffectCtx) {
+        let queued = lock(&self.st)
+            .compactions
+            .get_mut(builtin)
+            .and_then(VecDeque::pop_front);
+        for usage in queued.into_iter().flatten() {
+            cx.compactor.record(usage);
+        }
+    }
+
     /// Set a live fallback for operations without a queued or built-in scripted answer.
     /// The handler runs outside the scripted host's state lock.
     /// Replacing it also releases the previous handler outside the lock.
@@ -668,6 +745,21 @@ impl ScriptedHost {
     ) -> &Self {
         let handler: Arc<OperationHandler> = Arc::new(handler);
         let previous = lock(&self.st).operation_handler.replace(handler);
+        drop(previous);
+        self
+    }
+
+    /// Answers a call of a scripted tool from the call itself, so that a `dispatch` or
+    /// `dispatch_all` can answer with results for the calls it carries. It is asked after the
+    /// host's scope and secrecy checks, only for a tool registered with
+    /// [`ScriptedHost::tool`]; `None` keeps that tool's behaviour. It runs outside the
+    /// scripted host's state lock.
+    pub fn tool_handler(
+        &self,
+        handler: impl Fn(&ToolInvocation) -> Option<Result<Value, HostError>> + Send + Sync + 'static,
+    ) -> &Self {
+        let handler: Arc<ToolHandler> = Arc::new(handler);
+        let previous = lock(&self.st).tool_handler.replace(handler);
         drop(previous);
         self
     }
@@ -835,6 +927,12 @@ impl ScriptedHost {
     #[must_use]
     pub fn counts(&self) -> Vec<(String, Countable)> {
         lock(&self.st).counts.clone()
+    }
+
+    /// How many embedding requests the host received.
+    #[must_use]
+    pub fn embed_calls(&self) -> usize {
+        lock(&self.st).embed_calls
     }
 
     /// How many counts the host was asked for, admission's included.
@@ -1185,9 +1283,15 @@ impl ScriptedHost {
             .and_then(|(_, v)| v.as_text())
             .unwrap_or_default()
             .to_owned();
-        let r = Arc::clone(&self)
-            .dispatch(&key, &tool, &first, spec, &cx)
-            .await;
+        let handler = lock(&self.st).tool_handler.clone();
+        let r = match handler.and_then(|handler| handler(&call)) {
+            Some(answer) => answer,
+            None => {
+                Arc::clone(&self)
+                    .dispatch(&key, &tool, &first, spec, &cx)
+                    .await
+            }
+        };
         self.in_flight.fetch_sub(1, Ordering::SeqCst);
         if let Some(s) = lock(&self.st).seen.get_mut(index) {
             s.finished = Some(Instant::now());
@@ -1567,6 +1671,7 @@ impl ScriptedHost {
         {
             return Box::pin(async move { Err(error) });
         }
+        self.report_compaction(&req.builtin, &cx);
         // What the backend enforces of a schema (slice D): its card says. A request that requires
         // it on a model that enforces none is refused before it is sent, as the contract says.
         let structured = self
@@ -1606,6 +1711,10 @@ impl ScriptedHost {
             }
             if media == ModelMedia::Images {
                 lock(&self.st).record_model_call(req.clone(), media);
+            }
+            let signal = self.watched_signal(&req);
+            if let Some(stopped) = stopped_for_loop(&req, signal) {
+                return Ok(stopped);
             }
             let r = self.take_reply(&req, &cx.key);
             let cancelled = Either(
@@ -1650,6 +1759,7 @@ impl ScriptedHost {
                 finish: r.finish,
                 constrained,
                 tool_calls: r.tool_calls,
+                loop_signal: signal,
             })
         })
     }
@@ -1687,6 +1797,7 @@ impl ScriptedHost {
             raw: false,
             secret: req.secret,
             thinking_cap: req.thinking_cap,
+            loop_watch: None,
         };
         // A chat's reply is the model's whole reply, tool calls included: answered here, not
         // through the guard's single-request rule.
@@ -1742,6 +1853,7 @@ impl Host for ScriptedHost {
         texts: Vec<Labelled<String>>,
         _: Option<ModelRef>,
     ) -> HostFuture<Result<Vec<Vec<f32>>, HostError>> {
+        lock(&self.st).embed_calls += 1;
         #[allow(clippy::cast_precision_loss, reason = "a scripted embedding")]
         let v = texts.iter().map(|t| vec![t.value.len() as f32]).collect();
         Box::pin(async move { Ok(v) })
@@ -1822,6 +1934,10 @@ impl Host for ScriptedHost {
 
     fn offers_typed_agent_reports(&self) -> bool {
         !self.no_typed_agent_reports.load(Ordering::SeqCst)
+    }
+
+    fn offers_context_policy(&self) -> bool {
+        !self.no_context_policy.load(Ordering::SeqCst)
     }
 
     fn offers_ratio_tools(&self) -> bool {
@@ -2013,9 +2129,10 @@ impl Host for ScriptedHost {
     fn operate(
         self: Arc<Self>,
         frame: FrameCtx,
-        _: EffectCtx,
+        cx: EffectCtx,
         op: Operation,
     ) -> HostFuture<Result<Value, HostError>> {
+        self.report_compaction(&op.builtin, &cx);
         Box::pin(std::future::ready(self.operation_answer(&frame, &op)))
     }
 

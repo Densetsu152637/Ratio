@@ -12,10 +12,12 @@ use super::{
 use crate::builtins::{HostStep, Resume, Task, TaskStep};
 use crate::commitments::refinement::{BEGIN, COMMIT};
 use crate::error::{Kind, RtError, raise};
+use crate::host::LoopAction;
 use crate::json::QuoteMode;
 use crate::labels::Labels;
 use crate::machine::Cx;
 use crate::ops::steps_for;
+use crate::prompt::render::Renderer;
 use crate::value::Value;
 
 /// A reply's JSON, its type and the quote strings met in it.
@@ -103,6 +105,8 @@ pub(crate) struct ModelTask {
     model: Option<Value>,
     /// The last structured reply's text.
     last_text: Option<Value>,
+    /// `lower: two_call`: the typed request, while its draft is being written.
+    typed: Option<Req>,
     /// `opts.decoding`.
     decoding: Decoding,
     /// Whether the over-bound warning was made.
@@ -111,6 +115,8 @@ pub(crate) struct ModelTask {
     sent: (bool, bool),
     /// The mechanism of the last answer.
     mechanism: Option<crate::host::Mechanism>,
+    /// The first loop signal of any answer (watched requests).
+    signal: Option<crate::host::LoopSignal>,
     /// The quotes of the reply, when the result type holds any.
     quotes: Option<QuoteRun>,
 }
@@ -137,10 +143,12 @@ impl ModelTask {
             totals: Totals::default(),
             model: None,
             last_text: None,
+            typed: None,
             decoding,
             warned: false,
             sent: (false, false),
             mechanism: None,
+            signal: None,
             quotes,
         }
     }
@@ -232,7 +240,9 @@ impl ModelTask {
                         return self.next(Next::Warn(msg, Box::new(Next::Ask(req))));
                     }
                 }
-                self.repaired = 0;
+                if !self.job.shares_repairs() {
+                    self.repaired = 0;
+                }
                 self.ask(req)
             }
             Next::Host(step) => self.refinement_host(step),
@@ -267,7 +277,15 @@ impl ModelTask {
         }
     }
 
-    fn ask(&mut self, req: Req) -> Result<TaskStep, RtError> {
+    fn ask(&mut self, mut req: Req) -> Result<TaskStep, RtError> {
+        // `two_call`: the free call goes first, and `req` waits for its draft.
+        if let Some(d) = req.draft.take() {
+            let mut free = Req::text((d.rendered, d.work));
+            free.max_tokens = Some(d.tokens);
+            free.temperature = req.temperature;
+            self.typed = Some(req);
+            req = free;
+        }
         if let Out::Locked { schema, .. } = &req.out
             && (schema.is_empty() || over_bound(schema) || !self.is_refinement())
         {
@@ -305,6 +323,27 @@ impl ModelTask {
         Ok(TaskStep::Charge(steps))
     }
 
+    /// `lower: two_call`: the draft is in, and the typed request is asked with it as a
+    /// `data` section, never as instruction text.
+    fn constrain(&mut self, mut req: Req, draft: &Value) -> Result<TaskStep, RtError> {
+        if draft.as_text().is_none() {
+            return Err(util::invalid(
+                &self.c,
+                "the draft reply has no text",
+                self.labels,
+            ));
+        }
+        let mut r = Renderer::from_rendered(&self.c.p, req.rendered);
+        r.data_value("draft", draft)
+            .map_err(|e| util::render_error(&self.c, e, self.labels))?;
+        let (rendered, work) = r
+            .finish()
+            .map_err(|e| util::render_error(&self.c, e, self.labels))?;
+        req.rendered = rendered;
+        req.work = req.work.saturating_add(work);
+        self.ask(req)
+    }
+
     fn send(&mut self, cx: &mut Cx<'_>, req: Req) -> Result<TaskStep, RtError> {
         let charge = cx
             .heap
@@ -335,6 +374,8 @@ impl ModelTask {
             refinement_digest,
             attempt: self.attempt,
             temperature: req.temperature,
+            loop_watch: req.watch,
+            max_tokens: req.max_tokens,
             logprobs: refinement_digest.is_none()
                 && (req.logprobs || matches!(req.out, Out::Tokens)),
             raw: req.raw,
@@ -378,6 +419,21 @@ impl ModelTask {
 
     fn answered(&mut self, cx: &mut Cx<'_>, req: Req, answer: &Value) -> Result<TaskStep, RtError> {
         self.labels |= answer.quick();
+        let signal = req
+            .watch
+            .and_then(|_| crate::host::bridge::answer_signal(answer));
+        // The first loop found stays: a repair or a retry does not lose it.
+        self.signal = self.signal.or(signal);
+        // A request stopped for a loop has no reply to decode, and enforced no schema.
+        let stopped = req.watch.is_some_and(|w| w.action == LoopAction::Stop);
+        if stopped && signal.is_some() {
+            if req.rated {
+                self.add_usage(answer);
+            }
+            let reply = self.reply(Value::unit(), Value::unit(), None, None);
+            let next = self.job.reply(cx, &self.c, reply)?;
+            return self.next(next);
+        }
         self.mechanism = self.claimed_mechanism(answer)?;
         if req.rated {
             self.add_usage(answer);
@@ -389,6 +445,10 @@ impl ModelTask {
             }
             .with_labels(self.labels)
         };
+        if let Some(typed) = self.typed.take() {
+            let draft = text();
+            return self.constrain(typed, &draft);
+        }
         match &req.out {
             Out::Locked { .. } => {
                 let text = answer
@@ -480,6 +540,7 @@ impl ModelTask {
             mechanism: self.mechanism,
             calls: self.made,
             quotes: self.quotes.as_ref().map(|q| q.stats),
+            signal: self.signal,
         }
     }
 
@@ -521,36 +582,52 @@ impl ModelTask {
                     // without them, so a reply is never repaired for a quote a schema failure
                     // hides.
                     Decode::At(ty) if self.quotes.is_some() => {
-                        match crate::json::decode_quoted(
-                            cx.p,
-                            cx.heap,
-                            &j,
-                            ty,
-                            QuoteMode::Shape(Vec::new()),
-                        ) {
-                            Ok((Ok(v), mode)) => {
-                                let strings = match mode {
-                                    QuoteMode::Shape(list) => list,
-                                    _ => Vec::new(),
-                                };
-                                quoted = Some((j, ty, strings));
-                                Ok(v)
-                            }
-                            Ok((Err(v), _)) => Err(v),
-                            Err(f) => return Err(util::fault(&self.c, f, self.labels)),
-                        }
+                        self.shape(cx, j, ty, &mut quoted)?
                     }
                     Decode::At(ty) => match crate::json::decode(cx.p, cx.heap, &j, ty) {
                         Ok(Ok(v)) => Ok(v),
                         Ok(Err(v)) => Err(v),
                         Err(f) => return Err(util::fault(&self.c, f, self.labels)),
                     },
-                    Decode::Custom => self.job.decode_checked(cx, &self.c, &j)?,
+                    Decode::Custom => {
+                        let part = if self.quotes.is_some() {
+                            self.job.quoted_part(cx, &j)
+                        } else {
+                            None
+                        };
+                        match part {
+                            Some(Ok((part, ty))) => self.shape(cx, part, ty, &mut quoted)?,
+                            Some(Err(v)) => Err(v),
+                            None => self.job.decode_checked(cx, &self.c, &j)?,
+                        }
+                    }
                 }
             }
             Err(e) => Err(vec![e]),
         };
         Ok((decoded, quoted, span))
+    }
+
+    /// Decodes `j` at `ty` with its quotes not yet checked, keeping them in `quoted`.
+    fn shape(
+        &self,
+        cx: &mut Cx<'_>,
+        j: Value,
+        ty: u32,
+        quoted: &mut Option<Quoted>,
+    ) -> Result<Result<Value, Vec<String>>, RtError> {
+        match crate::json::decode_quoted(cx.p, cx.heap, &j, ty, QuoteMode::Shape(Vec::new())) {
+            Ok((Ok(v), mode)) => {
+                let strings = match mode {
+                    QuoteMode::Shape(list) => list,
+                    _ => Vec::new(),
+                };
+                *quoted = Some((j, ty, strings));
+                Ok(Ok(v))
+            }
+            Ok((Err(v), _)) => Ok(Err(v)),
+            Err(f) => Err(util::fault(&self.c, f, self.labels)),
+        }
     }
 
     fn parsed(

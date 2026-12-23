@@ -295,6 +295,36 @@ impl Checker<'_> {
         self.table(b.module).res.insert(Key::from(span), res);
     }
 
+    /// `C0072`: the testing host's scripting built-ins are named only in `test` blocks, so
+    /// package code cannot script its own answers or observe that it is under test.
+    pub(crate) fn test_only_use(&mut self, b: &Body, r: ItemRef, span: Span) {
+        let Origin::Std(s) = r.origin else {
+            return;
+        };
+        if b.test || self.std[s].name != "eval" {
+            return;
+        }
+        let item = self.item(r);
+        let Some(name) = item_name(&item.kind).map(|i| i.name.clone()) else {
+            return;
+        };
+        if matches!(
+            name.as_str(),
+            "script_model" | "script_tool" | "script_agent" | "agent_calls"
+        ) {
+            self.report(
+                b.origin(),
+                Code::TestOnly,
+                span,
+                format!(
+                    "`eval.{name}` is test code only: call it inside a `test` block. A helper \
+                     returns the replies or takes the calls as a parameter, and the `test` block \
+                     makes this call"
+                ),
+            );
+        }
+    }
+
     /// The value an item denotes when named.
     fn item_value(
         &mut self,
@@ -433,6 +463,19 @@ impl Checker<'_> {
             return TypeId::ERROR;
         }
         self.dialect_use(origin, r, span);
+        if let Origin::Std(s) = r.origin
+            && (self.std[s].name, name) == ("model", "generate_watched")
+        {
+            self.report(
+                origin,
+                Code::LoopNudge,
+                span,
+                "`model.generate_watched` must be called directly, not used as a value: its \
+                 `nudge` is read where it is written"
+                    .to_owned(),
+            );
+            return TypeId::ERROR;
+        }
         if let Some(why) = sig.traits.value_refusal(!sig.type_params.is_empty()) {
             // Every rule a built-in's attributes impose must hold for a value too;
             // these are enforced only where it is called, so it may only be called.
@@ -447,6 +490,7 @@ impl Checker<'_> {
             );
             return TypeId::ERROR;
         }
+        self.test_only_use(b, r, span);
         self.res(b, span, Res::Item(r));
         self.dialect_import(origin, r, sig.ret, span);
         self.log_use(b, r, &sig, span, "referring to");
@@ -502,7 +546,8 @@ impl Checker<'_> {
                 .map(|(p, t)| (self.types.param_def(*p).name.clone(), *t))
                 .collect();
             let module = self.std[s].name;
-            self.quote_call_rules(b, module, name, &named, span);
+            // A built-in named as a value writes no arguments to read, so it stays refused.
+            self.quote_call_rules(b, module, name, &named, true, span);
             self.verified_call_rules(b, module, name, &named, span);
             self.computed_call_rules(b, module, name, &named, span);
         }

@@ -7,7 +7,7 @@ module has its own page.
 
 | Module | Page | What it covers | Built-ins |
 | --- | --- | --- | --- |
-| `model` | [model.md](model.md) | Generation, chat, structured output, classification, extraction, judging, ranking, embeddings, tokens, routing | 37 |
+| `model` | [model.md](model.md) | Generation, chat, structured output, classification, extraction, judging, ranking, embeddings, tokens, routing | 38 |
 | `think` | [think.md](think.md) | Reasoning methods: steps, plans, critique, revision, verification, voting, debate, search, confidence, clarification, answering from passages, formal objects, knowledge-gap probes | 34 |
 | `tools` | [tools.md](tools.md) | One built-in per Imperium tool, plus dispatch of model-chosen calls | 50 |
 | `agents` | [agents.md](agents.md) | Subagents, knowledge agents, named agents and typed reports | 25 |
@@ -18,9 +18,9 @@ module has its own page.
 | `state` | [session.md](session.md#state-package-state) | The package's declared state | 4 |
 | `data` | [data.md](data.md) | Text, regex, JSON, lists, maps, math, random, time, hashing, diff, templates, vectors, paths, URLs, codecs, `Result` and option combinators, formal objects (18 submodules) | 240 |
 | `control` | [control.md](control.md) | Retry, timeouts, races, fan-out, rate limits, caches, assertions, errors, budgets, logging, tracing | 30 |
-| `eval` | [eval.md](eval.md) | Tests, metrics, fixtures, the record and replay seam | 14 |
+| `eval` | [eval.md](eval.md) | Tests, metrics, fixtures, the record and replay seam | 16 |
 | `meta` | [meta.md](meta.md) | Introspection, harness loading, candidate proposals, and authorized evaluations | 27 |
-| **Total** | | | **534** |
+| **Total** | | | **537** |
 
 The [`std:workflow` package](workflow.md) composes these built-ins for settled branches,
 per-item pipelines, bounded rounds and progress events. Import it by package name.
@@ -85,8 +85,10 @@ type Attachment = { name: Untrusted<Str>, kind: Str, text?: Untrusted<Str>, imag
 // `image` is present only for accepted PNG/JPEG attachments (4 MiB, 4,096 px/side, 8,388,608 pixels max); always untrusted.
 type Reply = { text: Untrusted<Str>, status: ReplyStatus }
 enum ReplyStatus { done, step_limit, question, stopped }
-type TaskInput = { brief: Brief, title: Untrusted<Str>, access: Access, profile?: AgentProfile, follow_up: Bool }
-type Report = { text: Untrusted<Str>, ok: Bool, question?: Untrusted<Str> }
+type TaskInput = { brief: Brief, title: Untrusted<Str>, access: Access, profile?: AgentProfile, follow_up: Bool,
+                   keys?: [KeyTarget] }                            // the commitment keys the dispatcher named
+type Report = { text: Untrusted<Str>, ok: Bool, question?: Untrusted<Str>,
+                unfinished?: Bool }                                // stopped at a step cap with work left
 type Question = { question: Str, options: [Str], recommended: Str, secret?: Bool }
                                             // session.ask; an absent `secret` is false
 enum Access { read, write }
@@ -193,7 +195,10 @@ type HarnessConfig = { model?: ModelRef, effort?: Effort, thinking?: Thinking, s
                        tools?: ToolSet, permissions?: PermissionRequest, budget?: Budget,
                        limits?: Limits, context?: ContextMode, sees?: Sees, system?: TrustedPrompt,
                        system_append?: TrustedPrompt, title?: Str, attended?: Bool,
-                       commitments?: CommitmentView }
+                       commitments?: CommitmentView, sections?: ContextPolicy }
+enum ContextPart { manifest, memories, commitments, pins, turn }   // a section policy (chapter 04)
+type ContextPolicy = { parts: [ContextPart], order?: [ContextPart], memories?: Int,
+                       commitments?: [KeyTarget] }
 
 // Tools
 // ToolName: a tool's name, checked against the universe; ToolSet: a set of names and patterns
@@ -247,6 +252,15 @@ type ScriptedReply = {                                             // eval.scrip
 }
 type ScriptedUsage = { input: Int, output: Int, cost?: Money }
 type ScriptedToolReply = { when?: Json, ok: Bool, text: Str, denied?: DeniedBy }   // eval.script_tool
+type ScriptedAgentReply = {                                        // eval.script_agent
+  label?: Str,                  // matches the call's `SpawnOpts.title`
+  json?: Json, reports?: [Json], refused?: DeniedBy, error?: ErrorKind, unfinished?: Bool,
+}                               // exactly one ending besides `label`
+type AgentCall = {                                                 // eval.agent_calls
+  order: Int, group?: Str, label?: Str, brief?: Str, brief_digest: Str, package?: Str,
+  agent?: Str, model?: ModelRef, tier?: Tier, access?: Access, tags: [Str], schema: Json,
+  repairs: Int, attempts: Int, feedback: [Str],
+}
 type RunRecord = {                                                 // a suite scorer's run
   reply: Untrusted<Str>, ok: Bool, error?: ErrorKind,
   scores: Map<Str, Float>, expectations: Map<Str, Bool>, labels: Map<Str, Str>,

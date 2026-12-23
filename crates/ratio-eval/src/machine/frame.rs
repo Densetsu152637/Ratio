@@ -54,6 +54,7 @@ impl Machine {
                 &s.sampling,
                 &s.system,
                 &s.system_append,
+                &s.sections,
                 &s.title,
             ]
             .into_iter()
@@ -266,6 +267,20 @@ impl Machine {
         let entry_main =
             kind == FrameKind::Entry && top.scope.context == crate::frame::Context::Main;
         let s = &top.settings;
+        // The checker refuses these first (`C0070`); this holds whatever reaches here. A block
+        // inherits the policy of the entry it is written in.
+        if kind != FrameKind::Block
+            && let Some(sections) = &s.sections
+        {
+            if !entry_main {
+                return Err((
+                    Kind::Invalid,
+                    "a section policy is only for an entry's own frame with `context: main`"
+                        .to_owned(),
+                ));
+            }
+            crate::context_policy::read(&self.p, sections).map_err(|m| (Kind::Invalid, m))?;
+        }
         // An authored frame that is not a `@task` entry never touches the main system prompt
         // (stage 21; `FrameStack::open` already refuses it `context: main`, so this holds
         // whatever reaches here).
@@ -380,6 +395,13 @@ impl Machine {
         let Some(config) = self.config(Some(cfg), n.loc) else {
             return;
         };
+        if config.1.sections.is_some() {
+            return self.invalid(
+                "a section policy is an entry's own, not a `with` block's",
+                cfg.labels(),
+                n.loc,
+            );
+        }
         let hash = p
             .hashes
             .get(n.loc.module as usize)

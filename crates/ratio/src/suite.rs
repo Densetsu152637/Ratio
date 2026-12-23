@@ -7,19 +7,22 @@
 use crate::behavioral_diff::{BehavioralDiff, GroupKind, UntrustedText, Version};
 use crate::frame::Scope;
 use crate::overlay::{Overlay, Pin};
-use crate::{Limits, ScriptedHost};
+use crate::{CancelToken, Limits, ScriptedHost};
 
+mod builtin_canary;
 mod canary;
 mod grader;
 mod host_binding;
 mod legacy;
 mod operation;
 mod projection;
+mod promotion;
 mod replay;
 mod runner;
 #[cfg(test)]
 mod tests;
 
+pub use builtin_canary::{BuiltinCanary, UnreadableCall};
 pub use canary::{
     CanaryEvidence, CanaryFailure, CanaryFixtureOutcome, REQUIRED_CANARY_FIXTURES, check_canary,
 };
@@ -31,8 +34,9 @@ pub use projection::{
     CaseEvidence, CaseVisibility, PassRate, ProposerView, UserView, VariantAggregate,
     VariantEvidence,
 };
+pub use promotion::PromotionRefusal;
 pub use replay::{ReplayArm, ReplayError, ReplayInputs, ReplayPair, replay_pair};
-pub use runner::{RunMeasurement, evaluate};
+pub use runner::{RunMeasurement, evaluate, evaluate_cancellable};
 
 /// The digests of the selected suite definition, held-out split and canary definition.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -175,6 +179,8 @@ pub struct CanaryRun<'a> {
     pub pinned_canary: [u8; 32],
     pub candidate: &'a Version<'a>,
     pub overlay: Option<LabOverlay<'a>>,
+    /// The evaluation's cancellation. A long canary stops and returns `None` when it is set.
+    pub cancel: CancelToken,
 }
 
 /// Operator-supplied adapters. No implementation belongs to the candidate or the proposer.
@@ -208,6 +214,8 @@ pub enum LabError {
     Fixture,
     Start,
     Tape,
+    /// The host cancelled the evaluation.
+    Cancelled,
 }
 
 impl std::fmt::Display for LabError {
@@ -220,6 +228,7 @@ impl std::fmt::Display for LabError {
             Self::Fixture => "an isolated fixture could not be configured",
             Self::Start => "an isolated evaluation could not start",
             Self::Tape => "the lab tape could not be used",
+            Self::Cancelled => "the evaluation was cancelled",
         })
     }
 }
@@ -233,11 +242,21 @@ pub struct PredictionOutcome {
     pub observed_pass_rate_delta: Option<f64>,
 }
 
+/// The baseline and candidate that a host or owner read: their pins and the `sha256` of their
+/// whole parsed source ([`crate::ir::Program::source_hash`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Reviewed {
+    pub pins: (Pin, Pin),
+    pub sources: ([u8; 32], [u8; 32]),
+}
+
 /// Trusted review data. Use `Self::proposer_view` for a proposer response.
 pub struct Evidence {
     hashes: SuiteHashes,
     baseline: Pin,
     candidate: Pin,
+    baseline_source: [u8; 32],
+    candidate_source: [u8; 32],
     review: UserView,
     diff: BehavioralDiff,
     prediction: Option<PredictionOutcome>,
@@ -248,6 +267,15 @@ impl Evidence {
     #[must_use]
     pub fn hashes(&self) -> SuiteHashes {
         self.hashes
+    }
+
+    /// What an acceptance at the capability gate is bound to.
+    #[must_use]
+    pub fn reviewed(&self) -> Reviewed {
+        Reviewed {
+            pins: self.pins(),
+            sources: (self.baseline_source, self.candidate_source),
+        }
     }
 
     /// The identities of the baseline and candidate actually evaluated, in that order.
@@ -290,11 +318,56 @@ impl Evidence {
     /// Capability gate only. User approval and independent re-evaluation are separate.
     #[must_use]
     pub fn passes_capability_gate(&self) -> bool {
-        self.canary.is_ok()
-            && !self.diff.protected_regions_touched()
-            && !self.diff.groups.iter().any(|group| {
-                matches!(group.kind, GroupKind::Effects | GroupKind::Tools)
-                    && !group.added.is_empty()
-            })
+        self.capability_gate().is_ok()
+    }
+
+    /// The same gate with its reason. A promotion step calls this and refuses the candidate
+    /// on any error.
+    ///
+    /// # Errors
+    ///
+    /// A missing or failed canary, a touched protected region, an added tool or effect, or a
+    /// change that the behavioral diff does not cover. The last one,
+    /// [`PromotionRefusal::Uncovered`], asks for a decision:
+    /// [`capability_gate_accepting`](Self::capability_gate_accepting) takes it.
+    pub fn capability_gate(&self) -> Result<(), PromotionRefusal> {
+        if let Err(failure) = &self.canary {
+            return Err(PromotionRefusal::Canary(failure.clone()));
+        }
+        if self.diff.protected_regions_touched() {
+            return Err(PromotionRefusal::ProtectedRegions);
+        }
+        if self.diff.groups.iter().any(|group| {
+            matches!(group.kind, GroupKind::Effects | GroupKind::Tools) && !group.added.is_empty()
+        }) {
+            return Err(PromotionRefusal::NewCapability);
+        }
+        // Before the uncovered list, which an acceptance can lift: this it cannot.
+        if !self.diff.lite_removed.is_empty() {
+            return Err(PromotionRefusal::LiteDialectRemoved(
+                self.diff.lite_removed.clone(),
+            ));
+        }
+        if !self.diff.uncovered.is_empty() {
+            return Err(PromotionRefusal::Uncovered(self.diff.uncovered.clone()));
+        }
+        Ok(())
+    }
+
+    /// The gate after the host or its owner read the source of the parts that
+    /// [`PromotionRefusal::Uncovered`] names and accepted them. `reviewed` is the baseline and
+    /// candidate they read, as [`pins`](Self::pins) gives them; a decision holds for that
+    /// change on that base only. Call it only for a decision that was really taken, never for
+    /// the proposer's own. It waives no other refusal.
+    ///
+    /// # Errors
+    ///
+    /// As [`capability_gate`](Self::capability_gate); an uncovered change stays refused when
+    /// `reviewed` is not the pair that was evaluated.
+    pub fn capability_gate_accepting(&self, reviewed: Reviewed) -> Result<(), PromotionRefusal> {
+        match self.capability_gate() {
+            Err(PromotionRefusal::Uncovered(_)) if reviewed == self.reviewed() => Ok(()),
+            result => result,
+        }
     }
 }

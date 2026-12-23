@@ -107,10 +107,12 @@ impl TestingHost {
                 }
             }
             "eval.golden" => Ok(Value::bool(true)),
-            "eval.script_model" | "eval.script_tool" => Err(invalid(format!(
-                "`{}` is available only in `test` blocks",
-                op.builtin
-            ))),
+            "eval.script_model" | "eval.script_tool" | "eval.script_agent" | "eval.agent_calls" => {
+                Err(invalid(format!(
+                    "`{}` is available only in `test` blocks",
+                    op.builtin
+                )))
+            }
             _ => return None,
         })
     }
@@ -124,6 +126,12 @@ impl TestingHost {
         Some(match &*op.builtin {
             "eval.script_model" => self.script_model(args),
             "eval.script_tool" => self.script_tool(args),
+            "eval.script_agent" => self.script_agent(args),
+            "eval.agent_calls" => self.agent_calls(args),
+            // Typed subagents answer from the test's script. A secret brief is left to the
+            // scripted host underneath, which refuses it.
+            "agents.spawn_as" if self.headless.is_none() && !op.secret => self.agent_spawn(key, op),
+            "agents.join_as" if self.headless.is_none() && !op.secret => self.agent_join(args),
             "eval.fixture" => self.fixture(args),
             "eval.golden" => self.golden(key, args),
             // The testing host's tool set is the tools the test has scripted: a tool is there
@@ -291,6 +299,10 @@ impl Host for TestingHost {
 
     fn offers_typed_agent_reports(&self) -> bool {
         self.inner.offers_typed_agent_reports()
+    }
+
+    fn offers_context_policy(&self) -> bool {
+        self.inner.offers_context_policy()
     }
 
     fn offers_ratio_tools(&self) -> bool {

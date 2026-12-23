@@ -4,7 +4,9 @@
 //! afterwards (see `lib.rs`).
 
 mod decisions;
+mod entry;
 mod gates;
+mod respawn;
 
 use std::collections::{HashMap, HashSet};
 
@@ -367,6 +369,30 @@ impl Rules<'_, '_> {
                 .to_owned(),
             None,
         );
+    }
+
+    /// `W0109` and `W0110`: how an item starts its agents, and how an entry starts its turn.
+    fn agent_rules(&mut self, item: &Item) {
+        for span in respawn::respawns(self.input, item) {
+            self.push(
+                "W0109",
+                span,
+                "this starts a second agent on the brief of a task that stopped unfinished: \
+                 continue the first one with `agents.resume(report.task, …)`"
+                    .to_owned(),
+                None,
+            );
+        }
+        if let Some(span) = entry::turn_not_appended(self.input, item, &mut self.work) {
+            self.push(
+                "W0110",
+                span,
+                "this entry takes the main conversation and never appends its turn: call \
+                 `context.append_turn` or `context.append_task` before the first model call"
+                    .to_owned(),
+                None,
+            );
+        }
     }
 
     fn item_rules(&mut self, item: &Item) {
@@ -988,6 +1014,7 @@ pub(crate) fn run(input: &Input<'_>) -> (Vec<Raw>, bool) {
         for span in decisions::decisions(input, item, &mut rules.work) {
             rules.model_stated_gate(span);
         }
+        rules.agent_rules(item);
         if rules.work > MAX_WORK {
             rules.spent = true;
             break;

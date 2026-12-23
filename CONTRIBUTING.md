@@ -32,24 +32,26 @@ CI (`.github/workflows/ci.yml`) runs on pull requests, merge groups, and pushes 
 | `docs` | markdownlint over every Markdown file (`.markdownlint-cli2.jsonc`), and `scripts/ci/check-links.py` for relative links and heading anchors |
 | `license` | `scripts/ci/check-license.py`: `LICENSE` is the MIT + No AI License and every crate inherits `LicenseRef-MIT-No-AI` |
 | `workflows` | actionlint (the image pinned by digest), and the runner-routing guard with its tests |
-| `quick` | Hosted Linux Rust formatting, locked Cargo metadata and workspace Clippy for ordinary release-train node pull requests |
-| `CI gate` | Requires the checks selected for this run. A release-train node must pass `quick`, docs, license and workflow checks. A full-suite run must pass every OS leg, conformance and MSRV as well as the always-run checks |
+| `quick` | For pull requests into a `release/*` branch: the checks of `rust` on hosted Linux, for the affected packages; `quick (windows)` repeats them on Windows when platform code changed |
+| `CI gate` | Requires the checks selected for this run. A pull request into a release branch must pass `quick` (and `quick (windows)` when selected), docs, license and workflow checks. A full-suite run must pass every OS leg, conformance and MSRV as well as the always-run checks |
 
 ### Release-train CI
 
-Ordinary pull requests into `release/X.Y.Z` run `quick` on hosted Linux alongside docs, license
-and workflow checks. Name the next train for its target version, such as `release/0.8.1`, and
-create it from a commit that includes the CI policy. Other `release/*` and `train/*` PR targets
-run full CI. Node head branches can use any of Ratio's usual prefixes. The `changes` job prints
-the chosen scope and uses the PR base commit's copy of `scripts/ci/train-scope.py`, with full CI
-when that policy or the diff cannot be read.
+Every pull request into a `release/*` branch runs `quick` on hosted Linux alongside docs,
+license and workflow checks, whatever it changes: security paths and labels, version and changelog
+metadata and CI configuration too. `quick` runs `scripts/check-rust.sh` for the changed packages
+and their dependents (`scripts/ci/affected.py`; a change it cannot place runs every package), or
+format and clippy only when no Rust is affected. A change to platform code also runs `quick (windows)`;
+`PLATFORM_FILES` in `scripts/ci/train-scope.py` lists those files. No macOS job runs. The
+`full-ci` label asks for the full suite. `train/*` targets run full CI. The `changes` job prints the
+chosen scope and uses the PR base commit's copy of `scripts/ci/train-scope.py`, with full CI when
+that policy cannot be read.
 
-Use `security` or `full-ci` when a node changes a security boundary. The policy also requires
-full CI for recognized boundary paths, integrated branch heads, version or changelog metadata,
-and node changes to build and CI configuration. PR label changes and retargeting rerun the
-decision. The train's aggregate PR runs the full workspace suite on Linux, Windows and macOS
-plus conformance and MSRV, as do pushes to the train branch and `main`. The release tag
-workflow still requires successful CI on `main` for the tagged commit.
+Name the next train for its target version, such as `release/0.8.1`, and create it from a commit
+that includes the CI policy. The train's aggregate PR runs the full workspace suite on Linux,
+Windows and macOS plus conformance and MSRV, as do pushes to the train branch and `main`. PR label
+changes and retargeting rerun the decision. The release tag workflow still requires successful CI
+on `main` for the tagged commit.
 
 ### Snapshot failures
 
@@ -119,7 +121,7 @@ The ordinary CI lane keeps its existing optimizations.
   path). Everything runs when the change touches `Cargo.lock`, a root `Cargo.toml`, the toolchain or
   formatter files, `deny.toml`, `.gitattributes`, `.github/`, `.cargo/`, `.config/`, `scripts/`, `conformance/`, `spec/` or `std/` (most
   crates' tests read the corpus and the specification, and `ratio-lang` embeds `std/`), or any path
-  outside a package that is not known to be Rust-free (`docs/**/*.md`, `CHANGELOG.md`,
+  outside a package that is not known to be Rust-free (`docs/**/*.md`, `CHANGELOG.md`, `changelog.d/`,
   `CONTRIBUTING.md`, `LICENSE`). `README.md` is read by the CLI's tests and affects `ratio-cli` and
   `ratio-lang` (the table `EXTRA_READERS` in the script). `ALWAYS_RUN` names the packages whose
   tests scan the whole workspace and so run whenever anything is affected; none of Ratio's do today.
@@ -150,7 +152,7 @@ to a self-hosted runner labelled `imperium-local`; every other event (forks and 
 `main`, merge groups) runs the whole workflow on GitHub-hosted runners. Each such `runs-on` is
 `(owner's own pull request && switch) && local label || hosted label`, and **the switch is
 opt-in**: the repository variable `IMPERIUM_LOCAL_RUNNERS` must be `on`. No runner is registered
-for this repository (the Imperium runners are registered on `Imperium-AI` only), and a job routed
+for this repository (the Imperium runners are registered on `Imperium-App` only), and a job routed
 to a label that nothing serves waits for a runner forever, so with the variable unset (the default,
 and any value but `on`) every job runs hosted. To use local runners, register a Windows runner for
 this repository with only the custom label `imperium-local` (no default labels) and Git Bash first
@@ -177,7 +179,7 @@ labels, matrices, env, a `.yaml` file) and requires the guard to catch it.
 | Job | Runner for an owner pull request with the switch on | Stays hosted because |
 | --- | --- | --- |
 | `rust` | Windows leg: `imperium-local`; the Linux and macOS legs hosted | the other two legs are the cross-platform check |
-| `changes`, `quick` | hosted | Scope selection and node checks run on Linux |
+| `changes`, `quick`, `quick (windows)` | hosted | Scope selection and node checks |
 | `conformance`, `msrv`, `docs`, `license`, `workflows` | hosted | Linux jobs (`workflows` runs actionlint in a Docker container) |
 | `CI gate` (`gate`, `gate-any-os`), `stable-markers`, `release` | hosted | the required gate and the release never depend on a local machine |
 

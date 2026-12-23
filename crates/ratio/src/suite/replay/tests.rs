@@ -94,6 +94,7 @@ impl Fixture {
             inputs.limits,
             inputs.session,
             Arc::clone(&tape),
+            &CancelToken::new(),
         )
         .unwrap();
         assert!(matches!(run.outcome, Outcome::Returned(_)));

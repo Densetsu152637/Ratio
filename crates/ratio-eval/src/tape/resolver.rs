@@ -165,6 +165,7 @@ mod tests {
             raw: false,
             secret: false,
             thinking_cap: None,
+            loop_watch: None,
         };
         let chat = ChatRequest {
             builtin: Arc::from("model.chat"),

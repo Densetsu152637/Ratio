@@ -53,7 +53,7 @@ replay, advancing a millisecond per reading; timers fire at once.
 Models: a model named `local` or `local:<name>` is a local scripted model, which may take a
 labelled prompt; every other is hosted, and a labelled prompt to it is refused
 (`Denied { by: secrecy }`). All are priced at zero unless the script says what a reply cost.
-A routed reference (`model.route(location: local)`) cannot be told apart: under `HOST_API_VERSION` 4 it
+A routed reference (`model.route(location: local)`) cannot be told apart: it
 reaches every host as the frame's or the default model, with the route only in its options, so
 the guard treats it as hosted (see the deviations below).
 
@@ -78,6 +78,30 @@ test, naming the request's `model.prompt_hash` and its first 200 characters.
 `eval.script_tool(name, [ScriptedToolReply])` queues tool results: a call takes the first whose
 `when` its arguments contain (each key present with an equal value). No tool ever runs; a tool
 call with no scripted result fails the test.
+
+`eval.script_agent([ScriptedAgentReply])` answers typed subagents (`agents.spawn_as`,
+`join_as`, `delegate_as`): by `label` (the call's `SpawnOpts.title`), else in order, with a
+`json` report or `reports` (one per attempt), `refused`, `error` or `unfinished`. No agent
+runs. `eval.agent_calls()` returns the calls the host received: order, `phase:` group, label,
+brief and digest, model options, reply schema, attempts and repair feedback. An unscripted
+call fails the test, even if the program catches it:
+
+```ratio
+test "a report that breaks the schema is refused" {
+  eval.script_agent([{ label: "runtime", json: { ok: "yes" } }])
+  let answer = try {
+    let _ = agents.delegate_as::<Verdict>("Inspect", opts: { title: "runtime" }, repairs: 1)
+    "accepted"
+  } catch error {
+    "refused"
+  }
+  assert_eq(answer, "refused")
+  assert_eq(eval.agent_calls()[0].attempts, 2)
+}
+```
+
+The rules are in chapter 06 (`eval`, *Scripted agents*); `std/workflow/main.ratio` tests
+`parallel`, `pipeline` and `loop_until_dry` this way.
 
 In a concurrent branch (`par`, `race`, a built-in's samples) a script call raises `Invalid`,
 and a model or tool call takes only a reply that names it (`when`, `attempt` or `sample`); none
@@ -224,8 +248,8 @@ These were decided at review; draft 0.32 of the specification states them:
   tested; a test has no authority, so nothing widens.
 - A test runs as the entry of a session at `test@<index>` (an entry frame), not a frame of a new
   kind `test`, which would need a change to the machine.
-- `ScriptedReply.tool_calls` is refused (`Invalid`): `HOST_API_VERSION` 4 carries no tool calls in a model
-  reply (`ModelResponse` has no field for them); it waits for a later host API. `finish` takes `stop`, `length` and `cancelled` only;
+- `ScriptedReply.tool_calls` is refused (`Invalid`) unless empty: the testing host does not script
+  tool calls yet (`ScriptedHost` does, with `Scripted::with_tool_calls`). `finish` takes `stop`, `length` and `cancelled` only;
   `error` takes the kinds a host raises (`ModelFailed`, `SchemaMismatch` as `ModelFailed`,
   `ToolFailed`, `RateLimited`, `Timeout`, `NotFound`, `Invalid`, `Unsupported`, `Denied`).
 - In a concurrent branch a reply named by `attempt` or `sample` also names its call, not only
@@ -237,8 +261,8 @@ These were decided at review; draft 0.32 of the specification states them:
 - The testing host answers `trust` and `as_task` with the value; `eval.mode` is not answered
   (`Unsupported`).
 - Local models are named (`local`, `local:<name>`); a routed reference reaches no host as its
-  route under `HOST_API_VERSION` 4 (the bridge names it by the frame's or the default model), which
-  a later host API should carry.
+  route (the bridge names it by the frame's or the default model), which a later host API should
+  carry.
 - A suite's report gives each run's tokens as one total: a tape keeps no split of input and
   output, and a replay must report what the recording did. `cost_per_pass` is the total cost
   over the passing runs; a scorer's model calls are scripted from `ratio_fixtures.scorer_model`;

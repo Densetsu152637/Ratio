@@ -213,7 +213,29 @@ impl<'a> Prompt<'a> {
         builtin: &str,
         v: &Value,
     ) -> Result<Prompt<'a>, RenderError> {
-        let mut r = Renderer::new(p);
+        Prompt::from_renderer(Renderer::new(p), builtin, v)
+    }
+
+    /// [`Prompt::from_prompt`] without the program's format sections, for a free call.
+    pub(crate) fn free_from_prompt(
+        p: &'a Prepared,
+        builtin: &str,
+        v: &Value,
+    ) -> Result<Prompt<'a>, RenderError> {
+        Prompt::from_renderer(Renderer::new(p).without_formats(), builtin, v)
+    }
+
+    /// Skips the format sections of the program's prompts added from here on.
+    pub(crate) fn without_formats(mut self) -> Prompt<'a> {
+        self.r = self.r.without_formats();
+        self
+    }
+
+    fn from_renderer(
+        mut r: Renderer<'a>,
+        builtin: &str,
+        v: &Value,
+    ) -> Result<Prompt<'a>, RenderError> {
         r.prompt(v)?;
         Ok(Prompt {
             r,

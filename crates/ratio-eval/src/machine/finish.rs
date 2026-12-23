@@ -535,6 +535,7 @@ impl Machine {
             n.site,
             secrets,
             Some(&frame.settings),
+            Some(&frame.scope.budget),
             loc,
         ) {
             Ok(Some(task)) => {

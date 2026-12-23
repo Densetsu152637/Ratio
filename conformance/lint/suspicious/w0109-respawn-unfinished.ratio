@@ -1,0 +1,35 @@
+// expect: lint W0109 at 13:17
+// expect: lint W0109 at 25:3
+// expect: lint W0109 at 32:14
+// only: W0109
+
+// The brief of a task that stopped unfinished is started again, which leaves two agents on it.
+
+@allow(model_guard)
+pub fn in_a_branch(brief: Untrusted<Str>) -> TaskReport {
+  let task = agents.spawn(brief)
+  let report = agents.join(task)
+  if report.unfinished ?? false {
+    let again = agents.spawn(brief)
+    return agents.join(again)
+  }
+  report
+}
+
+@allow(model_guard)
+pub fn after_the_finished_case(brief: Untrusted<Str>) -> TaskReport {
+  let report = agents.delegate(brief)
+  if not (report.unfinished ?? false) {
+    return report
+  }
+  agents.delegate(brief: brief)
+}
+
+@allow(model_guard)
+pub fn in_a_loop() -> TaskReport {
+  var report = agents.delegate("fix the build")
+  while report.unfinished == true {
+    report = agents.delegate("fix the build")
+  }
+  report
+}

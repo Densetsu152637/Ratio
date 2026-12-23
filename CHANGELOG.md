@@ -3,6 +3,117 @@
 Notable changes to the `ratio-lang` crates. Each slice's details are in `spec/README.md`
 (the draft notes) and the crates' READMEs.
 
+## 0.10.0
+
+Spec draft 0.55. `HOST_API_VERSION` goes from 9 to 12; `TAPE_VERSION` stays 10 and `IR_VERSION` 2.
+This minor release includes source changes for programs and at the `Host` boundary.
+
+### What you must do
+
+- **Accept stored hashes again.** Closure, program and scorer hashes of earlier versions no longer
+  match, because the built-in tables and the prelude changed. IR hashes also change for packages
+  that call the structured `think` built-ins. Re-evaluate and re-accept every stored approval:
+  otherwise a tuned overlay is not installed (`OverlayMismatch`), a candidate patch is
+  `StaleBase`, and a pinned authored candidate is not admitted (`WrongCandidate`). Evaluation
+  reports from 0.9.0 do not compare with new ones.
+- **Move test built-ins into `test` blocks.** `eval.script_model`, `eval.script_tool`,
+  `eval.script_agent` and `eval.agent_calls` anywhere else are now an error (`C0072`). A helper
+  returns the replies or takes the calls as a parameter, and the `test` block makes the call.
+- **Treat a recorded brief as untrusted.** `AgentCall.brief` is `Untrusted<Str>?`.
+- **Field names may be reserved words.** A field may now be named by a
+  reserved word, such as `test` or `type`. Existing programs need no change.
+- **Update `match` and `model.loop` calls.** `LoopStop` has a new variant, `looping`, so a `match`
+  on it without a `_` arm needs one. `model.loop` takes `guard` before `opts`, so pass `opts` by
+  name.
+- **Read the new candidate answers.** `meta.candidate_status` answers `improved` instead of the
+  held-out counts, and `meta.evaluate` answers `canary_passed` and no longer `steps` or
+  `wall_micros`.
+- **Expect the gate to ask more often.** A candidate that changes something no group of the
+  behavioral diff shows now needs a host or owner decision.
+- **Hosts:** assert `HOST_API_VERSION == 12`; add `loop_watch` to a `ModelRequest` literal and
+  `loop_signal` to a `ModelResponse` literal; report compactor calls through
+  `EffectCtx::compactor`; pass `&Mutex<CandidateStore>` to `candidate::ops::dispatch`; handle
+  `LabError::Cancelled`, `CanaryRun::cancel` and `HeldOutAggregates::baseline_passing`.
+
+### Added
+
+- `model.generate_watched`: structured generation with the host watching the call's hidden
+  reasoning for a loop. The program receives `signal?: LoopSignal` (`n`, `repeats`), and the
+  policy is `force_answer`, `resample` or `nudge`; there is no budget policy. The `nudge` text is
+  a string literal or a `const` (`C0071`). A backend that does not stream reasoning raises
+  `Unsupported`. Hosts (`HOST_API_VERSION` 12): feed reasoning deltas to `LoopDetector`, act on
+  `ModelRequest::loop_watch`, report `ModelResponse::loop_signal` and set
+  `Card::reasoning_stream`. The reasoning text does not reach the program, the tape or the
+  journal. The prelude gains `LoopPolicy`, `LoopSignal` and `Watched`, so closure and program
+  hashes change.
+- `lower: single | two_call` and `tokens` on the structured `think` built-ins: `two_call` asks a
+  free call first and then the typed call with its draft as a `data` section, so it is two model
+  calls. The default stays `single`, which keeps its charge, tape entries and output. A
+  `think.steps` whose answer holds a `Quote` now lowers as `two_call` and is accepted; writing
+  `lower: single` there is `C0055`. The lowered IR of calls of these built-ins names the two
+  new parameters, so the IR hashes of packages that call them change.
+- `TaskReport.unfinished` and `Report.unfinished` (R-HL/S7): a subagent that stopped at its step
+  cap or loop guard says so, and its dispatcher continues it with `agents.resume` in the same
+  session. `std:default`'s `@task` entry reports it. The lint rule `respawn_unfinished` (`W0109`)
+  reports a dispatcher that spawns the unfinished task's brief again.
+- `model.loop(max_steps: none)` (R-HL/S7) sets no step cap. It needs a `guard` or a frame `budget`,
+  which the checker requires (`C0069`) and the interpreter verifies.
+- `model.loop`'s `guard: { repeats, period }` (R-HL/S7) stops a loop whose steps repeat, with
+  `stopped: looping`. It detects loops and caps nothing: a loop that makes progress runs on, and
+  a pending steering message starts the guard afresh instead of stopping the loop.
+- Section policies (R-HL/S7): `context { manifest; memories <= 2k; commitments(task.keys); pins;
+  turn }` after a `@turn` or `@task` entry's configuration says which blocks its message is
+  assembled from, in which order, and the token cap of the memories (`C0070` for a bad one). An
+  overlay may set the order and the cap through `tune(evolvable)` constants. `TaskInput.keys`
+  carries the commitment keys a dispatcher names. The lint rule `turn_not_appended` (`W0110`)
+  warns of an entry on the main conversation that never appends its turn.
+- `Host::offers_context_policy` and `ratio::context_policy` (R-HL/S7): a host opts in to section
+  policies and reads one from the append's request, with a reference assembler that refuses a
+  message without a manifest. A host that does not opt in is never sent one (`Unsupported`).
+- A record field may be named by a reserved word wherever only a field name can stand: in record types, record and variant literals, `with { … }` records, patterns and member access (`type Idea = { test: Str, type?: Str }`), so JSON with such members can be typed. A reserved word has no shorthand. Existing programs parse as before.
+- `ratio test` runs typed subagent workflows. `eval.script_agent` answers `agents.spawn_as`, `join_as` and `delegate_as` with a report, a refusal, an error or a stop at the step limit, and `eval.agent_calls` returns what each call asked, as the testing host received it. A call with no scripted reply now fails the test. `std:workflow` has tests of its own.
+
+### Changed
+
+- **Breaking for hosts:** update compile-time assertions to `HOST_API_VERSION == 12`,
+  and add `loop_watch` to a `ModelRequest` literal and `loop_signal` to a `ModelResponse` literal.
+- **Breaking for programs:** `LoopStop` gains `looping`, so a `match` on it without a `_` arm needs
+  one, and `model.loop` takes `guard` before `opts`, so pass `opts` by name.
+- `context.safe_point` is admitted for one model call, because it can run the compactor. It is
+  refused when the frame has no model call left, and one that does not compact is charged nothing.
+- Every closure hash changes: it names the digest of the built-in tables and prelude, which grew. A stored closure pin no longer matches, so re-evaluate and re-accept it: a tuned overlay needs reevaluation and is not installed (`OverlayMismatch`), a candidate patch is `StaleBase`, a pinned authored candidate is not admitted (`WrongCandidate`), and evaluation reports from before the update do not compare with new ones (a scorer's hash differs).
+- **Breaking for programs:** `eval.script_model`, `eval.script_tool`, `eval.script_agent` and `eval.agent_calls` are test code only: outside a `test` block the checker reports `C0072`. Make the call in the `test` block; a helper returns the replies (for example `[ScriptedAgentReply]`) or takes the calls (`[AgentCall]`) as a parameter.
+- **Breaking for programs:** `AgentCall.brief` is `Untrusted<Str>?`, not `Str?`. A test that compares it or searches it is unaffected; where it is passed on as a plain `Str`, handle it as any other untrusted text (chapter 07).
+- The specification says what a typed agent stopped at its step limit looks like to a program: collecting its report raises `Timeout`, under every host.
+- The behavioral diff lists the changed parts that none of its groups shows (`BehavioralDiff::uncovered`, `uncovered` in `ratio diff`), and `Evidence::capability_gate` refuses a candidate with any (`PromotionRefusal::Uncovered`). A change to what code computes, to a constant or type, or to a configuration field other than `system`, `system_append`, the section policy, `budget` and `thinking` no longer passes the gate without a host or owner decision, which `Evidence::capability_gate_accepting` takes for what was reviewed (`Evidence::reviewed`). The list is built from the whole parsed source of every module, dependencies included. Removing `dialect: lite` is refused and cannot be accepted. A raised or otherwise changed `budget`, `thinking`, `sections`, step bound, timeout, network call or loop watch needs a decision too, and the list names it as widening. A candidate review shows the source hashes. A change to an entry's section policy is listed as an instruction change.
+- `UnreadableCall` says in `envelope` whether the dispatch itself could not be read.
+- A candidate session refuses at most 64 proposals and then checks no more. Tool proposals may introduce at most 12 of the 16 target names, so overlays and patches keep room. The store is not locked during a check or canary, and a model is told which limit it reached. Source change: `candidate::ops::dispatch` takes `&Mutex<CandidateStore>`.
+- `meta.candidate_status` answers `improved` instead of the held-out counts, and a session reads at most 8 verdicts unless the host sets another number with `CandidateStore::with_verdict_reads` and `CandidateSession::with_store`. Source change: `HeldOutAggregates` has a `baseline_passing` field.
+- The behavioral diff lists a change to `system_append` as an instruction change. `BehavioralDiff::instruction_text_changed` reports whether there is one.
+- A candidate review starts with the target and the base closure hash, and escapes right-to-left text. Added `Candidate::base_closure_hash`, and `Candidate::build_patch`, which builds a patch from its stored source on the base it pins and refuses any other base.
+- `meta.evaluate` answers carry `canary_passed` and no longer carry `steps` or `wall_micros`. A missing or failed canary leaves only `canary_passed` and `held_out_cases`. The host keeps the exact evidence, read with `EvaluationBinding::evidence`.
+- A host can cancel a pinned evaluation with `EvaluationBinding::operate_cancellable`, `EvaluationLab::evaluate_cancellable` or `evaluate_cancellable`. Source changes: `LabError` has a `Cancelled` variant and `CanaryRun` a `cancel` field.
+- Added `BuiltinCanary`, which runs refusal fixtures 16 to 19 itself, `Evidence::capability_gate` with `PromotionRefusal`, `ScriptedHost::tool_handler` and `ScriptedHost::embed_calls`.
+- Added `Value::json_members`, the members of a JSON object in document order. `BuiltinCanary::try_run` returns `UnreadableCall` when it cannot read a dispatched call's arguments.
+
+### Fixed
+
+- Every model call a host reports for its compactor, with its tokens and cost, is charged to the
+  run's budgets, for `context.compact`, `context.safe_point` and implicit compaction before a
+  model call. The host reports them through `EffectCtx::compactor`; `ScriptedHost::compacts`
+  scripts them. (#73)
+- A replayed suite keeps its `eval.score`, `eval.label` and `eval.expect` results, so a suite
+  scored with `"self"` replays to the recorded report. (#50)
+- A tape that holds a `context.compact` loads again: the call was recorded as both admitted and
+  issued, which replay refuses.
+
+### Known limits
+
+- A JSON member whose name is not an identifier (`content-type`) has no field form.
+- `AgentCall.label`, `group` and `feedback` are plain `Str`, although `feedback` may quote a report.
+- Cancelling an evaluation does not interrupt a judge or canary callback that is already running.
+- The built-in canary does not inspect output events and says nothing about a live model.
+
 ## 0.9.0
 
 Spec draft 0.54. This minor release includes source changes at the `Host` boundary.

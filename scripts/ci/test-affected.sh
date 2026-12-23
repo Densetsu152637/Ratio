@@ -35,6 +35,9 @@ check() { # what expected-output-line paths...
 }
 check "docs below the top level affect nothing" "rust_affected=false" docs/testing.md
 check "the changelog affects nothing" "rust_affected=false" CHANGELOG.md
+check "a changelog fragment affects nothing" "rust_affected=false" changelog.d/ratio-suite.md
+check "a suite change runs its crate's tests" "rust_packages=ratio-cli ratio-lang" \
+  crates/ratio/src/suite/builtin_canary.rs changelog.d/ratio-suite.md
 check "the root README is read by the CLI's test" \
   "rust_packages=ratio-cli ratio-lang" README.md
 check "a leaf crate reaches every dependent" \

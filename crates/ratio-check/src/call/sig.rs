@@ -5,7 +5,7 @@ use ratio_syntax::ast::{self, Arg, Expr, ExprKind};
 
 use crate::body::{Body, is_closure};
 use crate::builtins::{self, TrustKind};
-use crate::check::{Checker, FnKind, FnSig, item_name};
+use crate::check::{Checker, FnKind, FnSig, ItemSig, item_name};
 use crate::diag::Code;
 use crate::tables::{ArgSource, CallInfo, ItemRef, Key, Origin, Res};
 use crate::types::{Bound, ParamId, Ty, TypeId};
@@ -604,11 +604,106 @@ impl Checker<'_> {
                 .zip(targs.iter())
                 .map(|(p, t)| (self.types.param_def(*p).name.clone(), *t))
                 .collect();
-            self.quote_call_rules(b, module, fname, &named, span);
+            let single = self.writes_single_lowering(b, site, slots);
+            self.quote_call_rules(b, module, fname, &named, single, span);
             self.verified_call_rules(b, module, fname, &named, span);
             self.computed_call_rules(b, module, fname, &named, span);
             self.formal_call_rules(b, site, (module, fname), &named, slots);
+            if (*module, fname.as_str()) == ("model", "loop") {
+                self.loop_bound_rule(b, site, slots);
+            }
+            if (*module, fname.as_str()) == ("model", "generate_watched") {
+                self.loop_nudge_rule(b, site, slots);
+            }
         }
+    }
+
+    /// `C0069`: a `model.loop` with no step cap needs something else that ends it, a `guard` or a
+    /// `budget` on a frame written around it. A `max_steps` that may be `none` counts as `none`,
+    /// and a `guard` that may be `none` as absent.
+    fn loop_bound_rule(&mut self, b: &Body, site: &CallSite<'_>, slots: &[Option<ArgSource>]) {
+        if b.capped {
+            return;
+        }
+        let given = |name: &str| {
+            let at = site.sig.params.iter().position(|p| p.name == name)?;
+            match slots.get(at) {
+                Some(Some(ArgSource::Arg(k))) => site.args.get(*k).map(|a| &a.value),
+                _ => None,
+            }
+        };
+        let (steps, guard) = (given("max_steps"), given("guard"));
+        let uncapped = steps.is_some_and(|e| self.may_be_none(b, e));
+        let guarded = guard.is_some_and(|e| !self.may_be_none(b, e));
+        if uncapped && !guarded {
+            let at = steps.map_or(site.span, |e| e.span);
+            self.report(
+                b.origin(),
+                Code::LoopBound,
+                at,
+                "`max_steps: none` sets no step cap, so this loop needs a `guard` (such as \
+                 `guard: {}`) or a frame whose `budget` caps `tokens`, `cost`, `wall`, \
+                 `model_calls` or `tool_calls`"
+                    .to_owned(),
+            );
+        }
+    }
+
+    /// `C0071`: the `nudge` of `model.generate_watched` is text the program's author wrote, so it
+    /// is a string literal without interpolation or a declared `const`. A computed `Str` is
+    /// refused whatever its type says: a trusted text built from a model's choice is one.
+    fn loop_nudge_rule(&mut self, b: &Body, site: &CallSite<'_>, slots: &[Option<ArgSource>]) {
+        let Some(at) = site.sig.params.iter().position(|p| p.name == "nudge") else {
+            return;
+        };
+        let value = match slots.get(at) {
+            Some(Some(ArgSource::Arg(k))) => site.args.get(*k).map(|a| &a.value),
+            Some(Some(ArgSource::Receiver)) => None,
+            _ => return,
+        };
+        let written = value.is_some_and(|e| {
+            let mut inner = e;
+            while let ExprKind::Paren(x) = &inner.kind {
+                inner = x;
+            }
+            match &inner.kind {
+                ExprKind::Lit(ast::Lit::Str(s)) => {
+                    s.parts.iter().all(|p| matches!(p, ast::StrPart::Text(_)))
+                }
+                ExprKind::Lit(ast::Lit::None) => true,
+                ExprKind::Name(_) | ExprKind::Member { .. } => {
+                    matches!(
+                        self.table_of(b.module).res.get(&Key::from(inner.span)),
+                        Some(Res::Item(r)) if matches!(self.sig(*r), ItemSig::Const(_))
+                    )
+                }
+                _ => false,
+            }
+        });
+        if !written {
+            self.report(
+                b.origin(),
+                Code::LoopNudge,
+                value.map_or(site.span, |e| e.span),
+                "`nudge` must be a string literal without interpolation or a `const`".to_owned(),
+            );
+        }
+    }
+
+    /// Whether an argument is the literal `none`, or has an optional type.
+    fn may_be_none(&mut self, b: &Body, e: &Expr) -> bool {
+        let mut inner = e;
+        while let ExprKind::Paren(x) = &inner.kind {
+            inner = x;
+        }
+        if matches!(inner.kind, ExprKind::Lit(ast::Lit::None)) {
+            return true;
+        }
+        let Some(t) = self.table_of(b.module).type_at(inner.span) else {
+            return false;
+        };
+        let t = self.types.resolve(t);
+        matches!(self.types.get(t), Ty::Option(_))
     }
 
     /// `@secret_answers` makes the answers secret unless every question is written out plainly;

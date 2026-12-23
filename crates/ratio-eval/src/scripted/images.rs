@@ -272,6 +272,7 @@ mod tests {
             },
             cancel: CancelToken::new(),
             deadline: None,
+            compactor: crate::host::CompactorMeter::default(),
         };
         let request = |builtin| ModelRequest {
             builtin: Arc::from(builtin),
@@ -287,6 +288,7 @@ mod tests {
             raw: false,
             secret: false,
             thinking_cap: None,
+            loop_watch: None,
         };
         assert!(matches!(
             block_on(Arc::clone(&host).generate_images(

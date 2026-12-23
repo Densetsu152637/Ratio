@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Select quick CI only for ordinary node PRs into a versioned release branch."""
+"""Select the CI lane of an event: quick (Linux), quick-windows, existing or full.
+
+A pull request into `release/*` takes the quick lane whatever it changes: the full suites run on the
+release train's own pull request into `main` and on pushes. Only the `full-ci` label asks for them
+on such a pull request. A change to platform code, listed or found in a changed file, adds a
+Windows job (never macOS)."""
 
 import json
 import os
@@ -7,18 +12,26 @@ import re
 import subprocess
 from pathlib import Path
 
-VERSION_FIELD = r"(?:0|[1-9][0-9]*)"
-RELEASE_BRANCH = re.compile(r"release/" + r"\.".join([VERSION_FIELD] * 3))
 TRAIN_PREFIXES = ("release/", "train/")
 SHA = re.compile(r"[0-9a-f]{40}")
 FULL_LABELS = {"security", "security-boundary", "full-ci", "release", "version-bump"}
-FULL_PREFIXES = (
-    ".cargo/", ".config/", ".github/", "scripts/",
-)
-FULL_FILES = {
-    ".gitattributes", "clippy.toml", "deny.toml",
-    "rust-toolchain.toml", "rustfmt.toml",
+# The files that hold platform-specific code (test-train-scope.py fails when one is missing).
+PLATFORM_FILES = {
+    "crates/ratio/build/embed.rs",
+    "crates/ratio-cli/src/check.rs",
+    "crates/ratio-syntax/tests/parser.rs",
+    "crates/ratio-cli/src/fsreg.rs",
+    "crates/ratio-cli/src/lint.rs",
+    "crates/ratio-cli/tests/cli.rs",
+    "crates/ratio-eval/src/testing/files.rs",
+    "crates/ratio-eval/tests/testing.rs",
 }
+# What marks a file that is not listed as platform code.
+PLATFORM_CODE = re.compile(
+    r"cfg(?:_attr)?!?\(.*\b(?:windows|unix|target_os|target_family)\b|std::os::|^\[target\.|"
+    r"\bMAIN_SEPARATOR|\bis_separator\b",
+    re.MULTILINE,
+)
 SENSITIVE_FILES = {
     "crates/ratio-eval/src/frame/scope.rs",
     "crates/ratio-eval/src/labels.rs",
@@ -44,11 +57,6 @@ def release_metadata(path: str) -> bool:
     return name in {"Cargo.toml", "Cargo.lock"} or name.startswith("CHANGELOG")
 
 
-def eligible_paths(paths: list[str]) -> bool:
-    """Whether node CI can use the existing build and workflow configuration."""
-    return not any(path.startswith(FULL_PREFIXES) or path in FULL_FILES for path in paths)
-
-
 def sensitive(path: str) -> bool:
     """Whether the file participates in a known security boundary."""
     return (
@@ -70,28 +78,53 @@ def classify(event_name: str, event_path: Path) -> str:
     pr = event["pull_request"]
     labels = {label["name"].strip().lower() for label in pr["labels"]}
     base_ref, head_ref = pr["base"]["ref"], pr["head"]["ref"]
+    if base_ref.startswith("release/"):
+        if "full-ci" in labels:
+            return "full"
+        try:
+            paths = changed_paths(pr)
+        except (KeyError, TypeError, ValueError, OSError, subprocess.CalledProcessError):
+            # Unknown paths may hold platform code; the Linux tests then run everything.
+            return "quick-windows"
+        windows = any(path in PLATFORM_FILES or platform_code(pr, path) for path in paths)
+        return "quick-windows" if windows else "quick"
     if not base_ref or not head_ref or requires_full(head_ref, labels):
         return "full"
-    is_release_train = RELEASE_BRANCH.fullmatch(base_ref) is not None
-    if base_ref.startswith(TRAIN_PREFIXES) and not is_release_train:
+    if base_ref.startswith("train/") or (head_ref == "experimental" and base_ref == "main"):
         return "full"
-    if head_ref == "experimental" and base_ref == "main":
+    paths = changed_paths(pr)
+    if not paths or any(sensitive(path) or release_metadata(path) for path in paths):
         return "full"
+    return "existing"
+
+
+def changed_paths(pr: dict) -> list[str]:
+    """The paths a pull request changes. Raises when they cannot be read."""
     base, head = pr["base"]["sha"], pr["head"]["sha"]
     if not SHA.fullmatch(base) or not SHA.fullmatch(head):
-        return "full"
+        raise ValueError("not a commit id")
     # Treat a rename as deletion plus addition so moving a sensitive path still requires full CI.
     diff = subprocess.check_output(
         ["git", "diff", "--name-only", "--no-renames", "-z", f"{base}...{head}", "--"]
     )
-    paths = [os.fsdecode(path) for path in diff.split(b"\0") if path]
-    if not paths or any(sensitive(path) or release_metadata(path) for path in paths):
-        return "full"
-    if is_release_train:
-        if head_ref in {"main", "experimental"} or not eligible_paths(paths):
-            return "full"
-        return "quick"
-    return "existing"
+    return [os.fsdecode(path) for path in diff.split(b"\0") if path]
+
+
+def platform_code(pr: dict, path: str) -> bool:
+    """Whether a changed Rust file or manifest holds platform code, before or after the change."""
+    if not path.endswith((".rs", "Cargo.toml")):
+        return False
+    missing = 0
+    for side in ("head", "base"):
+        try:
+            text = subprocess.check_output(["git", "show", f"{pr[side]['sha']}:{path}"])
+        except (OSError, subprocess.CalledProcessError):
+            missing += 1
+            continue
+        if PLATFORM_CODE.search(text.decode("utf-8", errors="replace")):
+            return True
+    # Neither side could be read: an unknown file may hold platform code.
+    return missing == 2
 
 
 def safe_classify(event_name: str, event_path: Path) -> str:

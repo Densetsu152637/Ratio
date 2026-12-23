@@ -224,3 +224,119 @@ pub fn multi_modal_sweep<M, F>(
   let findings = list.flatten([either.or_raise(result) for result in settled])
   list.unique_by(findings, key)
 }
+
+test "parallel binds each branch to its own reply and keeps the failed ones" {
+  eval.script_agent([
+    { label: "stuck", unfinished: true },
+    { label: "alpha", json: json.encode("A") },
+    { label: "denied", refused: rule },
+  ])
+  let opts = |label: Str| { let o: AgentOpts = {run: "r1", phase: "inspect", label, profile: "critic"}
+    o }
+  let ask = |label: Str| {
+    || agent(opts(label), |spawn| agents.delegate_as::<Str>("Look at {label}", opts: spawn))
+  }
+  let results = parallel([ask("alpha"), ask("stuck"), ask("denied")], limit: 3)
+  assert_eq(results.len(), 3)
+  assert_eq(either.or_raise(results[0]), "A")
+  let timed_out = match results[1] {
+    Err { error } => error.kind is Timeout,
+    Ok { .. } => false,
+  }
+  assert(timed_out, "the unfinished agent times out")
+  let denied = match results[2] {
+    Err { error } => match error.kind {
+      Denied { by } => by is rule,
+      _ => false,
+    },
+    Ok { .. } => false,
+  }
+  assert(denied, "the refused agent is denied")
+  let calls = eval.agent_calls()
+  assert_eq(calls.len(), 3)
+  eval.expect(list.all(calls, |c| c.group == "inspect"), "the phase groups the calls")
+  eval.expect(list.all(calls, |c| c.brief == "Look at {c.label ?? ""}"), "briefs")
+}
+
+test "pipeline runs each item through the stages in order" {
+  eval.script_agent([
+    { label: "draft-a", json: json.encode("a1") }, { label: "draft-b", json: json.encode("b1") },
+    { label: "review-a", json: json.encode("a2") }, { label: "review-b", json: json.encode("b2") },
+  ])
+  let stage = |name: Str, phase: Str| {
+    |item: (Str, Untrusted<Str>)| {
+      let (key, input) = item
+      let opts: AgentOpts = {run: "r2", phase, label: "{name}-{key}", profile: "implementer"}
+      let text = agent(opts, |spawn| agents.delegate_as::<Str>("{name} {input}", opts: spawn))
+      (key, text)
+    }
+  }
+  let results = pipeline([("a", "a"), ("b", "b")], [stage("draft", "build"), stage("review", "check")], limit: 2)
+  assert_eq([text for (_, text) in [either.or_raise(r) for r in results]], ["a2", "b2"])
+  let calls = eval.agent_calls()
+  assert_eq(calls.len(), 4)
+  let review = [c for c in calls if c.label == "review-b"]
+  assert_eq(review[0].brief, "review b1")
+  assert_eq(review[0].group, "check")
+  assert(review[0].agent == "doctrine:implementer", "the profile names the agent")
+}
+
+test "loop_until_dry stops after a dry round and at its round limit" {
+  let round = |index: Int, found: [Untrusted<Str>]| {
+    let opts: AgentOpts = {run: "r3", phase: "sweep", label: "round-{index}", profile: "explorer"}
+    let more = agent(opts, |spawn| agents.delegate_as::<[Str]>("round {index}", opts: spawn))
+    let next: Round<[Untrusted<Str>]> = {state: found + more, added: more.len()}
+    next
+  }
+  eval.script_agent([
+    { label: "round-1", json: json.encode(["x"]) }, { label: "round-2", json: json.parse("[]") },
+  ])
+  assert_eq(loop_until_dry([], round, max_rounds: 5), ["x"])
+  assert_eq(eval.agent_calls().len(), 2)
+  eval.script_agent([
+    { label: "round-1", json: json.encode(["y"]) }, { label: "round-2", json: json.encode(["z"]) },
+  ])
+  assert_eq(loop_until_dry([], round, max_rounds: 2), ["y", "z"])
+  assert_eq(eval.agent_calls().len(), 4)
+  let bad = try {
+    let _ = loop_until_dry([], round, max_rounds: 0)
+    false
+  } catch error {
+    true
+  }
+  assert(bad, "max_rounds must be positive")
+  assert_eq(eval.agent_calls().len(), 4)
+}
+
+test "parallel, pipeline and run keep their bounds" {
+  let ask = |label: Str| {
+    let opts: AgentOpts = {run: "r4", phase: "bounds", label, profile: "explorer"}
+    agent(opts, |spawn| agents.delegate_as::<Str>(label, opts: spawn))
+  }
+  let none_to_do = pipeline(["x"], [|item: Str| item], limit: 1)
+  assert_eq(none_to_do.len(), 1)
+  let no_width = try {
+    let _ = parallel([|| ask("a")], limit: 0)
+    false
+  } catch error {
+    true
+  }
+  assert(no_width, "a limit of 0 is refused")
+  let no_stage_width = try {
+    let _ = pipeline(["x"], [|item: Str| item], limit: 0)
+    false
+  } catch error {
+    true
+  }
+  assert(no_stage_width, "a limit of 0 is refused")
+  assert_eq(eval.agent_calls().len(), 0)
+  eval.script_agent([{ label: "a", json: json.encode("A") }, { label: "b", json: json.encode("B") }])
+  let capped = try {
+    let _ = run({max_agents: 1}, || [ask("a"), ask("b")])
+    false
+  } catch error {
+    true
+  }
+  assert(capped, "the second agent is over max_agents")
+  assert_eq(eval.agent_calls().len(), 1)
+}

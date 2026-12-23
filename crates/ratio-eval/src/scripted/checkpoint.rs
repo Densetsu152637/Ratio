@@ -22,6 +22,7 @@ struct FixtureState {
     script_failures: Vec<String>,
     cards: HashMap<String, ModelCard>,
     ops: HashMap<String, VecDeque<Result<Value, String>>>,
+    compactions: HashMap<String, VecDeque<Vec<Usage>>>,
     commitments: Store,
     settings: HashMap<(String, String), Value>,
     approvals: VecDeque<bool>,
@@ -43,6 +44,7 @@ struct FixtureState {
     wall: i64,
     no_ratio_tools: bool,
     no_typed_agent_reports: bool,
+    no_context_policy: bool,
     images: bool,
 }
 
@@ -64,6 +66,7 @@ impl ScriptedHost {
             script_failures: state.script_failures.clone(),
             cards: state.cards.clone(),
             ops: state.ops.clone(),
+            compactions: state.compactions.clone(),
             commitments: state.commitments.clone(),
             settings: state.settings.clone(),
             approvals: state.approvals.clone(),
@@ -85,6 +88,7 @@ impl ScriptedHost {
             wall: self.wall.load(Ordering::SeqCst),
             no_ratio_tools: self.no_ratio_tools.load(Ordering::SeqCst),
             no_typed_agent_reports: self.no_typed_agent_reports.load(Ordering::SeqCst),
+            no_context_policy: self.no_context_policy.load(Ordering::SeqCst),
             images: self.images.load(Ordering::SeqCst),
         }))
     }
@@ -99,6 +103,7 @@ impl ScriptedHost {
         state.script_failures.clone_from(&snapshot.script_failures);
         state.cards.clone_from(&snapshot.cards);
         state.ops.clone_from(&snapshot.ops);
+        state.compactions.clone_from(&snapshot.compactions);
         state.commitments.clone_from(&snapshot.commitments);
         state.settings.clone_from(&snapshot.settings);
         state.approvals.clone_from(&snapshot.approvals);
@@ -127,6 +132,8 @@ impl ScriptedHost {
             .store(snapshot.no_ratio_tools, Ordering::SeqCst);
         self.no_typed_agent_reports
             .store(snapshot.no_typed_agent_reports, Ordering::SeqCst);
+        self.no_context_policy
+            .store(snapshot.no_context_policy, Ordering::SeqCst);
     }
 }
 
@@ -231,6 +238,7 @@ mod tests {
             },
             cancel: CancelToken::new(),
             deadline: None,
+            compactor: crate::host::CompactorMeter::default(),
         };
         let operation = Operation {
             family: OpFamily::Meta,

@@ -124,7 +124,7 @@ prompt request() {
     assert!(report.contains(concat!(
         r#""tuning":[{"name":{"untrusted":true,"text":"STYLE"},"#,
         r#""before":{"untrusted":true,"text":"\"brief\""},"#,
-        r#""after":{"untrusted":true,"text":"\"full\""}}],"empty":false,"protected_regions_touched":false"#,
+        r#""after":{"untrusted":true,"text":"\"full\""}}],"uncovered":[],"lite_removed":[],"empty":false,"protected_regions_touched":false"#,
     )));
 }
 
@@ -517,27 +517,11 @@ fn a_file_over_the_size_limit_is_refused_without_reading_it() {
 /// code, why)`, numbered by their order in `spec/09-examples.md`. Draft 0.18 fixed the errata
 /// this list held (a shadowed parameter, two untrusted texts in `eval` records) and marked the
 /// two loops whose effects are meant to be the model's decision `@allow(model_guard)`, so the
-/// examples now check clean but for stage 9's built-ins.
+/// examples now check clean.
 const EXAMPLE_FINDINGS: &[(usize, u32, &str, &str)] = &[];
 
-/// Whether a diagnostic of an example comes from a built-in a later stage adds (stage 9's
-/// `math` to `codec`): a missing signature, a missing list method, or a closure whose parameter
-/// type would have come from one.
-fn pending(d: &Diag, list_methods: &BTreeSet<String>) -> bool {
-    const LATER: &[&str] = &[
-        "math", "hash", "diff", "template", "vec", "path", "url", "codec",
-    ];
-    match d.code.as_str() {
-        "C0034" => LATER.iter().any(|m| d.message.contains(&format!("`{m}."))),
-        "C0005" => list_methods
-            .iter()
-            .any(|m| d.message.ends_with(&format!("has no method `{m}`"))),
-        _ => false,
-    }
-}
-
 #[test]
-fn the_examples_of_chapter_09_check_but_for_later_stages_and_listed_errata() {
+fn the_examples_of_chapter_09_check_but_for_listed_errata() {
     let chapter = fs::read_to_string(repo().join("spec/09-examples.md")).unwrap();
     let dir = scratch("examples");
     let mut blocks = Vec::new();
@@ -565,19 +549,6 @@ fn the_examples_of_chapter_09_check_but_for_later_stages_and_listed_errata() {
     }
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let run = ratio(&args);
-    // The `list` built-ins whose signatures stage 8 adds (methods on lists resolve to them).
-    let signed: BTreeSet<String> = ratio::checker::builtin_rules()
-        .into_iter()
-        .map(|b| b.name)
-        .collect();
-    let list_methods: BTreeSet<String> =
-        fs::read_to_string(repo().join("conformance/builtins.txt"))
-            .unwrap()
-            .lines()
-            .filter_map(|l| l.split('\t').next())
-            .filter(|n| n.starts_with("list.") && !signed.contains(*n))
-            .map(|n| n.trim_start_matches("list.").to_owned())
-            .collect();
     let all = diags(&run);
     let number = |d: &Diag| -> usize {
         let name = Path::new(&d.file)
@@ -587,22 +558,10 @@ fn the_examples_of_chapter_09_check_but_for_later_stages_and_listed_errata() {
             .into_owned();
         name.trim_start_matches("example-").parse().unwrap()
     };
-    let waiting: BTreeSet<usize> = all
-        .iter()
-        .filter(|d| pending(d, &list_methods))
-        .map(number)
-        .collect();
     let mut unexplained = Vec::new();
     let mut listed: BTreeSet<(usize, u32, &str)> = BTreeSet::new();
     for d in &all {
         let example = number(d);
-        if pending(d, &list_methods) {
-            continue;
-        }
-        // A closure whose parameter type a pending built-in would have given.
-        if d.code == "C0014" && waiting.contains(&example) {
-            continue;
-        }
         match EXAMPLE_FINDINGS
             .iter()
             .find(|(e, line, code, _)| *e == example && *line == d.line && *code == d.code)

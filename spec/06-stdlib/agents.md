@@ -35,7 +35,7 @@ budgets in the engine (chapter 10).
 | `agents.delegate_as` | `<T>(brief: Untrusted<Str>, package: Str? = none, opts: SpawnOpts = {}, repairs: Int = 2) -> Untrusted<T>` | Starts a typed task and collects its report. Requires permission to both spawn and collect. | as `spawn_as` and `join_as` | `delegate`, `tool:spawn_agent`, `tool:await_tasks` |
 | `agents.delegate_report` | `<T>(brief: Untrusted<Str>, package: Str? = none, opts: SpawnOpts = {}, repairs: Int = 2) -> Untrusted<T>` | Uses typed delegation when available. Otherwise collects a plain report, emits a degraded workflow event, and extracts `T` under the caller's model and budget policy. | as `delegate_as` and `model.extract` | `delegate`, `model`, `tool:spawn_agent`, `tool:await_tasks` |
 | `agents.reports_available` | `() -> Bool` | Whether the host supports typed subagent reports. The decision is recorded for replay. | — | `engine` |
-| `agents.await` | `(tasks: [Task<Report>], timeout: Duration? = none) -> [TaskReport]` | Waits without model calls until every task reports, as `await_tasks`; `{ task, ok, report: Untrusted<Str>, question?, usage, status }` per task, in the order given. With `timeout`, tasks still running are returned with `status: running` | — | `delegate`, `tool:await_tasks` |
+| `agents.await` | `(tasks: [Task<Report>], timeout: Duration? = none) -> [TaskReport]` | Waits without model calls until every task reports, as `await_tasks`; `{ task, ok, report: Untrusted<Str>, question?, usage, status, unfinished? }` per task, in the order given. With `timeout`, tasks still running are returned with `status: running` | — | `delegate`, `tool:await_tasks` |
 | `agents.join` | `(task: Task<Report>, timeout: Duration? = none) -> TaskReport` | `await` of one task | `Timeout` | `delegate`, `tool:await_tasks` |
 | `agents.delegate` | `(brief: Untrusted<Str>, package: Str? = none, opts: SpawnOpts = {}) -> TaskReport` | `spawn` then `join`, for a single delegated piece of work | as `spawn` | `delegate`, `tool:spawn_agent` |
 | `agents.map` | `(briefs: [Untrusted<Str>], package: Str? = none, limit: Int = 4, opts: SpawnOpts = {}) -> [TaskReport]` | Spawns one subagent per brief with at most `limit` running at once (and never more than the engine's concurrency limit), and returns all reports in brief order | as `spawn` | `delegate`, `tool:spawn_agent` |
@@ -47,6 +47,35 @@ Typed report calls require a concrete type with a JSON form. Report types may no
 portable `delegate_report` call can use a plain-report fallback when that capability is
 unavailable. Validated reports remain untrusted. Complete tape replay reads recorded
 submissions without spawning, requesting repairs or collecting again.
+
+**Unfinished tasks.** `TaskReport.unfinished` is `true` when the subagent stopped at a step cap, or
+at its loop guard, with work left: the engine sets it when the native loop reaches its cap, and
+from `Report.unfinished` when a `@task` entry reports it. It is absent when the host does not say.
+The task is idle and its conversation is kept, so a dispatcher that wants the rest **resumes** it:
+
+```ratio
+@allow(model_guard)
+fn finish(brief: Untrusted<Str>, rounds: Int) -> TaskReport {
+  var report = agents.join(agents.spawn(brief))
+  for _ in 0..rounds {
+    if not (report.unfinished ?? false) {
+      break
+    }
+    report = agents.join(agents.resume(report.task, "Continue where you stopped."))
+  }
+  report
+}
+```
+
+**Typed reports at the step limit.** A typed task (`spawn_as`, `delegate_as`) that stops at
+its step limit or loop guard without having submitted a report has no `TaskReport` to say so.
+Collecting it, with `join_as` or inside `delegate_as`, raises `Timeout`: a host raises that kind
+and no other for this stop, and returns no value made from the agent's unsubmitted text. A report
+the agent did submit is validated and returned as usual. The testing host does the same for a
+scripted `unfinished: true` (chapter 06, `eval`).
+
+`agents.resume` adds a turn to the same session. Spawning the same brief again starts a second
+agent that knows nothing of the first one's work; `ratio lint` reports it (`W0109`).
 
 ## Controlling running and finished subagents
 

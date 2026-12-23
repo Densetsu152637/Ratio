@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 
 use super::many::Steps;
-use super::request::{prompt_arg, rerr, schema, ty, typed};
+use super::request::{draft, lowering, prompt_arg, rerr, schema, ty, typed};
 use super::simple::Shape::{Count, Critique, Plain, Plan, Replan, Verify};
 use crate::error::{Kind, RtError, raise};
 use crate::heap::Heap;
@@ -25,8 +25,15 @@ pub(super) fn steps_job(c: &Ctx, heap: &Heap) -> Result<Box<dyn Job>, RtError> {
         ));
     }
     let a = ty(c, 0)?;
-    // The steps' notes are no evidence: a `Quote` in the answer is refused.
-    quote::plan(c, heap, a, &Evidence::Refused)?;
+    // A `Quote` in the answer is checked against the prompt's `data` sections, never the
+    // notes or a draft, and only under `two_call`.
+    let two_call = lowering(c, quote::holds_quote(&c.p, a))?;
+    let p = prompt_arg(c, "p")?;
+    let evidence = match two_call {
+        Some(_) => Evidence::Prompt(&p),
+        None => Evidence::Refused,
+    };
+    let quotes = quote::plan(c, heap, a, &evidence)?;
     let (answer_schema, w) = schema(c, a)?;
     let mut schema = String::from("{\"type\":\"object\",\"properties\":{");
     for i in 0..steps.len() {
@@ -39,7 +46,6 @@ pub(super) fn steps_job(c: &Ctx, heap: &Heap) -> Result<Box<dyn Job>, RtError> {
         let _ = write!(schema, "\"step_{}\",", i + 1);
     }
     schema.push_str("\"answer\"],\"additionalProperties\":false}");
-    let p = prompt_arg(c, "p")?;
     let mut pr = rerr(c, Prompt::from_prompt(&c.p, &c.builtin, &p))?;
     rerr(c, pr.part("instruct", &[], Labels::NONE))?;
     let mut list = String::from(ratio_ir::prompts::STEPS_HEAD);
@@ -47,16 +53,24 @@ pub(super) fn steps_job(c: &Ctx, heap: &Heap) -> Result<Box<dyn Job>, RtError> {
         let _ = write!(list, "\n{}. {}", i + 1, text_of(&c.p, s));
     }
     let sl = steps.iter().fold(Labels::NONE, |l, s| l | s.quick());
-    rerr(c, pr.trusted(list, sl))?;
+    rerr(c, pr.trusted(list.clone(), sl))?;
     rerr(c, pr.schema(&schema))?;
     let mut req = Req::json(rerr(c, pr.finish())?, schema, Decode::Custom);
     req.work += w;
+    if let Some(tokens) = two_call {
+        let mut free = rerr(c, Prompt::free_from_prompt(&c.p, &c.builtin, &p))?;
+        rerr(c, free.part("instruct", &[], Labels::NONE))?;
+        rerr(c, free.trusted(list, sl))?;
+        req.draft = Some(draft(c, free, tokens)?);
+    }
     Ok(Box::new(Steps {
         req: Some(req),
         names: steps.iter().map(|s| text_of(&c.p, s)).collect(),
         answer: a,
         heap: heap.clone(),
         repairs: util::repairs(c, 2)?,
+        quotes,
+        trace: None,
     }))
 }
 

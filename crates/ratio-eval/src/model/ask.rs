@@ -229,6 +229,21 @@ pub(crate) struct Req {
     pub logprobs: bool,
     /// Each answer carries the call's usage and resolved model.
     pub rated: bool,
+    /// The most output tokens to ask for, in place of what the call's options say.
+    pub max_tokens: Option<u64>,
+    /// `lower: two_call`: the free call made before this request, whose reply it then
+    /// receives as data.
+    pub draft: Option<Box<Draft>>,
+    /// The loop watch of `model.generate_watched`.
+    pub watch: Option<crate::host::LoopWatch>,
+}
+
+/// The free call of a `two_call` lowering: the prompt without its schema.
+#[derive(Clone, Debug)]
+pub(crate) struct Draft {
+    pub rendered: Rendered,
+    pub work: u64,
+    pub tokens: u64,
 }
 
 impl Req {
@@ -241,6 +256,9 @@ impl Req {
             raw: false,
             logprobs: false,
             rated: false,
+            max_tokens: None,
+            draft: None,
+            watch: None,
         }
     }
 
@@ -257,6 +275,9 @@ impl Req {
             raw: false,
             logprobs: false,
             rated: false,
+            max_tokens: None,
+            draft: None,
+            watch: None,
         }
     }
 }
@@ -303,6 +324,9 @@ pub(crate) struct Reply {
     pub calls: u32,
     /// What the reply's quotes came to (`None` when the call has no `Quote` in its type).
     pub quotes: Option<QuoteStats>,
+    /// The loop a watched request's reasoning was found in. A reply to a request that was
+    /// stopped for it has no text and no value.
+    pub signal: Option<crate::host::LoopSignal>,
 }
 
 /// What a reply's quotes came to (`Rated.quotes`): the quotes in the final reply, how many were
@@ -360,9 +384,23 @@ pub(crate) trait Job: Send + std::fmt::Debug {
     fn repairs(&self) -> u32 {
         0
     }
+    /// Whether every request it asks draws on the one allowance of `repairs`, rather than each
+    /// question having its own.
+    fn shares_repairs(&self) -> bool {
+        false
+    }
     /// Steps for work the job did itself (comparisons), charged before its result is given.
     fn extra_steps(&self) -> u64 {
         0
+    }
+    /// For a custom decoding whose reply holds quotes: the part of the reply that does, and
+    /// its type. The job keeps the rest for [`Job::reply`], which receives that part decoded.
+    fn quoted_part(
+        &mut self,
+        _cx: &mut Cx<'_>,
+        _j: &Value,
+    ) -> Option<Result<(Value, u32), Vec<String>>> {
+        None
     }
     /// What the reply's quotes are checked against, when its type holds a `Quote`.
     fn quotes(&self) -> Option<Arc<Plan>> {

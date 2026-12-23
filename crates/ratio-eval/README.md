@@ -553,7 +553,7 @@ call. Cancelling a wait releases no additional embedding reservations.
 
 ## The host, the scheduler and the tape (stage 11a)
 
-**The `Host` trait** ([`src/host/`](src/host/mod.rs), `HOST_API_VERSION` 9, which adds ordered image attachments, opt-in typed agent reports via `Host::offers_typed_agent_reports` (WF-R/REPORT) and default-deny dedicated refinement operations and read-only evidence hooks (R-HL/S9); 8, R-HL/S8, which carries the `commitments` operations (`OpFamily::Commitments`, `Scope::commitments`; the interpreter's half and the reference store are in [`src/commitments/`](src/commitments/mod.rs), tested in `tests/commitments.rs`); 7, R-HL/S1, which carries Ratio tools (`ChatRequest::ratio_tools`, `Host::offers_ratio_tools`, a dispatch's `answered` results; the offering and routing are in [`src/ratio_tools.rs`](src/ratio_tools.rs), tested in `tests/ratio_tools.rs`); 6, R-TC, which carries the hard thinking cap (`ModelRequest::thinking_cap`, `Card::thinking_cap`); 5, R-HOST5, which carries a model's tool calls (`ModelResponse::tool_calls`, `Finish::ToolCalls`), the tools a `model.chat` offers (`ChatRequest::tools`) and typed tool results (`ToolResult` with its `CallOutcome`, in [`src/host/tools.rs`](src/host/tools.rs)) paired with their calls by id, tested in `tests/tool_calls.rs`; 4, slice D, which adds the card's decoding capabilities, `require_schema`, the reported mechanism and a typed `count_tokens`, and sends every prompt rendered; 3, stage 12, sent model requests rendered and added streaming) is everything outside
+**The `Host` trait** ([`src/host/`](src/host/mod.rs), `HOST_API_VERSION` 12; 12 adds the loop watch (`LoopDetector`, `loop_watch`, `loop_signal`, `Card::reasoning_stream`), version 10 reports a compactor's model calls and 11 adds an entry's section policy (the `policy` argument of `context.append_turn` and `context.append_task`, `Host::offers_context_policy`; read and assembled by [`src/context_policy.rs`](src/context_policy.rs), tested in `ratio-lang`'s `tests/context_policy.rs`); 9, which adds ordered image attachments, opt-in typed agent reports via `Host::offers_typed_agent_reports` (WF-R/REPORT) and default-deny dedicated refinement operations and read-only evidence hooks (R-HL/S9); 8, R-HL/S8, which carries the `commitments` operations (`OpFamily::Commitments`, `Scope::commitments`; the interpreter's half and the reference store are in [`src/commitments/`](src/commitments/mod.rs), tested in `tests/commitments.rs`); 7, R-HL/S1, which carries Ratio tools (`ChatRequest::ratio_tools`, `Host::offers_ratio_tools`, a dispatch's `answered` results; the offering and routing are in [`src/ratio_tools.rs`](src/ratio_tools.rs), tested in `tests/ratio_tools.rs`); 6, R-TC, which carries the hard thinking cap (`ModelRequest::thinking_cap`, `Card::thinking_cap`); 5, R-HOST5, which carries a model's tool calls (`ModelResponse::tool_calls`, `Finish::ToolCalls`), the tools a `model.chat` offers (`ChatRequest::tools`) and typed tool results (`ToolResult` with its `CallOutcome`, in [`src/host/tools.rs`](src/host/tools.rs)) paired with their calls by id, tested in `tests/tool_calls.rs`; 4, slice D, which adds the card's decoding capabilities, `require_schema`, the reported mechanism and a typed `count_tokens`, and sends every prompt rendered; 3, stage 12, sent model requests rendered and added streaming) is everything outside
 the interpreter: model calls (`generate`, `embed`, `count_tokens`, `resolve_model`), tool calls
 (`call_tool`, `tool_class`, `is_secret_path`, `source_labels`), conversations (`conversation`,
 `conversation_digest`, `conversation_labels`, `chat`), frames (`open_frame`, `close_frame`), the engine's operations
@@ -1034,8 +1034,9 @@ site (`TaskStep::Host`), so each is admitted, permission-checked, guarded and ta
 written-out call and a replay drives the loop from those entries. It ends on a reply without
 calls (`done`) unless `context.pending(conv)` (asked then, as `std:default`'s `run` does) holds a
 steering message, which keeps it going for another step; when `until` holds after a step that
-dispatched calls (`until`); or after `max_steps` model calls (`max_steps`, the last step's calls
-answered). A host builds the enum
+dispatched calls (`until`); when the `guard` finds the steps repeating (`looping`), unless
+`context.pending(conv)`, asked then too, holds a steering message, which starts the guard afresh;
+or after `max_steps` model calls (`max_steps`, the last step's calls answered). A host builds the enum
 values engine reads return (`session.info`, `session.plan`, `context.pending`) with
 `Prepared::enum_value`; every prelude enum is in every prepared program. Tests:
 `tests/model_loop.rs` (including Imperium's Aedile harness as a fixture).
@@ -1125,7 +1126,7 @@ No tape entry of its own: replay reads back the recorded replies. Tests: `tests/
 operations, the fixture reader and the golden store of [`src/testing/files.rs`](src/testing/files.rs),
 with its confinement) and the runner, which records each test of a program lowered with
 `ratio_ir::lower_tests` and replays it under a permuted completion order. The guard refuses
-`eval.script_model` and `eval.script_tool` unless the evaluation carries the test flag
+`eval.script_model`, `eval.script_tool`, `eval.script_agent` and `eval.agent_calls` unless the evaluation carries the test flag
 (`Evaluation::for_tests`, crate-private: only the runner sets it), and in concurrent branches;
 `ScriptedHost` answers them `Invalid`, as the contract suite's `scripts` case requires of every
 host. `ScriptedHost::script` queues `Scripted` replies matched by `when`, `attempt` and `sample`.

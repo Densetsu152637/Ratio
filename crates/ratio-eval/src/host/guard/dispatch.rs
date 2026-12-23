@@ -208,6 +208,10 @@ impl Host for Guard {
         self.inner.offers_typed_agent_reports()
     }
 
+    fn offers_context_policy(&self) -> bool {
+        self.inner.offers_context_policy()
+    }
+
     fn tool_class(&self, frame: &FrameCtx, tool: &str) -> ToolClass {
         let c = self.inner.tool_class(frame, tool);
         // A class that breaks the contract is treated as the unlisted one.

@@ -1,10 +1,46 @@
 # The Ratio specification
 
-Version: draft 0.54 (2026-12-21). Status: design; stages 1 to 10, 11a, 11b and 12 of the
+Version: draft 0.55 (2026-12-23). Status: design; stages 1 to 10, 11a, 11b and 12 of the
 implementation (the token reader, the parser, modules and names, the type checker, schemas and
 taint, the IR and core interpreter, the `text` and `re` built-ins with the offload pool, the
 `json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, the host, the tape and the scheduler, `control`, `rand`, `time` and `state`, and prompt rendering with `model` and `think`) and stage C (the checker's signatures for every built-in
-and `ratio check`) are built in this repository. This draft lists 534 built-ins.
+and `ratio check`) are built in this repository, as are stage L (`ratio lint`), slices T and E
+(`ratio test` and `ratio eval`), stage 23 (the built-in packages) and Ratio's part of stage 21
+(authored harnesses). This draft lists 537 built-ins.
+
+**Changes in draft 0.55.** The loop watch (chapter 05): `model.generate_watched`, `C0071` and
+host API version 12. Loops without a step cap, unfinished tasks and section policies
+(R-HL/S7). Two further checker codes (`C0069`, `C0070`), two lint rules (`W0109`, `W0110`), one
+grammar clause from the latter; two test built-ins (below). Reserved words name fields (chapter 02); the
+testing host's scripting built-ins are test code only (`C0072`), `AgentCall.brief` is
+`Untrusted<Str>`, and a typed agent stopped at its step limit raises `Timeout` (chapter 06).
+
+- **Reason free, constrain late** (chapter 05). The structured `think` built-ins take
+  `lower: single | two_call` and `tokens`; the default is `single`. A `think.steps` whose answer
+  holds a `Quote` lowers as `two_call`.
+- **Scripted typed subagents** (chapter 06, `eval`). `eval.script_agent` answers
+  `agents.spawn_as`, `join_as` and `delegate_as` in `test` blocks, and `eval.agent_calls`
+  returns what each call asked. `HOST_API_VERSION` and `TAPE_VERSION` do not change: both are
+  ordinary operations only the testing host answers.
+- **Unfinished tasks** (chapter 06, `agents`). `TaskReport` and `Report` gain `unfinished?`: the
+  subagent stopped at a step cap or its loop guard with work left, and its dispatcher resumes the
+  same task. `std:default`'s `@task` entry sets it. `ratio lint` reports the same brief spawned
+  again (`W0109`).
+- **No step cap** (chapter 06, `model`). `model.loop`'s `max_steps` is `Int? = 50`, and `none` is no
+  cap, allowed only with a `guard` or a frame budget (`C0069`). `guard: { repeats, period }` stops
+  a loop that repeats itself (`LoopStop.looping`) and never counts progress as a loop.
+- **Section policies** (chapter 04). `context { manifest; memories <= 2k; …; turn }` after an
+  entry's configuration says which blocks its message is assembled from, in which order, and the
+  memory cap; the order and the cap take evolvable `tune` constants. `TaskInput` gains `keys?`.
+  `W0110` warns of an entry that never appends its turn.
+- Chapter 10: `HOST_API_VERSION` 11 (`Host::offers_context_policy`, the `policy` argument,
+  `Settings::sections`). `TAPE_VERSION` stays 10 and `IR_VERSION` 2.
+- **Compatibility.** Host API version 9 is the last released one. A host written for it, or for the
+  unreleased version 10, updates its version assertion and refuses
+  policies until it opts in. A `match` on `LoopStop` with no `_` arm needs one for `looping`. The
+  prelude grew, so closure and program hashes change, as does the hash of a package that uses one
+  of the grown types (`TaskInput`, `Report`, `HarnessConfig`), calls `model.loop` or imports
+  `std:default`.
 
 **Changes in draft 0.54.** Host API version 9 adds ordered image attachments (chapter 05),
 opt-in typed agent reports (chapters 06 and 10), and private commitment-refinement host
@@ -166,7 +202,7 @@ shared type; `HOST_API_VERSION` stays 5 and the IR version 2, and no package has
   as before, it cannot be an input of a formal evaluation, `C0058`). `compact` is admitted for
   and charged one model call against the frame's budgets, the floor of its `model ×1..6`
   row; the compactor's further calls and its tokens are the host's and are not reported to the
-  evaluator. Neither counts as a `model` effect in a harness's effect summary any more; the
+  evaluator (since host API version 10 they are reported and charged, chapter 10). Neither counts as a `model` effect in a harness's effect summary any more; the
   guarded-effect lint is unchanged (`model` is not a guarded kind).
 - Compatibility: every closure hash changes, because it names the digest of the built-in table
   and the two declarations changed it, whether or not a package calls either built-in; every

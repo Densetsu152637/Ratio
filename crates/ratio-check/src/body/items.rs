@@ -88,6 +88,12 @@ impl Checker<'_> {
                     let got = self.record_lit(&mut b, config, Some(want), Code::RecordFields);
                     self.mismatch(&b, config.span, got, want);
                     self.config_rules(&b, config, true);
+                    let entry = item
+                        .attrs
+                        .iter()
+                        .any(|a| matches!(a.name.name.as_str(), "turn" | "task"));
+                    self.section_policy_rules(&b, config, entry);
+                    b.capped = super::caps_a_loop(config);
                 }
                 self.config_logs.insert(r, std::mem::take(&mut b.log));
                 b.fns[0].ret = Ret::Known(sig.ret);
@@ -102,6 +108,7 @@ impl Checker<'_> {
             }
             ItemKind::Test(decl) => {
                 let mut b = Body::new(module, Ret::Forbidden);
+                b.test = true;
                 self.block(&mut b, &decl.body, None);
             }
             // An obligation's rules run after the analysis (`obligation`).
@@ -328,6 +335,9 @@ impl Checker<'_> {
                 .insert(Key::from(config.span), config.clone());
         }
         self.dialect_config(b, config);
+        if !declared {
+            self.misplaced_policy(b, config);
+        }
         for f in &config.fields {
             if let ast::FieldInit::Spread(x) = f {
                 self.report(
@@ -368,7 +378,7 @@ impl Checker<'_> {
     }
 
     /// Whether the expression at `span` resolved to the variant `ContextMode.main`.
-    fn is_context_main(&mut self, b: &Body, span: Span) -> bool {
+    pub(super) fn is_context_main(&mut self, b: &Body, span: Span) -> bool {
         let Some(&Res::Variant(e, i)) = self.table_of(b.module).res.get(&Key::from(span)) else {
             return false;
         };

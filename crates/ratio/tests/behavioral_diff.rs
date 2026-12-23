@@ -1,6 +1,8 @@
 //! Behavioral diff through the checked and lowered library path.
 
-use ratio::behavioral_diff::{GroupKind, Version, behavioral_diff, overlay_diff};
+use ratio::behavioral_diff::{
+    BehavioralDiff, GroupKind, UncoveredPart, Version, behavioral_diff, overlay_diff,
+};
 use ratio::checker::HarnessCheck;
 use ratio::ir::Program;
 use ratio::overlay::Overlay;
@@ -32,7 +34,7 @@ fn compile(source: &str) -> (Program, HarnessCheck) {
         .load(&ratio::QualifiedName::parse("user:app").unwrap());
     let mut checked = ratio::check(&loaded);
     let summary = checked.harness_check(&loaded);
-    assert!(summary.clean);
+    assert!(summary.clean, "{source}: {:?}", checked.diagnostics);
     let program = ratio::lower(&loaded, &checked).expect("a clean check lowers");
     (program, summary)
 }
@@ -95,7 +97,7 @@ fn review_ignores_whitespace() {
     let base = compile(SOURCE);
     let spaced = compile(&format!("\n {SOURCE}\n"));
     let diff = behavioral_diff(version(&base), version(&spaced)).unwrap();
-    assert!(diff.is_empty());
+    assert!(diff.is_empty(), "{diff:?}");
     assert_eq!(diff.groups[0].kind, GroupKind::InstructionText);
 }
 
@@ -120,6 +122,293 @@ fn review_reports_an_effect_change_without_other_edits() {
     );
     assert!(!diff.is_empty());
     assert!(!diff.protected_regions_touched());
+}
+
+/// Compile a harness with this configuration, beside two prompts it can name.
+fn configured(config: &str) -> (Program, HarnessCheck) {
+    compile(&format!(
+        r#"
+prompt short_rules() {{ system "Be brief." }}
+prompt long_rules() {{ system "Explain each step." }}
+harness run() -> Int with {{ {config} }} {{ 1 }}
+"#
+    ))
+}
+
+#[test]
+fn a_change_to_system_append_is_an_instruction_change() {
+    let without = configured("context: main");
+    let short = configured("context: main, system_append: short_rules()");
+    let long = configured("context: main, system_append: long_rules()");
+    // Each prompt is the same in every version, so only the field can report the change.
+    for (before, after, removed, added) in [
+        (&without, &short, None, Some("short_rules")),
+        (&short, &long, Some("short_rules"), Some("long_rules")),
+        (&long, &without, Some("long_rules"), None),
+    ] {
+        let diff = behavioral_diff(version(before), version(after)).unwrap();
+        let group = &diff.groups[0];
+        assert_eq!(group.kind, GroupKind::InstructionText);
+        assert!(group.kind.flagged() && diff.instruction_text_changed());
+        for (texts, expected) in [(&group.removed, removed), (&group.added, added)] {
+            assert_eq!(texts.len(), usize::from(expected.is_some()));
+            if let Some(expected) = expected {
+                assert!(texts[0].text.contains("system_append"), "{texts:?}");
+                assert!(texts[0].text.contains(expected), "{texts:?}");
+            }
+        }
+    }
+    let same = behavioral_diff(version(&short), version(&short)).unwrap();
+    assert!(!same.instruction_text_changed());
+}
+
+/// Every configuration field with two configurations that differ in it, and the group that
+/// reports the difference. `None` lists the field as one no group covers, which the diff then
+/// lists as uncovered.
+const CONFIGURATION: [(&str, &str, &str, Option<GroupKind>); 16] = [
+    ("model", r#"model: "first""#, r#"model: "second""#, None),
+    ("effort", "effort: low", "effort: high", None),
+    (
+        "thinking",
+        "thinking: { budget_tokens: 1000 }",
+        "thinking: { budget_tokens: 2000 }",
+        Some(GroupKind::Budgets),
+    ),
+    (
+        "sampling",
+        "sampling: { temperature: 0.1 }",
+        "sampling: { temperature: 0.7 }",
+        None,
+    ),
+    (
+        "tools",
+        "tools: [read_file]",
+        "tools: [grep]",
+        Some(GroupKind::Tools),
+    ),
+    (
+        "permissions",
+        "permissions: { mode: plan }",
+        "permissions: { mode: ask }",
+        None,
+    ),
+    (
+        "budget",
+        "budget: { tokens: 1000 }",
+        "budget: { tokens: 2000 }",
+        Some(GroupKind::Budgets),
+    ),
+    (
+        "limits",
+        "limits: { width: 2 }",
+        "limits: { width: 3 }",
+        None,
+    ),
+    ("context", "context: fresh", "context: none", None),
+    (
+        "sees",
+        "sees: { agents: true }",
+        "sees: { agents: false }",
+        None,
+    ),
+    (
+        "system",
+        "system: short_rules()",
+        "system: long_rules()",
+        Some(GroupKind::InstructionText),
+    ),
+    (
+        "system_append",
+        "context: main, system_append: short_rules()",
+        "context: main, system_append: long_rules()",
+        Some(GroupKind::InstructionText),
+    ),
+    ("title", r#"title: "First""#, r#"title: "Second""#, None),
+    ("attended", "attended: true", "attended: false", None),
+    (
+        "commitments",
+        r#"commitments: CommitmentView.Keys { keys: [KeyTarget.Key { name: "first.key" }] }"#,
+        r#"commitments: CommitmentView.Keys { keys: [KeyTarget.Key { name: "second.key" }] }"#,
+        None,
+    ),
+    ("max_agents", "max_agents: 1", "max_agents: 2", None),
+];
+
+/// The fields of the configuration record as the checker declares them.
+fn declared_configuration() -> Vec<String> {
+    use ratio::ast::{ItemKind, TypeKind};
+
+    let prelude = ratio::parse(include_str!("../../ratio-check/src/std/prelude.ratio"));
+    assert!(prelude.is_clean(), "{:?}", prelude.diagnostics);
+    prelude
+        .module
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            ItemKind::Type(decl) if decl.name.name == "HarnessConfig" => match &decl.ty.kind {
+                TypeKind::Record(fields) => Some(fields),
+                _ => None,
+            },
+            _ => None,
+        })
+        .expect("the prelude declares the configuration record")
+        .iter()
+        .map(|field| field.name.name.clone())
+        .collect()
+}
+
+#[test]
+fn every_configuration_field_is_covered_or_listed_as_not_covered() {
+    let mut declared = declared_configuration();
+    let mut listed: Vec<_> = CONFIGURATION
+        .iter()
+        .map(|(name, ..)| (*name).to_owned())
+        .collect();
+    // `sections` is written on an entry only, so it has its own case below.
+    listed.push("sections".to_owned());
+    declared.sort();
+    listed.sort();
+    assert_eq!(
+        declared, listed,
+        "add a new field to the diff, or to the list of fields it does not cover"
+    );
+
+    for (name, before, after, group) in CONFIGURATION {
+        let (before, after) = (configured(before), configured(after));
+        let diff = behavioral_diff(version(&before), version(&after)).unwrap();
+        match group {
+            Some(kind) => {
+                let group = diff.groups.iter().find(|group| group.kind == kind).unwrap();
+                assert!(!group.removed.is_empty(), "{name}: {diff:?}");
+                assert!(!group.added.is_empty(), "{name}: {diff:?}");
+            }
+            None => assert!(
+                diff.groups
+                    .iter()
+                    .all(|group| group.removed.is_empty() && group.added.is_empty()),
+                "{name} is covered: {diff:?}"
+            ),
+        }
+        let fields = uncovered_fields(&diff);
+        // Every change needs a decision, shown or not: what says how far a program may go, and
+        // a prompt given by a call.
+        assert!(fields.contains(&name), "{name}: {diff:?}");
+    }
+}
+
+fn uncovered_fields(diff: &BehavioralDiff) -> Vec<&str> {
+    diff.uncovered
+        .iter()
+        .filter_map(|part| match &part.part {
+            UncoveredPart::Configuration(field) => Some(field.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// An entry with this section policy, or with none.
+fn entry(policy: &str) -> (Program, HarnessCheck) {
+    compile(&format!(
+        "@task\npub harness task(task: TaskInput) -> Report\n  with {{ context: main }}\n  \
+         {policy}\n{{\n  context.append_task(context.main(), task)\n  \
+         {{ text: \"appended\", ok: true }}\n}}\n"
+    ))
+}
+
+#[test]
+fn a_change_to_the_section_policy_alone_is_shown() {
+    let none = entry("");
+    let short = entry("context { manifest; turn }");
+    let pins = entry("context { manifest; pins; turn }");
+    let capped = entry("context { manifest; memories <= 100; turn }");
+    let recapped = entry("context { manifest; memories <= 200; turn }");
+    for (before, after) in [
+        (&none, &short),
+        (&short, &pins),
+        (&pins, &short),
+        (&short, &none),
+        (&capped, &recapped),
+    ] {
+        let diff = behavioral_diff(version(before), version(after)).unwrap();
+        let group = &diff.groups[0];
+        assert!(diff.instruction_text_changed(), "{diff:?}");
+        assert!(
+            group
+                .removed
+                .iter()
+                .chain(&group.added)
+                .all(|text| text.text.contains("sections")),
+            "{diff:?}"
+        );
+        // The policy caps what memories may take, so it is listed as well as shown.
+        let listed: Vec<_> = diff.uncovered.iter().map(ToString::to_string).collect();
+        assert_eq!(
+            listed,
+            ["widening: configuration `sections` of main.ratio::task"]
+        );
+    }
+}
+
+/// The parts `after` changes and no group shows, as the refusal names them.
+fn uncovered(before: &str, after: &str) -> Vec<String> {
+    let (before, after) = (compile(before), compile(after));
+    let diff = behavioral_diff(version(&before), version(&after)).unwrap();
+    diff.uncovered.iter().map(ToString::to_string).collect()
+}
+
+#[test]
+fn a_change_no_group_shows_is_listed() {
+    const BASE: &str = r#"
+const LIMIT: Int = 1
+prompt rules() { instruct "Be brief." }
+fn helper() -> Int { LIMIT }
+harness run() -> Int with { model: "first" } { helper() }
+"#;
+    for (old, new, expected) in [
+        (
+            "fn helper() -> Int { LIMIT }",
+            "fn helper() -> Int { LIMIT + 1 }",
+            "may widen: main.ratio::helper",
+        ),
+        (
+            "LIMIT: Int = 1",
+            "LIMIT: Int = 2",
+            "may widen: main.ratio::LIMIT",
+        ),
+        (
+            r#"model: "first""#,
+            r#"model: "second""#,
+            "widening: configuration `model` of main.ratio::run",
+        ),
+        (
+            "harness run()",
+            "fn extra() -> Int { 2 }\nharness run()",
+            "may widen: main.ratio::extra",
+        ),
+    ] {
+        assert_eq!(uncovered(BASE, &BASE.replace(old, new)), [expected]);
+    }
+    let prompt = BASE.replace("Be brief.", "Explain each step.");
+    assert_eq!(uncovered(BASE, &prompt), [] as [String; 0]);
+}
+
+#[test]
+fn a_covered_field_moved_between_configurations_is_not_hidden() {
+    let source = |first: &str, second: &str| {
+        format!(
+            "prompt short_rules() {{ system \"Be brief.\" }}\n\
+             fn one() -> Int {{ 1 }}\n\
+             harness run() -> Int {{\n  let a = with {{ {first} }} {{ one() }}\n  \
+             let b = with {{ {second} }} {{ one() }}\n  a + b\n}}\n"
+        )
+    };
+    let field = "system: short_rules()";
+    let (before, after) = (
+        compile(&source(field, "title: \"a\"")),
+        compile(&source("", &format!("title: \"a\", {field}"))),
+    );
+    let diff = behavioral_diff(version(&before), version(&after)).unwrap();
+    assert!(!diff.is_empty(), "{diff:?}");
 }
 
 const TUNED: &str = r#"

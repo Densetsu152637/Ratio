@@ -185,7 +185,7 @@ pub(super) fn score_job(c: &Ctx, heap: &Heap) -> Result<Box<dyn Job>, RtError> {
         |pr| {
             pr.part("instruct", &[], Labels::NONE)?;
             pr.part("criteria", &[], Labels::NONE)?;
-            pr.trusted(lines, criteria.quick())?;
+            pr.trusted(lines.clone(), criteria.quick())?;
             pr.data("candidate", &cand)
         },
     )

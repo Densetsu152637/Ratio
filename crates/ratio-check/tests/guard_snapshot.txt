@@ -1,5 +1,7 @@
 effects/T1-thought-output-is-model-derived.ratio main.ratio C0039 34:13
 effects/T1-thought-output-is-model-derived.ratio main.ratio C0053 42:12
+effects/T3-signal-labels.ratio main.ratio C0039 12:13
+effects/T3-signal-labels.ratio main.ratio C0053 20:14
 lint/stated-gate/guard-dedupe.ratio main.ratio C0039 10:13
 lint/stated-gate/guard-dedupe.ratio main.ratio C0053 26:16
 obligations/ok-workflow-merge.ratio main.ratio C0039 11:13

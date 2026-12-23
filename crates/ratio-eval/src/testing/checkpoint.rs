@@ -3,6 +3,7 @@
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
+use super::agents::Agents;
 use super::{
     Attempts, DeclaredTools, EffectKey, GoldenUpdates, History, Kind, Record, TestingHost,
     ToolQueues, invalid, lock,
@@ -18,6 +19,7 @@ pub(super) struct Checkpoint {
     pub(super) attempts: History,
     script: ScriptCheckpoint,
     tools: ToolFixtures,
+    agents: Arc<Agents>,
     fixture_bytes: u64,
     golden_cursor: Option<usize>,
     wall_reads: u64,
@@ -71,6 +73,7 @@ impl TestingHost {
                 .map_or_else(History::default, |a| a.snapshot()),
             script: self.inner.checkpoint(),
             tools,
+            agents: Arc::clone(&lock(&self.rec).agents),
             fixture_bytes: self.fixture_bytes.load(Ordering::SeqCst),
             wall_reads: self.fixture_wall_reads(),
             after_cache_done: self.after_cache_done.load(Ordering::Relaxed),
@@ -86,6 +89,7 @@ impl TestingHost {
         self.rec = Mutex::new(Record {
             tools: Arc::clone(&checkpoint.tools.tools),
             declared: Arc::clone(&checkpoint.tools.declared),
+            agents: Arc::clone(&checkpoint.agents),
             ..Record::default()
         });
         self.fixture_bytes

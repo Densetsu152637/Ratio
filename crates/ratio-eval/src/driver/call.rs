@@ -111,6 +111,9 @@ impl Scheduler {
         {
             return;
         }
+        if crate::context_policy::applies(&req.builtin) && !self.policy_request(id, &mut req) {
+            return;
+        }
         if discarded_answer {
             // Validate the prepared request and account for any recorded agent start
             // before taking the recorded cancellation.
@@ -208,6 +211,33 @@ impl Scheduler {
         }
     }
 
+    /// Adds an entry's section policy to an append (chapter 04, "Section policies"): a request
+    /// without a policy goes on unchanged, and a host that assembles none is never sent one, so
+    /// a policy is not silently ignored. Returns whether the request goes on to the host.
+    fn policy_request(&mut self, id: TaskId, req: &mut EffectRequest) -> bool {
+        let Some(sections) = req.frame.settings.sections.clone() else {
+            return true;
+        };
+        let loc = req.loc;
+        let refused = if !self.replaying() && !self.host.offers_context_policy() {
+            Some(HostError::unsupported(
+                "this host assembles no section policy (`context { … }`)",
+            ))
+        } else {
+            let caps = req.frame.scope.commitments.clone();
+            let prepared = self.machine_of(id).prepared();
+            crate::context_policy::prepare(prepared, &caps, &sections, &mut req.args)
+                .err()
+                .map(crate::commitments::Refused::into_host_error)
+        };
+        let Some(refused) = refused else {
+            return true;
+        };
+        let e = self.rt(id, refused, loc);
+        self.resume(id, Err(e));
+        false
+    }
+
     /// A host's answer to `meta.setting`, bounded (chapter 06): `none` or text of at most
     /// [`ratio_check::SETTING_VALUE_MAX`] bytes. Applied to a live answer and to one taken from
     /// a tape, before either is recorded or used, so no host and no crafted tape can hand the
@@ -269,6 +299,10 @@ impl Scheduler {
         };
         if input.is_none() {
             if let Some(e) = self.decoding_refusal(id, &key, &frame, &call, loc) {
+                self.withdraw_resume_reissue(&req);
+                return self.resume(id, Err(e));
+            }
+            if let Some(e) = self.watch_refusal(id, &key, &frame, &call, loc) {
                 self.withdraw_resume_reissue(&req);
                 return self.resume(id, Err(e));
             }
@@ -346,6 +380,7 @@ impl Scheduler {
         let key = admitted.key.to_string();
         let answered = tape.prefix_has_entry(&key);
         if answered
+            && admitted.reservations.is_empty()
             && let Some(event) = crate::tape::issue_event(&admitted.key, &admitted.call)
             && !tape.consume_prefix_event(&event)
         {
@@ -414,7 +449,10 @@ impl Scheduler {
     ) {
         // For a call with no admission, attempt its write-ahead entry before dispatch.
         // Private refinement checks whether the recorder could retain that entry.
+        // An admitted operation (a compaction, a safe point) has its `admit` line instead: a
+        // tape refuses a call that is both admitted and issued.
         if !self.resuming()
+            && a.reservations.is_empty()
             && let Some(ev) = crate::tape::issue_event(&a.key, &a.call)
         {
             self.record(ev);
@@ -427,7 +465,9 @@ impl Scheduler {
             key: a.key,
             cancel: token.clone(),
             deadline: self.deadline(id),
+            compactor: crate::host::CompactorMeter::default(),
         };
+        let compactor = ecx.compactor.clone();
         let call = match a.call {
             Call::Stream(m) => {
                 return self.start_stream(id, req, m, a.reservations, ecx, a.input);
@@ -454,6 +494,7 @@ impl Scheduler {
             bound,
             cancelling: None,
             input_bearing: a.input_bearing,
+            compactor,
         });
         self.first_poll(id, flight, cx);
     }
@@ -685,8 +726,9 @@ impl Scheduler {
                 })
             }
             Call::Op(o) => {
-                // A compaction is charged the model call it was admitted for; the compactor's
-                // further calls (up to six) and its tokens are the host's, not reported to it.
+                // A compaction is charged at least the model call it was admitted for. What the
+                // compactor really used is reported through `EffectCtx::compactor` and
+                // counted when the call completes, as for any call that compacts.
                 let charge = Amounts {
                     model_calls: u64::from(is_compaction(&o)),
                     ..Amounts::default()
@@ -726,7 +768,12 @@ impl Scheduler {
                 .filter(|t| t.replaying())
                 .map(|t| (t, ecx.key.to_string()))
         });
-        answer(host.generate(frame, ecx, m), move |r| {
+        let watched = m.loop_watch.is_some();
+        answer(host.generate(frame, ecx, m), move |mut r| {
+            // A loop signal no request asked for is not the program's to see.
+            if !watched {
+                r.loop_signal = None;
+            }
             let mut v = bridge::response_value(&r);
             if let Some(model) = &rated {
                 if let Some((t, k)) = &check {
@@ -807,6 +854,55 @@ impl Scheduler {
             t.output(&ev);
         }
         let _ = self.host.emit(frame, ev);
+    }
+
+    /// A watched request (`model.generate_watched`, host API 12) to a model whose card says its
+    /// backend does not stream reasoning is `Unsupported`, before anything is admitted or sent,
+    /// and a `log.warn` event names the model once per call site. A replay of an admitted call
+    /// takes the recorded answer.
+    fn watch_refusal(
+        &mut self,
+        id: TaskId,
+        key: &EffectKey,
+        frame: &FrameCtx,
+        call: &Call,
+        loc: Loc,
+    ) -> Option<RtError> {
+        let Call::Model(m) = call else {
+            return None;
+        };
+        m.loop_watch?;
+        let admitted = self
+            .tape
+            .as_ref()
+            .filter(|t| t.replaying())
+            .is_some_and(|t| t.admitted_card(&key.to_string()).is_some());
+        if admitted {
+            return None;
+        }
+        // Admission resolves the model again and reports the error.
+        let card = self.host.resolve_model(frame, &m.model).ok()?;
+        if card.card.reasoning_stream {
+            return None;
+        }
+        let message = format!(
+            "`model.generate_watched` needs a backend that streams reasoning, and that of the \
+             model `{}` does not",
+            m.model.0
+        );
+        if self.watch_warned.insert(key.site) && !self.replaying() {
+            let ev = crate::host::RatioEvent {
+                builtin: Arc::from("log.warn"),
+                key: key.clone(),
+                args: vec![(Arc::from("message"), Value::text(&message))],
+                secret: false,
+            };
+            if let Some(t) = &self.tape {
+                t.output(&ev);
+            }
+            let _ = self.host.emit(frame, ev);
+        }
+        Some(self.rt(id, HostError::unsupported(message), loc))
     }
 
     /// A request that requires its schema enforced (`decoding: constrained`) on a model

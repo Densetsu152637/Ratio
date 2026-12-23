@@ -65,6 +65,7 @@
 
 use std::fmt::Write as _;
 
+use crate::policy;
 use crate::stack::{self, FALLBACK_DEPTH};
 
 use crate::ast::{
@@ -498,12 +499,51 @@ impl Printer {
         self.ret_type(decl.ret.as_ref());
         self.effects_clause(decl.effects.as_ref());
         if let Some(config) = &decl.config {
-            self.w(" with ");
-            self.record(config);
+            self.harness_config(config);
         }
         self.w(" ");
         self.block(&decl.body);
         self.where_block(decl.where_.as_ref());
+    }
+
+    /// ` with { … }`, and the ` context { … }` clause its last field stands for, if it does.
+    fn harness_config(&mut self, config: &RecordLit) {
+        let Some(clause) = policy::clause(config) else {
+            self.w(" with ");
+            self.record(config);
+            return;
+        };
+        if let Some((_, rest)) = config.fields.split_last()
+            && !rest.is_empty()
+        {
+            self.w(" with ");
+            self.record_fields(rest);
+        }
+        self.w(" context { ");
+        if let Some(order) = clause.order {
+            self.w("order ");
+            self.expr(order);
+            self.w("; ");
+        }
+        for (i, part) in clause.parts.into_iter().enumerate() {
+            if i > 0 {
+                self.w("; ");
+            }
+            self.ident(part);
+            match (part.name.as_str(), clause.memories, clause.commitments) {
+                ("memories", Some(cap), _) => {
+                    self.w(" <= ");
+                    self.expr(cap);
+                }
+                ("commitments", _, Some(keys)) => {
+                    self.w("(");
+                    self.expr(keys);
+                    self.w(")");
+                }
+                _ => {}
+            }
+        }
+        self.w(" }");
     }
 
     /// `obligation before(a | b) requires check(args)` or `obligation dominates(effects: [a, b])

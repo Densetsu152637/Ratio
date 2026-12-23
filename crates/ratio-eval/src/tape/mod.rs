@@ -91,7 +91,6 @@ mod refinement;
 mod resolver;
 mod resumable;
 mod resume;
-#[allow(dead_code)] // Scheduler timing queries and deadline release are wired in S4.
 pub(crate) mod resume_clock;
 mod resume_runtime;
 #[cfg(test)]
@@ -1705,6 +1704,7 @@ fn model_from(j: &J) -> Result<ModelCall, String> {
             logprobs,
             // Not recorded: no admission reads it.
             thinking_cap: false,
+            reasoning_stream: false,
         },
         min_reply: opt_from(j, "min_reply")?.unwrap_or(crate::frame::MIN_REPLY_TOKENS),
     })
@@ -2982,6 +2982,10 @@ impl Host for TapeHost {
 
     fn offers_typed_agent_reports(&self) -> bool {
         self.metadata_host().offers_typed_agent_reports()
+    }
+
+    fn offers_context_policy(&self) -> bool {
+        self.metadata_host().offers_context_policy()
     }
 
     fn offers_ratio_tools(&self) -> bool {

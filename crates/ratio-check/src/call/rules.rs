@@ -67,7 +67,11 @@ impl Checker<'_> {
                 "T",
                 "a `Computed` is made only by an evaluator, never decoded from JSON",
             ),
-            ("model", "generate_as" | "chat_as" | "generate_rated" | "cascade" | "extract") => (
+            (
+                "model",
+                "generate_as" | "chat_as" | "generate_rated" | "generate_watched" | "cascade"
+                | "extract",
+            ) => (
                 "T",
                 "a `Computed` is made only by an evaluator, never written by a model",
             ),
@@ -328,6 +332,33 @@ impl Checker<'_> {
         }
     }
 
+    /// Whether this call writes a `lower` other than the literal `two_call`: the only form of
+    /// `think.steps` that cannot check a `Quote` (an omitted `lower` becomes `two_call` then).
+    pub(super) fn writes_single_lowering(
+        &self,
+        b: &Body,
+        site: &CallSite<'_>,
+        slots: &[Option<ArgSource>],
+    ) -> bool {
+        let Some(Some(ArgSource::Arg(slot))) =
+            site.sig.by_name.get("lower").and_then(|i| slots.get(*i))
+        else {
+            return false;
+        };
+        let Some(arg) = site.args.get(*slot) else {
+            return false;
+        };
+        let Some(&crate::tables::Res::Variant(kinds, variant)) = self
+            .table_of(b.module)
+            .res
+            .get(&crate::tables::Key::from(arg.value.span))
+        else {
+            return true;
+        };
+        self.prelude_enum("Lowering") != Some(kinds)
+            || self.types.enum_def(kinds).variants[variant].name != "two_call"
+    }
+
     /// `C0054` and `C0055`: a `Quote` in the type argument of a built-in that cannot check one
     /// (chapter 03, `Quote`; chapter 05, "Quoted fields"). `named` are the call's type
     /// arguments with the names the built-in's signature gives them.
@@ -337,6 +368,7 @@ impl Checker<'_> {
         module: &str,
         fname: &str,
         named: &[(String, TypeId)],
+        single: bool,
         span: Span,
     ) {
         let (param, code, why) = match (module, fname) {
@@ -365,10 +397,10 @@ impl Checker<'_> {
                 Code::QuoteNoEvidence,
                 "a conversation's messages are not evidence a `Quote` can be checked against",
             ),
-            ("think", "steps") => (
+            ("think", "steps") if single => (
                 "A",
                 Code::QuoteNoEvidence,
-                "the steps' notes are not evidence a `Quote` can be checked against",
+                "`lower: single` cannot check a `Quote`; write `lower: two_call` or omit `lower`",
             ),
             _ => return,
         };

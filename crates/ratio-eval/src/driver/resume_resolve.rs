@@ -2,7 +2,7 @@
 
 use super::refinement;
 use super::resume_reissue::complete_interrupted_holds;
-use super::{DeferredSuspension, Scheduler, TaskId, model_floor, rated_value};
+use super::{DeferredSuspension, Scheduler, TaskId, is_safe_point, model_floor, rated_value};
 use crate::frame::Reservation;
 use crate::host::bridge::{self, Call};
 use crate::host::{CancelClass, Host, HostError, Labelled, ToolInvocation};
@@ -178,7 +178,12 @@ impl Scheduler {
             // cannot prove that the earlier attempt did not run.
             return Ok(Recovery::Fail);
         }
-        let issued = match admission_count(call) {
+        // A safe point recorded before it was admitted has no admission to count.
+        let needed = match call {
+            Call::Op(o) if is_safe_point(o) => (tape.prefix_admitted_count(key) as u64).min(1),
+            _ => admission_count(call),
+        };
+        let issued = match needed {
             0 => tape.prefix_open_issued(key).is_some(),
             needed => tape.prefix_admitted_count(key) as u64 == needed,
         };
@@ -239,7 +244,10 @@ impl Scheduler {
                 decided(
                     resolver.generate(frame, &key, model),
                     Recovery::Reissue,
-                    |reply| {
+                    |mut reply| {
+                        if model.loop_watch.is_none() {
+                            reply.loop_signal = None;
+                        }
                         let value = bridge::response_value(&reply);
                         if rated {
                             let name = self

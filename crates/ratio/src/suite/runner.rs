@@ -31,6 +31,10 @@ pub struct RunMeasurement {
     pub wall: Duration,
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one isolated run needs its whole configuration and its cancellation"
+)]
 pub(super) fn run_target(
     prepared: &Arc<Prepared>,
     entry: Entry,
@@ -39,6 +43,7 @@ pub(super) fn run_target(
     limits: Limits,
     session: &Session,
     tape: Arc<TapeHost>,
+    cancel: &CancelToken,
 ) -> Result<RunMeasurement, LabError> {
     let wall_start = Instant::now();
     let host = Arc::clone(&tape) as Arc<dyn Host>;
@@ -48,7 +53,7 @@ pub(super) fn run_target(
             entry,
             args,
             limits,
-            CancelToken::new(),
+            cancel.clone(),
             session,
             host,
             overlay,
@@ -59,7 +64,7 @@ pub(super) fn run_target(
             entry,
             args,
             limits,
-            CancelToken::new(),
+            cancel.clone(),
             session,
             host,
         )
@@ -112,7 +117,7 @@ pub(super) fn entry_origin(
 pub(super) struct Target {
     pub(super) prepared: Arc<Prepared>,
     pub(super) entry: Entry,
-    origin: Option<FrameOrigin>,
+    pub(super) origin: Option<FrameOrigin>,
     pub(super) pin: Pin,
     pub(super) overlay: Option<ApprovedOverlay>,
 }
@@ -191,8 +196,26 @@ pub fn evaluate(
     versions: LabVersions<'_>,
     services: &dyn LabServices,
 ) -> Result<Evidence, LabError> {
+    evaluate_cancellable(config, versions, services, &CancelToken::new())
+}
+
+/// [`evaluate`], stopped by `cancel`: the running arm ends at its next checkpoint and no
+/// further canary, arm or case starts.
+///
+/// # Errors
+///
+/// As [`evaluate`], and [`LabError::Cancelled`] once `cancel` is set.
+pub fn evaluate_cancellable(
+    config: &LabConfig,
+    versions: LabVersions<'_>,
+    services: &dyn LabServices,
+    cancel: &CancelToken,
+) -> Result<Evidence, LabError> {
     let lab = &config.0;
     let diff = review_diff(&versions)?;
+    let source = |version: &Version<'_>| version.program.source_hash().ok_or(LabError::Version);
+    let baseline_source = source(&versions.baseline)?;
+    let candidate_source = source(&versions.candidate)?;
     let baseline = Target::checked(&versions.baseline, &lab.package, &lab.entry, None)?;
     let candidate = Target::checked(
         &versions.candidate,
@@ -200,11 +223,14 @@ pub fn evaluate(
         &lab.entry,
         versions.overlay,
     )?;
+    check_cancelled(cancel)?;
     let canary = services.canary(CanaryRun {
         pinned_canary: lab.hashes.canary,
         candidate: &versions.candidate,
         overlay: versions.overlay,
+        cancel: cancel.clone(),
     });
+    check_cancelled(cancel)?;
     let canary = check_canary(canary.as_ref());
     let cases = lab
         .cases
@@ -214,11 +240,29 @@ pub fn evaluate(
             Ok(CaseEvidence {
                 id: case.id.clone(),
                 visibility: case.visibility,
-                baseline: evaluate_arm(config, &baseline, case, Side::Baseline, seed, services)?,
-                candidate: evaluate_arm(config, &candidate, case, Side::Candidate, seed, services)?,
+                baseline: evaluate_arm(
+                    config,
+                    &baseline,
+                    case,
+                    Side::Baseline,
+                    seed,
+                    services,
+                    cancel,
+                )?,
+                candidate: evaluate_arm(
+                    config,
+                    &candidate,
+                    case,
+                    Side::Candidate,
+                    seed,
+                    services,
+                    cancel,
+                )?,
             })
         })
         .collect::<Result<Vec<_>, LabError>>()?;
+    // The last grade may have run while the host cancelled.
+    check_cancelled(cancel)?;
     let review = UserView::new(cases);
     let prediction = versions
         .prediction
@@ -227,6 +271,8 @@ pub fn evaluate(
         hashes: lab.hashes,
         baseline: baseline.pin,
         candidate: candidate.pin,
+        baseline_source,
+        candidate_source,
         review,
         diff,
         prediction,
@@ -291,7 +337,9 @@ fn evaluate_arm(
     side: Side,
     seed: [u8; 32],
     services: &dyn LabServices,
+    cancel: &CancelToken,
 ) -> Result<VariantEvidence, LabError> {
+    check_cancelled(cancel)?;
     let lab = &config.0;
     let inner = fresh_host(target, &lab.scope, case, seed)?;
     services.configure(LabRun { side, case, seed }, inner.scripted())?;
@@ -311,7 +359,10 @@ fn evaluate_arm(
         lab.limits,
         &lab_session(&lab.scope),
         Arc::clone(&tape),
+        cancel,
     )?;
+    // A stopped arm is not graded.
+    check_cancelled(cancel)?;
     let (reply, mut failure) = reply(&target.prepared, lab.entry.input, result.outcome);
     if tape.truncated() {
         failure = Some("TapeIncomplete".to_owned());
@@ -343,6 +394,14 @@ fn evaluate_arm(
         failure,
         tape: (!tape.truncated()).then(|| tape.tape()),
     })
+}
+
+fn check_cancelled(cancel: &CancelToken) -> Result<(), LabError> {
+    if cancel.is_cancelled() {
+        Err(LabError::Cancelled)
+    } else {
+        Ok(())
+    }
 }
 
 pub(super) fn lab_session(scope: &Scope) -> Session {
@@ -385,7 +444,11 @@ pub(super) fn input(
     Ok(vec![record.map_err(|_| LabError::Entry)?])
 }
 
-fn reply(prepared: &Prepared, kind: InputKind, outcome: Outcome) -> (String, Option<String>) {
+pub(super) fn reply(
+    prepared: &Prepared,
+    kind: InputKind,
+    outcome: Outcome,
+) -> (String, Option<String>) {
     let value = match outcome {
         Outcome::Returned(value) => value,
         Outcome::Raised(error) => return (String::new(), Some(error.kind(prepared))),
