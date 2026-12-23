@@ -383,7 +383,7 @@ harness run() -> Int with { model: "first" } { helper() }
         assert_eq!(uncovered(BASE, &BASE.replace(old, new)), [expected]);
     }
     let prompt = BASE.replace("Be brief.", "Explain each step.");
-    assert!(uncovered(BASE, &prompt).is_empty());
+    assert_eq!(uncovered(BASE, &prompt), [] as [String; 0]);
 }
 
 #[test]

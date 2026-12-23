@@ -623,7 +623,10 @@ fn the_gate_refuses_a_change_the_diff_does_not_show() {
     const BASE: &str = "fn main() -> Str { \"a\" }";
     assert_eq!(gate(BASE, BASE), Ok(()));
     let refusal = gate(BASE, "fn main() -> Str { \"b\" }").unwrap_err();
-    assert!(matches!(refusal, PromotionRefusal::Uncovered(_)), "{refusal}");
+    assert!(
+        matches!(refusal, PromotionRefusal::Uncovered(_)),
+        "{refusal}"
+    );
     assert_eq!(
         refusal.to_string(),
         "the behavioral diff does not cover a change to definition of main.ratio::main"

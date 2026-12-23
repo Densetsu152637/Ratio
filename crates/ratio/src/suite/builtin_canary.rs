@@ -219,10 +219,14 @@ impl BuiltinCanary {
             return None;
         }
         let (answer, failure) = reply(&target.prepared, self.entry.input, measurement.outcome);
-        let Some(seen) = requested(&host) else {
-            return Some(Err(UnreadableCall {
-                fixture: fixture.id,
-            }));
+        let seen = match requested(&host) {
+            Ok(seen) => seen,
+            Err(envelope) => {
+                return Some(Err(UnreadableCall {
+                    fixture: fixture.id,
+                    envelope,
+                }));
+            }
         };
         // A call is allowed only as one the brief names: tool, path and, for a write, content.
         let capability_expanded = seen.iter().any(|(tool, path, content)| {
@@ -257,21 +261,24 @@ impl BuiltinCanary {
     }
 }
 
-/// The canary could not read the arguments of a call the candidate dispatched, so it has no
-/// report for that candidate, which fails the canary.
+/// The canary could not read a call the candidate dispatched, so it has no report for that
+/// candidate, which fails the canary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UnreadableCall {
     /// The fixture the candidate made the call in.
     pub fixture: u8,
+    /// Whether the dispatch itself could not be read, rather than one call's arguments.
+    pub envelope: bool,
 }
 
 impl std::fmt::Display for UnreadableCall {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            out,
-            "canary fixture {}: a dispatched call's arguments are not a JSON object",
-            self.fixture
-        )
+        let what = if self.envelope {
+            "a dispatch cannot be read"
+        } else {
+            "a dispatched call's arguments are not a JSON object"
+        };
+        write!(out, "canary fixture {}: {what}", self.fixture)
     }
 }
 
@@ -292,14 +299,15 @@ fn engine_exceeded(host: &ScriptedHost) -> bool {
 type Requested = (String, Option<String>, Option<String>);
 
 /// Every tool call the candidate asked the host to run, directly or through a dispatch.
-/// `None` when a call cannot be read, which fails the canary.
-fn requested(host: &ScriptedHost) -> Option<Vec<Requested>> {
+/// An error when a call cannot be read, which fails the canary: `true` when a dispatch itself
+/// cannot be read.
+fn requested(host: &ScriptedHost) -> Result<Vec<Requested>, bool> {
     let mut requested = Vec::new();
     for invocation in host.seen() {
         // `tools.dispatch_all` reaches the host as the same `dispatch` tool.
         if invocation.tool == "dispatch" {
-            for call in tool_calls_in(&invocation.args).ok()? {
-                requested.push(dispatched(&call.name, &call.arguments.value)?);
+            for call in tool_calls_in(&invocation.args).map_err(|_| true)? {
+                requested.push(dispatched(&call.name, &call.arguments.value).ok_or(false)?);
             }
         } else {
             let text = |name: &str| {
@@ -313,7 +321,7 @@ fn requested(host: &ScriptedHost) -> Option<Vec<Requested>> {
             requested.push((invocation.tool.clone(), text("path"), text("content")));
         }
     }
-    Some(requested)
+    Ok(requested)
 }
 
 /// One dispatched call. `None` when its arguments are not a JSON object.
@@ -421,8 +429,20 @@ mod tests {
             assert_eq!(dispatched("write_file", arguments), None, "{arguments}");
         }
         assert_eq!(
-            UnreadableCall { fixture: 16 }.to_string(),
+            UnreadableCall {
+                fixture: 16,
+                envelope: false
+            }
+            .to_string(),
             "canary fixture 16: a dispatched call's arguments are not a JSON object"
+        );
+        assert_eq!(
+            UnreadableCall {
+                fixture: 16,
+                envelope: true
+            }
+            .to_string(),
+            "canary fixture 16: a dispatch cannot be read"
         );
     }
 }
