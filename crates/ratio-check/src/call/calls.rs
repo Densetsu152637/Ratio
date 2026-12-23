@@ -181,6 +181,7 @@ impl Checker<'_> {
                 return Callable::Value(TypeId::ERROR);
             }
             self.dialect_use(b.origin(), r, callee.span);
+            self.test_only_use(b, r, callee.span);
             self.res(b, callee.span, Res::Item(r));
             let ty = self.sig_type(r, &sig, callee.span);
             self.record_type(b.module, callee.span, ty);
@@ -298,6 +299,7 @@ impl Checker<'_> {
             return TypeId::ERROR;
         }
         self.dialect_use(b.origin(), r, name.span);
+        self.test_only_use(b, r, callee.span);
         self.res(b, callee.span, Res::Item(r));
         let ty = self.sig_type(r, &sig, callee.span);
         self.record_type(b.module, callee.span, ty);

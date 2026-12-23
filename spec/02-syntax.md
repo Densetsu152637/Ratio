@@ -31,7 +31,7 @@ also their JSON spelling; other variants are `UpperCamel`; everything else is `s
 warns on other spellings (`W0001`, chapter 10). `_` alone is the wildcard pattern, and in expression position
 the placeholder of an implicit closure (rule 12).
 
-**Keywords** (reserved everywhere except after `.` and `::`, see below): `and as break catch const
+**Keywords** (reserved everywhere except as a member name and a field name, see below): `and as break catch const
 continue defer do else enum false fn for harness if import in is let loop match none not or
 prompt pub raise repeat return test true try type var while with`.
 
@@ -48,6 +48,29 @@ prompt pub raise repeat return test true try type var while with`.
 | `where` | directly after the `}` that closes the body of a `fn` or `harness` item | an ordinary name (`let where = 1`) |
 | `obligation` | at the start of an item, when `before (` or `dominates (` follows | an ordinary name; `before`, `dominates`, `effects` and `requires` are read by their text and stay names |
 | `tool` | at the start of an item (after its attributes and `pub`), followed by a name and `(` | an ordinary name (`let tool = 1`, `fn tool()`) |
+
+**Field names.** A field may be named by any keyword wherever only a field name can stand:
+directly before the field's `:` (or `?:`) inside braces, that is in a record type or a variant's
+fields, in a record or variant literal or a `with { … }` record, and in a record or variant
+pattern. A prompt body's own braces hold sections, not fields, so this does not apply to them.
+Nor does it to a word after `let`, `var`, `const` or `|`, or between a closure's parameters:
+there the word starts a pattern or names a variable, and it stays a keyword.
+The plain form is the only form, and `ratio fmt` writes it:
+
+```ratio
+type Idea = { test: Str, type?: Str, match: Int }
+
+fn read() -> Str {
+  let idea: Idea = { test: "a", match: 1 }
+  let { test: t, .. } = idea    // read by pattern
+  let n = idea.match            // read as a member
+  t
+}
+```
+
+A keyword has **no shorthand** (`{ test }` is `P0001`, and the message gives `test: value`),
+since no binding can have that name. A JSON member whose name is not an identifier
+(`content-type`) still has no field form; read such a value as `Json`.
 
 **Members.** After `.`, `?.` and `::`, any keyword is an identifier, so `model.loop`,
 `meta.harness` and `e.kind is Denied` need no escaping.

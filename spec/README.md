@@ -11,7 +11,9 @@ and `ratio check`) are built in this repository, as are stage L (`ratio lint`), 
 **Changes in draft 0.55.** The loop watch (chapter 05): `model.generate_watched`, `C0071` and
 host API version 12. Loops without a step cap, unfinished tasks and section policies
 (R-HL/S7). Two further checker codes (`C0069`, `C0070`), two lint rules (`W0109`, `W0110`), one
-grammar clause from the latter; two test built-ins (below).
+grammar clause from the latter; two test built-ins (below). Reserved words name fields (chapter 02); the
+testing host's scripting built-ins are test code only (`C0072`), `AgentCall.brief` is
+`Untrusted<Str>`, and a typed agent stopped at its step limit raises `Timeout` (chapter 06).
 
 - **Reason free, constrain late** (chapter 05). The structured `think` built-ins take
   `lower: single | two_call` and `tokens`; the default is `single`. A `think.steps` whose answer

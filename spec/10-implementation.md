@@ -911,6 +911,7 @@ the limits; `C0031`, `C0032`, `C0039`, `C0053` and `C0063` are warnings):
 | `C0069` | A `model.loop` whose `max_steps` is `none`, or may be, with neither a `guard` nor a `budget` of `tokens`, `cost`, `wall`, `model_calls` or `tool_calls` on a frame written around it (chapter 06, `model`) |
 | `C0070` | A section policy (`context { … }`, the configuration field `sections`) that is not a `@turn` or `@task` entry's own with `context: main`, leaves out `manifest` or `turn`, names a section twice, caps the memories below 0, or takes an order that is not its own sections (chapter 04, *Section policies*) |
 | `C0071` | The `nudge` of `model.generate_watched` that is not a string literal without interpolation or a `const`, or the built-in named as a value (chapter 05, *The loop watch*) |
+| `C0072` | A scripting built-in of the testing host (`eval.script_model`, `eval.script_tool`, `eval.script_agent`, `eval.agent_calls`) named outside a `test` block (chapter 06, `eval`, *Scripting the host in tests*) |
 
 The lint diagnostic codes (stage L, `ratio lint`; the rules are under [Lint rules](#lint-rules)).
 Lint adds only `W` codes. A `W` finding never changes what `ratio check` accepts, and the checker

@@ -541,6 +541,9 @@ syntax/prompt-body.ratio main.ratio C0001 5:8 no value named `body` is in scope
 syntax/prompt-body.ratio main.ratio C0001 6:6 no value named `flag` is in scope
 syntax/prompt-body.ratio main.ratio C0002 11:10 no type named `Note`
 syntax/propagate.ratio main.ratio C0026 10:11 `??` needs an option on its left, not `[Int]`
+syntax/reserved-field-names.ratio main.ratio C0038 17:3 `@x` is not a schema attribute (a field takes `@len`, `@range`, `@pattern` and `@example`)
+syntax/reserved-field-names.ratio main.ratio C0011 20:7 `none` cannot match a value of type `Int`
+syntax/reserved-field-names.ratio main.ratio C0010 20:7 this pattern does not match every value (not `_`); use `if let` or `match`
 syntax/rule-1-blocks-and-records.ratio main.ratio C0004 46:3 expected `()` in the result, found `Int`
 syntax/rule-1-blocks-and-records.ratio main.ratio C0004 51:3 expected `()` in the result, found `Int`
 syntax/rule-1-blocks-and-records.ratio main.ratio C0001 58:26 no value named `work` is in scope
@@ -942,6 +945,7 @@ taint/warn-model-trust.ratio main.ratio C0039 36:13 this effect (write) is guard
 taint/warn-needs-lookup-guard.ratio main.ratio C0053 13:12 this `trust` is guarded only by a condition derived from model or tool output                      (a model's confidence or answer decides the conversion); check the                      decision is meant to be the model's (`@allow(model_guard)` on the item                      silences this)
 taint/warn-needs-lookup-guard.ratio main.ratio C0039 21:13 this effect (write) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
 taint/warn-stated-guard.ratio main.ratio C0039 10:15 this effect (write) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
+tests/script-in-const.ratio main.ratio C0072 6:22 `eval.script_model` is test code only: call it inside a `test` block. A helper returns the replies or takes the calls as a parameter, and the `test` block makes this call
 tests/script-in-const.ratio main.ratio C0016 6:22 calling `eval.script_model` makes effects, which a constant expression may not do
 tools/err-tool-collision lib.ratio C0060 4:10 the tool `find` is offered as `ratio__app__find`, which a tool in `user:app main.ratio` is offered as too
 tools/err-tool-config.ratio main.ratio C0060 20:10 the tool `read_file` has the name of an engine tool: in a `ToolSet` the bare name would mean this tool, not the engine's; rename it
@@ -1061,6 +1065,10 @@ types/err-effect-in-constant.ratio main.ratio C0016 20:26 `reads` makes effects,
 types/err-effect-in-harness-default.ratio main.ratio C0016 7:35 calling `tools.read_file` makes effects, which a constant expression may not do
 types/err-effect-in-harness-default.ratio main.ratio C0016 14:68 calling a function value, which may make effects, in a harness's configuration or defaults
 types/err-effect-in-harness-default.ratio main.ratio C0016 18:57 calling a function value, which may make effects, in a harness's configuration or defaults
+types/err-eval-scripting-outside-tests.ratio main.ratio C0072 8:3 `eval.script_model` is test code only: call it inside a `test` block. A helper returns the replies or takes the calls as a parameter, and the `test` block makes this call
+types/err-eval-scripting-outside-tests.ratio main.ratio C0072 12:11 `eval.script_tool` is test code only: call it inside a `test` block. A helper returns the replies or takes the calls as a parameter, and the `test` block makes this call
+types/err-eval-scripting-outside-tests.ratio main.ratio C0072 16:11 `eval.agent_calls` is test code only: call it inside a `test` block. A helper returns the replies or takes the calls as a parameter, and the `test` block makes this call
+types/err-eval-scripting-outside-tests.ratio main.ratio C0035 30:11 expected `Str`, found `Untrusted<Str>`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
 types/err-examples-framed-needs-text.ratio main.ratio C0004 5:3 `examples_framed` takes text for `S`, not `Int`
 types/err-examples-section-untrusted-pool.ratio main.ratio C0035 9:17 expected `TrustedPrompt`, found `Prompt`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
 types/err-examples-untrusted-pool.ratio main.ratio C0035 8:18 expected `{ examples: [{ input: Str, output: Str, tags: [Str], verified?: Verified }], model?: Str, vectors?: [[Float]] }`, found `{ examples: [{ input: Untrusted<Str>, output: Untrusted<Str>, tags: [Untrusted<Str>], verified?: Verified }], model?:…`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)

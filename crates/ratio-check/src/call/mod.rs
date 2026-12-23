@@ -295,6 +295,36 @@ impl Checker<'_> {
         self.table(b.module).res.insert(Key::from(span), res);
     }
 
+    /// `C0072`: the testing host's scripting built-ins are named only in `test` blocks, so
+    /// package code cannot script its own answers or observe that it is under test.
+    pub(crate) fn test_only_use(&mut self, b: &Body, r: ItemRef, span: Span) {
+        let Origin::Std(s) = r.origin else {
+            return;
+        };
+        if b.test || self.std[s].name != "eval" {
+            return;
+        }
+        let item = self.item(r);
+        let Some(name) = item_name(&item.kind).map(|i| i.name.clone()) else {
+            return;
+        };
+        if matches!(
+            name.as_str(),
+            "script_model" | "script_tool" | "script_agent" | "agent_calls"
+        ) {
+            self.report(
+                b.origin(),
+                Code::TestOnly,
+                span,
+                format!(
+                    "`eval.{name}` is test code only: call it inside a `test` block. A helper \
+                     returns the replies or takes the calls as a parameter, and the `test` block \
+                     makes this call"
+                ),
+            );
+        }
+    }
+
     /// The value an item denotes when named.
     fn item_value(
         &mut self,
@@ -460,6 +490,7 @@ impl Checker<'_> {
             );
             return TypeId::ERROR;
         }
+        self.test_only_use(b, r, span);
         self.res(b, span, Res::Item(r));
         self.dialect_import(origin, r, sig.ret, span);
         self.log_use(b, r, &sig, span, "referring to");

@@ -1,0 +1,10 @@
+// expect: parse-error P0001 at 7:13
+// expect: parse-error P0001 at 8:16
+
+// A reserved word has no shorthand: there is no binding with that name (chapter 02,
+// "Field names").
+fn lone(a: Int) -> Int {
+  let x = { test }
+  let y = { a, type }
+  a
+}

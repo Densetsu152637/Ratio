@@ -108,6 +108,7 @@ impl Checker<'_> {
             }
             ItemKind::Test(decl) => {
                 let mut b = Body::new(module, Ret::Forbidden);
+                b.test = true;
                 self.block(&mut b, &decl.body, None);
             }
             // An obligation's rules run after the analysis (`obligation`).
