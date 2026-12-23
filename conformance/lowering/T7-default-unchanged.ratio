@@ -1,0 +1,9 @@
+// expect: check-ok
+
+fn main() -> (Untrusted<Int>, Untrusted<Bool>) {
+  // A program that writes no `lower`: its charge, tape and output are those it had before the
+  // option existed (chapter 05, "Reason free, constrain late").
+  let s = think.steps::<Int>(prompt { task "What is 6 x 7?" }, steps: ["Restate", "Compute"])
+  let c = think.critique("6 x 7 = 42", rubric: "the arithmetic is right")
+  (s.answer, c.pass)
+}

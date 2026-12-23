@@ -266,6 +266,8 @@ enum SearchStrategy { bfs, dfs, best_first }
 // SearchStop: provisional.
 enum SearchStop { goal, max_nodes, max_depth, exhausted, iterations }
 type SearchResult<N> = { best: N, path: [N], goal_reached: Bool, expanded: Int, stopped: SearchStop }
+// How a structured `think` call is lowered (chapter 05, "Reason free, constrain late").
+enum Lowering { single, two_call }
 enum ConfidenceMethod { self_report, samples, logprob }
 type Confidence = { value: Float, method: ConfidenceMethod }
 // Slice NL: what a closed-book probe found (`think.needs_lookup`).

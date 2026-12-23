@@ -10,6 +10,9 @@ and `ratio check`) are built in this repository. This draft lists 534 built-ins.
 (R-HL/S7). Two new checker codes (`C0069`, `C0070`), two lint rules (`W0109`, `W0110`), one
 grammar clause; no new built-in.
 
+- **Reason free, constrain late** (chapter 05). The structured `think` built-ins take
+  `lower: single | two_call` and `tokens`; the default is `single`. A `think.steps` whose answer
+  holds a `Quote` lowers as `two_call`.
 - **Unfinished tasks** (chapter 06, `agents`). `TaskReport` and `Report` gain `unfinished?`: the
   subagent stopped at a step cap or its loop guard with work left, and its dispatcher resumes the
   same task. `std:default`'s `@task` entry sets it. `ratio lint` reports the same brief spawned

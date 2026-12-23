@@ -772,7 +772,12 @@ fn framed_call(
         // Selectors belong to the interpreter's commitment operations, not to either model call.
         args.retain(|(name, _)| &**name != "refine");
     }
-    let max_tokens = max_tokens_of(&args);
+    // `lower` is the interpreter's own: a call that writes `single` keeps the digest of one
+    // that writes nothing. `tokens` stays, so a changed draft bound changes the digest.
+    if builtin.starts_with("think.") {
+        args.retain(|(name, _)| &**name != "lower");
+    }
+    let max_tokens = spec.max_tokens.or_else(|| max_tokens_of(&args));
     let thinking_cap = if locked {
         Some(0)
     } else {
