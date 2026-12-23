@@ -384,6 +384,11 @@ pub(crate) trait Job: Send + std::fmt::Debug {
     fn repairs(&self) -> u32 {
         0
     }
+    /// Whether every request it asks draws on the one allowance of `repairs`, rather than each
+    /// question having its own.
+    fn shares_repairs(&self) -> bool {
+        false
+    }
     /// Steps for work the job did itself (comparisons), charged before its result is given.
     fn extra_steps(&self) -> u64 {
         0

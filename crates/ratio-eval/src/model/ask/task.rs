@@ -115,7 +115,7 @@ pub(crate) struct ModelTask {
     sent: (bool, bool),
     /// The mechanism of the last answer.
     mechanism: Option<crate::host::Mechanism>,
-    /// The loop signal of the last answer (watched requests).
+    /// The first loop signal of any answer (watched requests).
     signal: Option<crate::host::LoopSignal>,
     /// The quotes of the reply, when the result type holds any.
     quotes: Option<QuoteRun>,
@@ -240,7 +240,9 @@ impl ModelTask {
                         return self.next(Next::Warn(msg, Box::new(Next::Ask(req))));
                     }
                 }
-                self.repaired = 0;
+                if !self.job.shares_repairs() {
+                    self.repaired = 0;
+                }
                 self.ask(req)
             }
             Next::Host(step) => self.refinement_host(step),
@@ -417,12 +419,14 @@ impl ModelTask {
 
     fn answered(&mut self, cx: &mut Cx<'_>, req: Req, answer: &Value) -> Result<TaskStep, RtError> {
         self.labels |= answer.quick();
-        self.signal = req
+        let signal = req
             .watch
             .and_then(|_| crate::host::bridge::answer_signal(answer));
+        // The first loop found stays: a repair or a retry does not lose it.
+        self.signal = self.signal.or(signal);
         // A request stopped for a loop has no reply to decode, and enforced no schema.
         let stopped = req.watch.is_some_and(|w| w.action == LoopAction::Stop);
-        if stopped && self.signal.is_some() {
+        if stopped && signal.is_some() {
             if req.rated {
                 self.add_usage(answer);
             }

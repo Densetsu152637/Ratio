@@ -38,6 +38,14 @@ fn pushed() -> Watched<Str> {
   model.generate_watched::<Str>(prompt { instruct "task" }, nudge, nudge: "NUDGE-MARK")
 }
 
+fn repaired_force() -> Watched<Str> {
+  model.generate_watched::<Str>(prompt { instruct "task" }, force_answer, opts: { repairs: 1 })
+}
+
+fn repaired_again() -> Watched<Str> {
+  model.generate_watched::<Str>(prompt { instruct "task" }, resample, opts: { repairs: 1 })
+}
+
 fn twice() -> Int {
   var refused = 0
   for i in [1, 2] {
@@ -179,6 +187,54 @@ fn reasoning_that_does_not_loop_gives_no_signal_and_no_second_call() {
     let out = shown(&p, &f);
     assert!(out.contains("fine") && !out.contains("repeats"), "{out}");
     assert_eq!(h.model_calls().len(), 1);
+}
+
+/// The forced answer's loop is found on a reply that needs a repair: the repair, which does not
+/// loop, keeps it.
+#[test]
+fn a_loop_found_before_a_repair_is_kept() {
+    let p = support::prepared(SOURCE);
+    let h = host(&p, true);
+    h.reasoning(&[&looping()]);
+    h.reasoning(&["one two three"]);
+    h.reply("3", Labels::NONE);
+    h.reply(r#""fine""#, Labels::NONE);
+    let f = run(
+        &p,
+        "repaired_force",
+        &h,
+        Arc::clone(&h) as Arc<dyn Host>,
+        None,
+    );
+    let out = shown(&p, &f);
+    assert!(out.contains("fine") && out.contains("repeats"), "{out}");
+    assert_eq!(h.model_calls().len(), 2);
+}
+
+/// `repairs` is one allowance for both requests: the repair of the first is stopped for a loop,
+/// and the retry's invalid reply is not repaired again.
+#[test]
+fn the_retry_shares_the_repairs_of_the_first_request() {
+    let p = support::prepared(SOURCE);
+    let h = host(&p, true);
+    h.reasoning(&["one two three"]);
+    h.reasoning(&[&looping()]);
+    h.reasoning(&["one two three"]);
+    h.reply("3", Labels::NONE);
+    h.reply("3", Labels::NONE);
+    h.reply(r#""fine""#, Labels::NONE);
+    let f = run(
+        &p,
+        "repaired_again",
+        &h,
+        Arc::clone(&h) as Arc<dyn Host>,
+        None,
+    );
+    let Outcome::Raised(e) = &f.outcome else {
+        panic!("returned");
+    };
+    assert_eq!(e.kind(&p), "SchemaMismatch");
+    assert_eq!(h.model_calls().len(), 3);
 }
 
 #[test]

@@ -42,6 +42,10 @@ impl Job for Watched {
         self.repairs
     }
 
+    fn shares_repairs(&self) -> bool {
+        true
+    }
+
     fn quotes(&self) -> Option<Arc<QuotePlan>> {
         self.quotes.clone()
     }
