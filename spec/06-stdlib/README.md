@@ -7,7 +7,7 @@ module has its own page.
 
 | Module | Page | What it covers | Built-ins |
 | --- | --- | --- | --- |
-| `model` | [model.md](model.md) | Generation, chat, structured output, classification, extraction, judging, ranking, embeddings, tokens, routing | 37 |
+| `model` | [model.md](model.md) | Generation, chat, structured output, classification, extraction, judging, ranking, embeddings, tokens, routing | 38 |
 | `think` | [think.md](think.md) | Reasoning methods: steps, plans, critique, revision, verification, voting, debate, search, confidence, clarification, answering from passages, formal objects, knowledge-gap probes | 34 |
 | `tools` | [tools.md](tools.md) | One built-in per Imperium tool, plus dispatch of model-chosen calls | 50 |
 | `agents` | [agents.md](agents.md) | Subagents, knowledge agents, named agents and typed reports | 25 |
@@ -18,9 +18,9 @@ module has its own page.
 | `state` | [session.md](session.md#state-package-state) | The package's declared state | 4 |
 | `data` | [data.md](data.md) | Text, regex, JSON, lists, maps, math, random, time, hashing, diff, templates, vectors, paths, URLs, codecs, `Result` and option combinators, formal objects (18 submodules) | 240 |
 | `control` | [control.md](control.md) | Retry, timeouts, races, fan-out, rate limits, caches, assertions, errors, budgets, logging, tracing | 30 |
-| `eval` | [eval.md](eval.md) | Tests, metrics, fixtures, the record and replay seam | 14 |
+| `eval` | [eval.md](eval.md) | Tests, metrics, fixtures, the record and replay seam | 16 |
 | `meta` | [meta.md](meta.md) | Introspection, harness loading, candidate proposals, and authorized evaluations | 27 |
-| **Total** | | | **534** |
+| **Total** | | | **537** |
 
 The [`std:workflow` package](workflow.md) composes these built-ins for settled branches,
 per-item pipelines, bounded rounds and progress events. Import it by package name.
