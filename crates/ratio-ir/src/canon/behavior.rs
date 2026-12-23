@@ -8,6 +8,22 @@ use crate::{Expr, ExprKind, Program};
 /// Ordered fragments per item, keyed by module path and item name.
 pub type ItemFragments = BTreeMap<(String, String), Vec<String>>;
 
+/// The configuration fields a [`BehaviorSnapshot`] group shows in full. A field that is not
+/// here is left to the source comparison.
+#[derive(Clone, Copy)]
+enum Covered {
+    Instructions,
+    Budgets,
+}
+
+fn covered(field: &str) -> Option<Covered> {
+    match field {
+        "system" | "system_append" | ratio_syntax::policy::FIELD => Some(Covered::Instructions),
+        "budget" | "thinking" => Some(Covered::Budgets),
+        _ => None,
+    }
+}
+
 /// Behavioural components of one package, before checker summary data is added.
 #[derive(Default)]
 pub struct BehaviorSnapshot {
@@ -59,6 +75,8 @@ pub(super) struct ItemBehavior {
     pub effects: BTreeSet<String>,
     pub tools: BTreeSet<String>,
     pub config_depth: Option<usize>,
+    configs: usize,
+    config_number: usize,
     pub prompt_depth: usize,
     pub prompt_refs: BTreeSet<crate::ItemId>,
 }
@@ -83,11 +101,20 @@ impl BehaviorSnapshot {
 impl Writer<'_> {
     pub(super) fn behavior_config(&mut self, config: &mut Expr) {
         let start = self.out.len();
+        let depth = self.depth + 1;
         let previous = self
             .behavior
             .as_mut()
-            .and_then(|behavior| behavior.config_depth.replace(self.depth + 1));
+            .and_then(|behavior| behavior.config_depth.replace(depth));
+        // Each configuration is numbered; the number of the enclosing one comes back with it.
+        let enclosing = self.behavior.as_mut().map(|behavior| {
+            behavior.configs += 1;
+            std::mem::replace(&mut behavior.config_number, behavior.configs)
+        });
         self.expr(config);
+        if let (Some(behavior), Some(enclosing)) = (&mut self.behavior, enclosing) {
+            behavior.config_number = enclosing;
+        }
         if let Some(behavior) = &mut self.behavior {
             behavior.config_depth = previous;
             if !matches!(config.kind, ExprKind::Record { .. }) {
@@ -101,15 +128,15 @@ impl Writer<'_> {
     pub(super) fn config_field(&mut self, name: &str, start: usize) {
         if let Some(behavior) = &mut self.behavior
             && behavior.config_depth == Some(self.depth)
+            && let Some(group) = covered(name)
         {
-            match name {
-                "system" | "system_append" => behavior
-                    .instructions
-                    .push(self.out[start..].trim_start().to_owned()),
-                "budget" | "thinking" => behavior
-                    .budgets
-                    .push(self.out[start..].trim_start().to_owned()),
-                _ => {}
+            let mut fragment = self.out[start..].trim_start().to_owned();
+            if behavior.config_number > 1 {
+                fragment = format!("configuration {}: {fragment}", behavior.config_number);
+            }
+            match group {
+                Covered::Instructions => behavior.instructions.push(fragment),
+                Covered::Budgets => behavior.budgets.push(fragment),
             }
         }
     }

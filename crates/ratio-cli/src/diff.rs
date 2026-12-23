@@ -4,7 +4,7 @@ use std::fs::{File, metadata};
 use std::io::{self, Read as _, Write as _};
 
 use ratio::behavioral_diff::{
-    BehavioralDiff, GroupKind, UntrustedText, Version, behavioral_diff, overlay_diff,
+    BehavioralDiff, GroupKind, UncoveredPart, UntrustedText, Version, behavioral_diff, overlay_diff,
 };
 use ratio::checker::HarnessCheck;
 use ratio::ir::Program;
@@ -21,7 +21,8 @@ overlay pinned to its compiled closure. Each package path names a .ratio file
 or package directory as in ratio check. Paths beginning with '-' can be given
 with a relative or absolute directory prefix.
 
-Writes one JSON report with all six review groups in order and any tuning changes.
+Writes one JSON report with all six review groups in order, any tuning changes and
+the changed parts that no group shows.
 An empty report and a report containing changes both exit 0. A comparison that
 cannot be made exits 1. Invalid usage or an unreadable input path exits 2.
 ";
@@ -201,8 +202,30 @@ fn json(report: &BehavioralDiff) -> String {
         })
         .collect::<Vec<_>>()
         .join(",");
+    let lite_removed = report
+        .lite_removed
+        .iter()
+        .map(text_json)
+        .collect::<Vec<_>>()
+        .join(",");
+    let uncovered = report
+        .uncovered
+        .iter()
+        .map(|part| {
+            let kind = match &part.part {
+                UncoveredPart::Configuration(field) => {
+                    format!("\"configuration\",\"field\":{}", render::string(field))
+                }
+                UncoveredPart::Definition => "\"definition\"".to_owned(),
+                UncoveredPart::Dependency => "\"dependency\"".to_owned(),
+                _ => "\"other\"".to_owned(),
+            };
+            format!("{{\"item\":{},\"part\":{kind}}}", text_json(&part.item))
+        })
+        .collect::<Vec<_>>()
+        .join(",");
     format!(
-        "{{\"groups\":[{groups}],\"tuning\":[{tuning}],\"empty\":{},\"protected_regions_touched\":{}}}",
+        "{{\"groups\":[{groups}],\"tuning\":[{tuning}],\"uncovered\":[{uncovered}],\"lite_removed\":[{lite_removed}],\"empty\":{},\"protected_regions_touched\":{}}}",
         report.is_empty(),
         report.protected_regions_touched(),
     )

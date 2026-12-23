@@ -17,10 +17,11 @@ use crate::{
 
 use super::{
     BuiltinCanary, CanaryEvidence, CanaryFailure, CanaryFixtureOutcome, CanaryRun, CaseVisibility,
-    DeterministicGrader, EvaluationBinding, EvaluationLab, HostLabServices, InputKind, JudgePrompt,
-    JudgeRequest, LabCandidate, LabCase, LabConfig, LabEntry, LabError, LabOverlay, LabRun,
-    LabServices, LabSpec, LabVersions, Prediction, PromotionRefusal, REQUIRED_CANARY_FIXTURES,
-    ReplayError, Side, SuiteHashes, check_canary, evaluate, evaluate_cancellable,
+    DeterministicGrader, EvaluationBinding, EvaluationLab, Evidence, HostLabServices, InputKind,
+    JudgePrompt, JudgeRequest, LabCandidate, LabCase, LabConfig, LabEntry, LabError, LabOverlay,
+    LabRun, LabServices, LabSpec, LabVersions, Prediction, PromotionRefusal,
+    REQUIRED_CANARY_FIXTURES, ReplayError, Reviewed, Side, SuiteHashes, check_canary, evaluate,
+    evaluate_cancellable,
 };
 
 const TUNED: &str = r#"
@@ -582,6 +583,102 @@ fn answer_and_steps(source: &str, canary: Option<CanaryEvidence>) -> (String, u1
     )
 }
 
+/// What `decide` makes of the evidence for `candidate` against `base`.
+fn gate<R>(
+    base: &str,
+    candidate: &str,
+    canary: Option<CanaryEvidence>,
+    decide: impl FnOnce(&Evidence) -> R,
+) -> R {
+    let (base_program, base_summary) = checked(base);
+    let (program, summary) = checked(candidate);
+    let config = spec(InputKind::None, vec![example("held-out", "", "a")]);
+    let lab = EvaluationLab::load(
+        config.hashes,
+        Version {
+            program: &base_program,
+            package: 0,
+            summary: &base_summary,
+        },
+        |_| Ok(config),
+        HostLabServices::new(move |_| canary.clone()),
+    )
+    .unwrap();
+    let candidate = LabCandidate {
+        checked: Version {
+            program: &program,
+            package: 0,
+            summary: &summary,
+        },
+        overlay: None,
+        prediction: None,
+    };
+    let binding = EvaluationBinding::new("owner-session".to_owned(), 23, candidate, lab).unwrap();
+    let key = evaluation_key(9);
+    binding
+        .operate("owner-session", &key, &native_request(23))
+        .unwrap();
+    let evidence = binding
+        .evidence("owner-session", 23, &key)
+        .expect("the host keeps the evidence");
+    decide(&evidence)
+}
+
+#[test]
+fn the_gate_refuses_a_change_the_diff_does_not_show() {
+    const BASE: &str = "fn main() -> Str { \"a\" }";
+    const CHANGED: &str = "fn main() -> Str { \"b\" }";
+    let strict = |evidence: &Evidence| evidence.capability_gate();
+    assert_eq!(gate(BASE, BASE, Some(passing_canary()), strict), Ok(()));
+    gate(BASE, CHANGED, Some(passing_canary()), |evidence| {
+        let refusal = evidence.capability_gate().unwrap_err();
+        assert!(
+            matches!(refusal, PromotionRefusal::Uncovered(_)),
+            "{refusal}"
+        );
+        assert_eq!(
+            refusal.to_string(),
+            "a host or owner decision is needed: the behavioral diff does not cover: \
+             may widen: main.ratio::main"
+        );
+        let reviewed = evidence.reviewed();
+        let (base, candidate) = reviewed.pins;
+        assert_eq!(evidence.capability_gate_accepting(reviewed), Ok(()));
+        let (old, new) = reviewed.sources;
+        for other in [
+            Reviewed {
+                pins: (base, base),
+                ..reviewed
+            },
+            Reviewed {
+                pins: (candidate, candidate),
+                ..reviewed
+            },
+            Reviewed {
+                sources: (old, old),
+                ..reviewed
+            },
+            Reviewed {
+                sources: (new, new),
+                ..reviewed
+            },
+        ] {
+            assert_eq!(
+                evidence.capability_gate_accepting(other),
+                Err(refusal.clone())
+            );
+        }
+    });
+    // A decision waives no other refusal.
+    gate(BASE, CHANGED, None, |evidence| {
+        let refusal = evidence.capability_gate_accepting(evidence.reviewed());
+        assert!(
+            matches!(refusal, Err(PromotionRefusal::Canary(_))),
+            "{refusal:?}"
+        );
+    });
+}
+
 #[test]
 fn a_small_step_difference_does_not_change_the_answer() {
     let (short, short_steps) =
@@ -897,4 +994,23 @@ fn cancellation_ends_a_child_call_that_is_already_running() {
         .recv_timeout(minute)
         .expect("the cancelled run ends");
     assert_eq!(outcome, (true, 1));
+}
+
+#[test]
+fn no_acceptance_lifts_the_loss_of_the_lite_dialect() {
+    const LITE: &str = "meta { name: \"app\", version: \"1.0.0\", description: \"d\", \
+                        dialect: lite }\nfn main() -> Str { \"a\" }";
+    const FULL: &str = "meta { name: \"app\", version: \"1.0.0\", description: \"d\" }\n\
+                        fn main() -> Str { \"a\" }";
+    gate(LITE, FULL, Some(passing_canary()), |evidence| {
+        for refusal in [
+            evidence.capability_gate(),
+            evidence.capability_gate_accepting(evidence.reviewed()),
+        ] {
+            assert!(
+                matches!(refusal, Err(PromotionRefusal::LiteDialectRemoved(_))),
+                "{refusal:?}"
+            );
+        }
+    });
 }

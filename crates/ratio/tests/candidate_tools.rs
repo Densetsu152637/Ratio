@@ -35,12 +35,13 @@ const PATCH_REVIEW: &str = concat!(
     "  All other items are the same.\n",
     "  The candidate keeps no comments except documentation.\n",
     "Behavioral diff\n",
-    "  Nothing changed in the areas this diff covers.\n",
+    "Changed, and shown by no group above\n",
+    "    | may widen: main.ratio::work\n",
     "  Not covered by this diff, so read the source above:\n",
     "    - what functions, harnesses and tools compute\n",
     "    - new uses of an effect or tool that the package already uses\n",
     "    - constants, tunable defaults and type declarations\n",
-    "    - configuration other than system, system_append, budget and thinking\n",
+    "    - configuration other than system and system_append\n",
     "    - tests\n",
     "\nHypothesis (untrusted)\n",
     "    | **kept as plain text**\n",
@@ -60,11 +61,13 @@ const TOOL_REVIEW: &str = concat!(
     "Tools\n",
     "  Added\n",
     "    | ratio__candidate_tool__label\n",
+    "Changed, and shown by no group above\n",
+    "    | may widen: main.ratio::label\n",
     "  Not covered by this diff, so read the source above:\n",
     "    - what functions, harnesses and tools compute\n",
     "    - new uses of an effect or tool that the package already uses\n",
     "    - constants, tunable defaults and type declarations\n",
-    "    - configuration other than system, system_append, budget and thinking\n",
+    "    - configuration other than system and system_append\n",
     "    - tests\n",
     "\nHypothesis (untrusted)\n",
     "    | The proposed tool may help complete the task.\n",
@@ -77,6 +80,25 @@ fn review_head(base: [u8; 32]) -> String {
     format!(
         "Target\n    | user:app\nBase closure hash\n  {}\n",
         ratio::checker::hex(&base),
+    )
+}
+
+/// The expected review with the source hashes in their place under the base closure hash.
+fn with_source_hash(expected: &str, candidate: &ratio::candidate::Candidate) -> String {
+    let hex = |hash: [u8; 32]| ratio::checker::hex(&hash);
+    let mut hashes = String::new();
+    if let Some(base) = candidate.base_source_hash() {
+        hashes = format!("Base source hash\n  {}\n", hex(base));
+    }
+    let hash = hex(candidate.source_hash().unwrap());
+    let next = expected
+        .match_indices('\n')
+        .nth(3)
+        .map_or(0, |(end, _)| end + 1);
+    format!(
+        "{}{hashes}Candidate source hash\n  {hash}\n{}",
+        &expected[..next],
+        &expected[next..]
     )
 }
 
@@ -155,6 +177,7 @@ fn an_overlay_without_effect_says_which_values_were_compared() {
         "{}Behavioral diff\n  Every proposed value equals its current default.\n",
         review_head(program.packages[0].closure_hash),
     );
+    let expected = with_source_hash(&expected, store.review(id).unwrap());
     assert!(review.starts_with(&expected), "{review}");
 }
 
@@ -378,10 +401,16 @@ fn every_s3_tool_is_candidate_only_through_the_scripted_host() {
     let overlay_review = review(overlay);
     assert_plain_review(&overlay_review);
     assert!(review_text(&overlay_review).starts_with(&review_head(base_pin)));
-    assert_eq!(review_text(&review(tool)), TOOL_REVIEW);
+    assert_eq!(
+        review_text(&review(tool)),
+        with_source_hash(TOOL_REVIEW, &review(tool)),
+    );
     assert_eq!(
         review_text(&review(patch)),
-        format!("{}{PATCH_REVIEW}", review_head(base_pin)),
+        with_source_hash(
+            &format!("{}{PATCH_REVIEW}", review_head(base_pin)),
+            &review(patch),
+        ),
     );
     session
         .record_held_out(

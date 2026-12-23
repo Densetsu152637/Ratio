@@ -37,6 +37,10 @@ impl CheckedPackage {
         })
     }
 
+    pub(super) fn source_hash(&self) -> Option<[u8; 32]> {
+        self.program.source_hash()
+    }
+
     /// The package's qualified name.
     #[must_use]
     pub fn name(&self) -> &str {
