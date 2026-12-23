@@ -259,7 +259,8 @@ pub(crate) fn redact(v: &Value) -> Value {
 pub struct Guard {
     inner: Arc<dyn Host>,
     /// The **test flag** (slice T): whether this evaluation may script its host
-    /// (`eval.script_model`, `eval.script_tool`). Only the test runner
+    /// (`eval.script_model`, `eval.script_tool`, `eval.script_agent`) or read what it recorded
+    /// (`eval.agent_calls`). Only the test runner
     /// ([`crate::testing::run`]) sets it, through [`crate::Evaluation`]; no host and no program
     /// can.
     test: std::sync::atomic::AtomicBool,
@@ -267,7 +268,10 @@ pub struct Guard {
 
 /// The built-ins only a test may call: they script the testing host.
 pub(crate) fn is_script(builtin: &str) -> bool {
-    matches!(builtin, "eval.script_model" | "eval.script_tool")
+    matches!(
+        builtin,
+        "eval.script_model" | "eval.script_tool" | "eval.script_agent" | "eval.agent_calls"
+    )
 }
 
 /// Whether an effect is made in a concurrent branch: its key has a branch path, or its frame's
@@ -313,9 +317,13 @@ impl Guard {
             });
         }
         in_branch(key).then(|| HostError::Invalid {
-            message: format!(
-                "`{builtin}` in a concurrent branch: write scripts at the test's top level"
-            ),
+            message: if builtin == "eval.agent_calls" {
+                format!(
+                    "`{builtin}` in a concurrent branch: read the calls at the test's top level"
+                )
+            } else {
+                format!("`{builtin}` in a concurrent branch: write scripts at the test's top level")
+            },
         })
     }
 
