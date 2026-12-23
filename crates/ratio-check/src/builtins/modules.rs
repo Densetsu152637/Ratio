@@ -674,6 +674,8 @@ fn timer<T>(name: Str, f: fn() -> T) -> T {}
 @effect(write) @secrecy_sink fn golden(name: Str, value: Untrusted<Str>) -> Bool {}
 @secrecy_sink fn script_model(replies: [ScriptedReply]) -> () {}
 @secrecy_sink fn script_tool(name: Str, replies: [ScriptedToolReply]) -> () {}
+@secrecy_sink fn script_agent(replies: [ScriptedAgentReply]) -> () {}
+@local fn agent_calls(max_brief: Int = 4096) -> [AgentCall] {}
 ",
     ),
     (

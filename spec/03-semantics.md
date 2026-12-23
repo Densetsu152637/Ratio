@@ -1121,13 +1121,16 @@ labelled value and check where it may go; a test has no authority, so nothing wi
 seed `sha256("ratio-test" ‖ build hash ‖ name)`. Every effect is answered by the **testing host**
 from the test's own script (chapter 06, `eval`): model calls from `eval.script_model`, tools from
 `eval.script_tool` (no tool ever runs; a tool call with no scripted result fails the test),
+typed subagents from `eval.script_agent` (no agent ever runs; an unscripted call fails the test,
+and `eval.agent_calls` reads what each call asked, as the host received it),
 fixtures and goldens from the package's folders. Its wall clock starts at 2026-01-01T00:00:00Z at
 the start of each test and of its replay and advances a millisecond at every reading; its
 timers fire at once. Its models are hosted (a labelled prompt to one is refused), except those
 named `local` or `local:<name>`, which are local. It answers `trust` and `as_task` with the
 value, so tests do not exercise an engine's trust-site policy.
 
-**Ordering under concurrency.** A script call (`eval.script_model`, `eval.script_tool`) made in a
+**Ordering under concurrency.** A script call (`eval.script_model`, `eval.script_tool`,
+`eval.script_agent`), or `eval.agent_calls`, made in a
 concurrent branch (`par`, `race`, `par_map`, `par_map_settled`, `par_fold`, or a built-in's
 branches) raises `Invalid`: scripts are written at the test's top level. A model or tool call
 made in a concurrent branch takes only a reply that names it (by `when`, `attempt` or `sample`);

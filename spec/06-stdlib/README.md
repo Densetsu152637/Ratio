@@ -252,6 +252,15 @@ type ScriptedReply = {                                             // eval.scrip
 }
 type ScriptedUsage = { input: Int, output: Int, cost?: Money }
 type ScriptedToolReply = { when?: Json, ok: Bool, text: Str, denied?: DeniedBy }   // eval.script_tool
+type ScriptedAgentReply = {                                        // eval.script_agent
+  label?: Str,                  // matches the call's `SpawnOpts.title`
+  json?: Json, reports?: [Json], refused?: DeniedBy, error?: ErrorKind, unfinished?: Bool,
+}                               // exactly one ending besides `label`
+type AgentCall = {                                                 // eval.agent_calls
+  order: Int, group?: Str, label?: Str, brief?: Str, brief_digest: Str, package?: Str,
+  agent?: Str, model?: ModelRef, tier?: Tier, access?: Access, tags: [Str], schema: Json,
+  repairs: Int, attempts: Int, feedback: [Str],
+}
 type RunRecord = {                                                 // a suite scorer's run
   reply: Untrusted<Str>, ok: Bool, error?: ErrorKind,
   scores: Map<Str, Float>, expectations: Map<Str, Bool>, labels: Map<Str, Str>,

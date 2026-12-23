@@ -419,6 +419,17 @@ type ScriptedReply = {
 }
 type ScriptedUsage = { input: Int, output: Int, cost?: Money }
 type ScriptedToolReply = { when?: Json, ok: Bool, text: Str, denied?: DeniedBy }
+// A scripted typed subagent (`label` matches the call's `SpawnOpts.title`) and what one call
+// asked, as the testing host received it (`group` is its `phase:` tag).
+type ScriptedAgentReply = {
+  label?: Str, json?: Json, reports?: [Json], refused?: DeniedBy, error?: ErrorKind,
+  unfinished?: Bool,
+}
+type AgentCall = {
+  order: Int, group?: Str, label?: Str, brief?: Str, brief_digest: Str, package?: Str,
+  agent?: Str, model?: ModelRef, tier?: Tier, access?: Access, tags: [Str], schema: Json,
+  repairs: Int, attempts: Int, feedback: [Str],
+}
 
 // meta
 enum HarnessSource { std, user, plugin, project, authored }

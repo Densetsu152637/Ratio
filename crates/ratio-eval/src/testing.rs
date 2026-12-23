@@ -15,7 +15,8 @@
 //! **The testing host** ([`TestingHost`]) answers every effect from the test's own script: a
 //! [`ScriptedHost`] with strict branches, instant timers and its wall clock reset to
 //! 2026-01-01T00:00:00Z, plus the script operations (`eval.script_model`,
-//! `eval.script_tool`), the fixture reader and the golden store ([`files`]). Tools never run:
+//! `eval.script_tool`), scripted typed subagents (`eval.script_agent`) and the record of the
+//! calls they received (`eval.agent_calls`), the fixture reader and the golden store ([`files`]). Tools never run:
 //! a tool call with no scripted result fails the test. No other host answers the script
 //! operations, and the interpreter refuses them unless the evaluation carries the test flag,
 //! which only [`run`] sets.
@@ -65,6 +66,7 @@ fn invalid(message: impl Into<String>) -> HostError {
 
 // ---- the testing host ----
 
+mod agents;
 mod checkpoint;
 #[cfg(test)]
 mod clock_tests;
@@ -93,6 +95,8 @@ struct Record {
     /// The tools a test has scripted (`eval.script_tool`, even with no results): what
     /// `tools.has` answers `true` for.
     declared: DeclaredTools,
+    /// The agent script and the typed subagent calls made (`eval.script_agent`).
+    agents: Arc<agents::Agents>,
     expectations: Vec<(String, bool)>,
     /// Golden mismatches: the name and the diff.
     mismatches: Vec<(String, String)>,
@@ -625,6 +629,7 @@ impl TestingHost {
         Record {
             tools: rec.tools.clone(),
             declared: rec.declared.clone(),
+            agents: rec.agents.clone(),
             expectations: rec.expectations.clone(),
             mismatches: rec.mismatches.clone(),
             failures,
@@ -634,8 +639,10 @@ impl TestingHost {
     }
 
     fn unconsumed(&self) -> usize {
+        let rec = lock(&self.rec);
         self.inner.unconsumed_replies()
-            + lock(&self.rec).tools.values().map(Vec::len).sum::<usize>()
+            + rec.tools.values().map(Vec::len).sum::<usize>()
+            + rec.agents.unconsumed()
     }
 }
 

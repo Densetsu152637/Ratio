@@ -121,6 +121,7 @@ const LOCAL: &[&str] = &[
     "eval.task",
     "eval.is_headless",
     "eval.fixture",
+    "eval.agent_calls",
     "eval.mode",
     "eval.tape",
     "rand.int",
@@ -215,6 +216,7 @@ const SINKS: &[&str] = &[
     "eval.golden",
     "eval.script_model",
     "eval.script_tool",
+    "eval.script_agent",
 ];
 
 /// Every built-in's kinds of effect ([`ratio_check::Effects::names`]), reviewed: what the
@@ -483,6 +485,8 @@ const EFFECTS: &[(&str, &str)] = &[
     ("eval.golden", "write secrecy_sink"),
     ("eval.script_model", "other secrecy_sink"),
     ("eval.script_tool", "other secrecy_sink"),
+    ("eval.script_agent", "other secrecy_sink"),
+    ("eval.agent_calls", "other"),
     ("rand.int", "other"),
     ("rand.float", "other"),
     ("rand.bool", "other"),
