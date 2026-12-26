@@ -85,16 +85,16 @@ a task no scripted spawn started, fail the test even when the program catches th
 
 ```ratio
 type AgentCall = {
-  order: Int,            // 0 for the first spawn, in the order the host received them
-  group?: Str,           // the brief's `phase:` tag
-  label?: Str,           // `SpawnOpts.title`
-  brief?: Untrusted<Str>,           // the brief: it may come from untrusted input
-  brief_digest: Str,                // "sha256:<hex>"
+  order: Int,                      // 0 for the first spawn, in the order the host received them
+  group?: Untrusted<Str>,          // the suffix of the first `phase:` tag in `SpawnOpts.tags`
+  label?: Untrusted<Str>,          // `SpawnOpts.title`
+  brief?: Untrusted<Str>,          // the brief: it may come from untrusted input
+  brief_digest: Str,               // "sha256:<hex>"
   package?: Str, agent?: Str, model?: ModelRef, tier?: Tier, access?: Access, tags: [Str],
-  schema: Json,          // the reply schema the call asked for
+  schema: Json,                    // the reply schema the call asked for
   repairs: Int,
-  attempts: Int,         // submissions collected
-  feedback: [Str],       // the violations sent back to the agent
+  attempts: Int,                   // submissions collected
+  feedback: [Untrusted<Str>],      // the violations sent back to the agent
 }
 
 test "the runtime critic is asked for a Verdict" {
@@ -109,6 +109,10 @@ test "the runtime critic is asked for a Verdict" {
   assert_eq(calls[0].tier, strong)
 }
 ```
+
+The recorded group and label come from the spawn options, and feedback can quote the
+agent's submission. Tests may compare or search this text directly. Passing it to a
+parameter of type `Str` requires an audited `trust`.
 
 **`tools.has` in tests.** The testing host's tool set is the tools the test has scripted:
 `tools.has(name)` answers `true` once `eval.script_tool(name, …)` has named the tool (an empty

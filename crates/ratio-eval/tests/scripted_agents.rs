@@ -190,7 +190,8 @@ test "an invalid report is repaired" {
   ask(1)
   let call = eval.agent_calls()[0]
   assert_eq(call.attempts, 2)
-  assert(call.feedback.len() > 0, "the violations go back to the agent")
+  assert_eq(call.feedback.len(), 1)
+  assert_eq(call.feedback[0], "/ok: the wrong kind of value")
 }
 
 test "a refusal" {
@@ -302,7 +303,11 @@ fn ask() -> () {
 test "within the limit" {
   eval.script_agent(reply())
   ask()
-  assert_eq(eval.agent_calls(max_brief: 12)[0].brief, "twelve bytes")
+  let call = eval.agent_calls(max_brief: 12)[0]
+  assert_eq(call.brief, "twelve bytes")
+  assert_eq(call.group, none)
+  assert_eq(call.label, none)
+  assert_eq(call.feedback.len(), 0)
 }
 
 test "over the limit" {
