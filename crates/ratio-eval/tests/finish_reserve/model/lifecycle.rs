@@ -2,8 +2,8 @@
 
 use super::budget::{Refusal, covers};
 use super::{
-    Attempt, Charge, Control, Deadlines, Dispatch, Disposition, Id, Ledger, Phase, Receipt, Request,
-    Transfer,
+    ApprovalRecord, Attempt, Charge, Control, Deadlines, Dispatch, Disposition, Id, Ledger, Phase,
+    Proposal, Receipt, Request, Transfer,
 };
 
 struct Settlement {
@@ -13,14 +13,24 @@ struct Settlement {
 
 impl Ledger {
     /// Acquire a hold before any simulated queue, approval or send can proceed.
-    pub(crate) fn grant(&mut self, id: Id, request: Request, now: u64) -> String {
-        match self.reserve(id, request, now) {
+    pub(crate) fn grant(&mut self, id: Id, proposal: Proposal, now: u64) -> String {
+        match self.reserve(id, proposal, now) {
             Ok(()) => "granted".into(),
             Err(reason) => reason.wire(),
         }
     }
 
-    fn reserve(&mut self, id: Id, request: Request, now: u64) -> Result<(), Refusal> {
+    fn reserve(&mut self, id: Id, proposal: Proposal, now: u64) -> Result<(), Refusal> {
+        let request = Request {
+            subject: proposal.subject,
+            scope: *self.subjects.get(proposal.subject).ok_or(Refusal::Binding)?,
+            held: proposal.held,
+            durations: proposal.durations,
+            control: proposal.control,
+        };
+        if self.denied.contains(request.subject) {
+            return Err(Refusal::Denied);
+        }
         if self.attempts.contains_key(id)
             || request.held[3].saturating_add(request.held[4]) > 1
         {
@@ -42,24 +52,23 @@ impl Ledger {
                 request,
                 deadlines,
                 phase: Phase::Queued,
+                approval: ApprovalRecord::Unasked,
             },
         );
         Ok(())
     }
 
     /// Start the permission phase or continue directly toward dispatch.
-    pub(crate) fn leave_queue(&mut self, id: Id, now: u64) -> &'static str {
+    pub(crate) fn leave_queue(&mut self, id: Id) -> &'static str {
         let Some(attempt) = self.attempts.get_mut(id) else {
             return "bad-binding";
         };
         if !matches!(attempt.phase, Phase::Queued) {
-            return "wrong-phase";
+            return attempt.phase.unavailable();
         }
-        if now > attempt.deadlines.queue {
-            return self.release(id, "expired");
-        }
-        if attempt.request.needs_approval {
+        if attempt.request.scope.needs_approval {
             attempt.phase = Phase::Approval;
+            attempt.approval = ApprovalRecord::Pending;
             "pending"
         } else {
             attempt.phase = Phase::Ready;
@@ -68,21 +77,48 @@ impl Ledger {
     }
 
     /// Permission denial leaves an associated requirement uncovered.
-    pub(crate) fn approval(&mut self, id: Id, allowed: bool, now: u64) -> &'static str {
+    pub(crate) fn approval(&mut self, id: Id, allowed: bool) -> &'static str {
         let Some(attempt) = self.attempts.get_mut(id) else {
             return "bad-binding";
         };
-        if !matches!(attempt.phase, Phase::Approval) {
-            return "wrong-phase";
+        let subject = attempt.request.subject;
+        if self.denied.contains(subject) {
+            return "approval-denied";
         }
+        if attempt.approval != ApprovalRecord::Pending {
+            return attempt.phase.unavailable();
+        }
+        attempt.approval = ApprovalRecord::Resolved;
         if !allowed {
-            return self.release(id, "approval-denied");
+            self.deny_subject(subject);
+            return "approval-denied";
         }
-        if now > attempt.deadlines.approval {
-            return self.release(id, "expired");
+        if !matches!(attempt.phase, Phase::Approval) {
+            return attempt.phase.unavailable();
         }
         attempt.phase = Phase::Ready;
         "ready"
+    }
+
+    fn deny_subject(&mut self, subject: Id) {
+        self.denied.insert(subject);
+        let mut released = false;
+        for attempt in self.attempts.values_mut() {
+            if attempt.request.subject != subject {
+                continue;
+            }
+            match &mut attempt.phase {
+                Phase::Queued | Phase::Approval | Phase::Ready => {
+                    attempt.phase = Phase::Denied;
+                    released = true;
+                }
+                Phase::Sent(dispatch) => dispatch.invalidated = true,
+                Phase::Settled(_) | Phase::Released | Phase::Denied | Phase::Expired => {}
+            }
+        }
+        if released {
+            self.epoch += 1;
+        }
     }
 
     /// Refuse an extension without changing the original hold or its clock.
@@ -91,7 +127,7 @@ impl Ledger {
             return "bad-binding".into();
         };
         if !matches!(attempt.phase, Phase::Queued | Phase::Approval | Phase::Ready) {
-            return "wrong-phase".into();
+            return attempt.phase.unavailable().into();
         }
         if held
             .into_iter()
@@ -118,10 +154,7 @@ impl Ledger {
             return "bad-binding".into();
         };
         if !matches!(attempt.phase, Phase::Ready) {
-            return "wrong-phase".into();
-        }
-        if now > attempt.deadlines.approval {
-            return self.release(id, "expired").into();
+            return attempt.phase.unavailable().into();
         }
         if let Err(reason) = self.check(attempt.request, Some(id), attempt.deadlines) {
             self.release(id, "superseded");
@@ -132,7 +165,11 @@ impl Ledger {
             at: now,
             cancelled: false,
             missing: false,
+            invalidated: false,
         });
+        if let Some(target) = attempt.request.scope.forecast_target {
+            self.defer_forecast(target);
+        }
         "sent".into()
     }
 
@@ -148,7 +185,7 @@ impl Ledger {
                 dispatch.cancelled = true;
                 "draining"
             }
-            Phase::Settled(_) | Phase::Released => "wrong-phase",
+            phase => phase.unavailable(),
         }
     }
 
@@ -198,15 +235,25 @@ impl Ledger {
     }
 
     fn transfer(&mut self, source: Request, next: Transfer, now: u64) -> String {
-        if source.requirement.is_some_and(|id| id != next.requirement) {
+        let Some(scope) = self.subjects.get(next.subject) else {
+            return "settled/bad-binding".into();
+        };
+        if scope.node != source.scope.node
+            || scope.requirement.is_none()
+            || source
+                .scope
+                .requirement
+                .is_some_and(|id| Some(id) != scope.requirement)
+        {
             return "settled/bad-binding".into();
         }
-        let request = Request {
+        let proposal = Proposal {
+            subject: next.subject,
             held: next.held,
-            requirement: Some(next.requirement),
-            ..source
+            durations: source.durations,
+            control: source.control,
         };
-        match self.reserve(next.attempt, request, now) {
+        match self.reserve(next.attempt, proposal, now) {
             Ok(()) => "transferred".into(),
             Err(reason) => format!("settled/{}", reason.wire()),
         }
@@ -219,13 +266,15 @@ impl Ledger {
             Phase::Sent(dispatch) => dispatch,
             Phase::Settled(prior) if prior == receipt => return Err("duplicate"),
             Phase::Settled(_) => return Err("bad-binding"),
-            Phase::Queued | Phase::Approval | Phase::Ready | Phase::Released => {
-                return Err("wrong-phase");
-            }
+            phase => return Err(phase.unavailable()),
         };
-        let held = attempt.request.held;
-        if receipt.node != attempt.request.node
+        let source = attempt.request;
+        let held = source.held;
+        if receipt.node != source.scope.node
             || receipt.send != dispatch.event
+            || receipt
+                .forecast
+                .is_some_and(|update| Some(update.target) != source.scope.forecast_target)
             || !(dispatch.at..=now).contains(&receipt.finished)
             || receipt.actual[3] < held[3]
             || receipt.actual[4] < held[4]
@@ -240,13 +289,18 @@ impl Ledger {
                 .zip(held)
                 .any(|(used, reserved)| used > reserved);
         attempt.phase = Phase::Settled(receipt);
+        if let Some(update) = receipt.forecast {
+            self.set_forecast(update.target, update.forecast);
+        }
         self.breach |= overrun;
         let verdict = if overrun {
             "breach"
         } else if dispatch.cancelled {
             "drained"
+        } else if dispatch.invalidated {
+            "settled-incomplete"
         } else if receipt.disposition == Disposition::Success
-            && let Some(requirement) = attempt.request.requirement
+            && let Some(requirement) = source.scope.requirement
         {
             let required = self
                 .requirements
@@ -262,7 +316,7 @@ impl Ledger {
             "settled"
         };
         Ok(Settlement {
-            source: attempt.request,
+            source,
             verdict,
         })
     }

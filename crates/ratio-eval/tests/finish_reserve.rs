@@ -22,20 +22,30 @@ fn additive_caps_reconcile_each_ancestor_and_convert_a_required_reserve_once() {
 }
 
 #[test]
-fn pending_approval_and_tool_output_cannot_exhaust_the_required_review() {
+fn known_and_unknown_tool_forecasts_are_visible_before_the_release_epoch() {
     fixture::replay(
         include_str!("finish_reserve/growth.events"),
         digest("growth"),
         "growth",
     );
+    fixture::replay(
+        include_str!("finish_reserve/growth-unknown.events"),
+        digest("growth-unknown"),
+        "growth-unknown",
+    );
 }
 
 #[test]
-fn reforecasting_a_held_review_keeps_its_new_shortfall_protected() {
+fn invalidated_reviews_keep_their_charge_without_backing_the_requirement() {
     fixture::replay(
         include_str!("finish_reserve/reforecast.events"),
         digest("reforecast"),
         "reforecast",
+    );
+    fixture::replay(
+        include_str!("finish_reserve/draining.events"),
+        digest("draining"),
+        "draining",
     );
 }
 
@@ -54,6 +64,20 @@ fn deadlines_cover_every_phase_and_uncapped_steps_still_need_a_guard() {
         include_str!("finish_reserve/deadlines.events"),
         digest("deadlines"),
         "deadlines",
+    );
+    fixture::replay(
+        include_str!("finish_reserve/expiry.events"),
+        digest("expiry"),
+        "expiry",
+    );
+}
+
+#[test]
+fn a_denied_subject_cannot_be_retried_by_grant_or_transfer() {
+    fixture::replay(
+        include_str!("finish_reserve/approvals.events"),
+        digest("approvals"),
+        "approvals",
     );
 }
 

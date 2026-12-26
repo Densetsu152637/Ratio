@@ -1,6 +1,8 @@
 //! Single-owner, offline ledger. Each fixture event is one linearization point.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+
+use self::budget::covers;
 
 #[path = "model/budget.rs"]
 mod budget;
@@ -41,15 +43,31 @@ pub(super) enum Control {
 /// Worst-case ticks in queue, approval, execution and settlement.
 pub(super) type Durations = [u64; 4];
 
-/// A request to hold resources for one physical attempt.
+/// Frozen host authorization and effect scope, shared by attempts at the same request.
 #[derive(Clone, Copy)]
-pub(super) struct Request {
+pub(super) struct Subject {
     pub(super) node: Id,
     pub(super) requirement: Option<Id>,
+    pub(super) needs_approval: bool,
+    pub(super) forecast_target: Option<Id>,
+}
+
+/// Resources proposed for one physical attempt at a frozen subject.
+#[derive(Clone, Copy)]
+pub(super) struct Proposal {
+    pub(super) subject: Id,
     pub(super) held: Charge,
     pub(super) durations: Option<Durations>,
     pub(super) control: Control,
-    pub(super) needs_approval: bool,
+}
+
+#[derive(Clone, Copy)]
+struct Request {
+    subject: Id,
+    scope: Subject,
+    held: Charge,
+    durations: Option<Durations>,
+    control: Control,
 }
 
 /// Absolute limits for each phase, fixed before a hold can be used.
@@ -83,6 +101,7 @@ struct Dispatch {
     at: u64,
     cancelled: bool,
     missing: bool,
+    invalidated: bool,
 }
 
 /// A provider receipt after the fixture has identified its sending event.
@@ -93,6 +112,14 @@ pub(super) struct Receipt {
     pub(super) finished: u64,
     pub(super) actual: Charge,
     pub(super) disposition: Disposition,
+    pub(super) forecast: Option<ForecastUpdate>,
+}
+
+/// A host-observed completion forecast bound to the producing receipt.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) struct ForecastUpdate {
+    pub(super) target: Id,
+    pub(super) forecast: Forecast,
 }
 
 /// Whether a receipt can complete a requirement or requests a distinct attempt.
@@ -103,11 +130,11 @@ pub(super) enum Disposition {
     Retry,
 }
 
-/// The next physical attempt and the requirement it takes over.
+/// The next physical attempt and its explicitly authorized subject.
 #[derive(Clone, Copy)]
 pub(super) struct Transfer {
     pub(super) attempt: Id,
-    pub(super) requirement: Id,
+    pub(super) subject: Id,
     pub(super) held: Charge,
 }
 
@@ -119,6 +146,8 @@ enum Phase {
     Sent(Dispatch),
     Settled(Receipt),
     Released,
+    Denied,
+    Expired,
 }
 
 impl Phase {
@@ -128,6 +157,21 @@ impl Phase {
             Self::Queued | Self::Approval | Self::Ready | Self::Sent(_)
         )
     }
+
+    fn unavailable(self) -> &'static str {
+        match self {
+            Self::Denied => "approval-denied",
+            Self::Expired => "expired",
+            _ => "wrong-phase",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum ApprovalRecord {
+    Unasked,
+    Pending,
+    Resolved,
 }
 
 #[derive(Clone, Copy)]
@@ -135,6 +179,7 @@ struct Attempt {
     request: Request,
     deadlines: Deadlines,
     phase: Phase,
+    approval: ApprovalRecord,
 }
 
 /// The event log owns identities. This ledger derives ancestor balances from attempt records.
@@ -142,6 +187,8 @@ struct Attempt {
 pub(super) struct Ledger {
     nodes: BTreeMap<Id, Node>,
     requirements: BTreeMap<Id, Requirement>,
+    subjects: BTreeMap<Id, Subject>,
+    denied: BTreeSet<Id>,
     attempts: BTreeMap<Id, Attempt>,
     epoch: u64,
     breach: bool,
@@ -175,17 +222,76 @@ impl Ledger {
         );
     }
 
-    /// A changed bound can affect blocked decisions without moving a physical hold.
+    /// Register the stable subject of a grant, its authorization and any forecast it may change.
+    pub(super) fn add_subject(&mut self, id: Id, subject: Subject) {
+        assert!(self.nodes.contains_key(subject.node), "unknown subject node");
+        if let Some(required) = subject.requirement {
+            assert_eq!(self.requirements[required].node, subject.node, "wrong subject path");
+            assert!(subject.forecast_target.is_none(), "a review cannot change its own scope");
+        }
+        if let Some(target) = subject.forecast_target {
+            assert!(self.requirements.contains_key(target), "unknown forecast target");
+        }
+        assert!(self.subjects.insert(id, subject).is_none(), "duplicate subject {id}");
+    }
+
+    /// Expire proven-unsent work at each event boundary, even without a callback.
+    pub(super) fn advance(&mut self, now: u64) {
+        let mut released = false;
+        for attempt in self.attempts.values_mut() {
+            let expired = match &mut attempt.phase {
+                Phase::Queued => now > attempt.deadlines.queue,
+                Phase::Approval | Phase::Ready => now > attempt.deadlines.approval,
+                Phase::Sent(dispatch) => {
+                    dispatch.invalidated |= now > attempt.deadlines.settlement;
+                    false
+                }
+                Phase::Settled(_) | Phase::Released | Phase::Denied | Phase::Expired => false,
+            };
+            if expired {
+                attempt.phase = Phase::Expired;
+                released = true;
+            }
+        }
+        if released {
+            self.epoch += 1;
+        }
+    }
+
+    /// Apply an independent forecast revision when no producer is active for it.
     pub(super) fn forecast(&mut self, id: Id, forecast: Forecast) -> &'static str {
-        let Some(required) = self.requirements.get_mut(id).filter(|required| !required.done) else {
+        let Some(required) = self.requirements.get(id).filter(|required| !required.done) else {
             return "bad-binding";
         };
+        if self.attempts.values().any(|attempt| {
+            matches!(attempt.phase, Phase::Sent(_))
+                && attempt.request.scope.forecast_target == Some(id)
+        }) {
+            return "forecast-pending";
+        }
         if required.forecast == forecast {
             return "duplicate";
         }
-        required.forecast = forecast;
+        self.set_forecast(id, forecast);
         self.epoch += 1;
         "forecast"
+    }
+
+    fn set_forecast(&mut self, id: Id, forecast: Forecast) {
+        self.requirements.get_mut(id).expect("bound forecast").forecast = forecast;
+        for attempt in self.attempts.values_mut() {
+            if attempt.request.scope.requirement == Some(id)
+                && let Phase::Sent(dispatch) = &mut attempt.phase
+            {
+                dispatch.invalidated |= !covers(forecast, attempt.request.held);
+            }
+        }
+    }
+
+    fn defer_forecast(&mut self, id: Id) {
+        let mut forecast = self.requirements[id].forecast;
+        forecast[1] = None;
+        self.set_forecast(id, forecast);
     }
 
     /// The release epoch is observable only after each complete transaction.
@@ -213,15 +319,18 @@ impl Ledger {
         std::iter::successors(Some(node), |id| self.nodes[id].parent)
     }
 
-    fn coverage(&self) -> BTreeMap<Id, Charge> {
+    fn coverage(&self) -> BTreeSet<Id> {
         self.attempts
             .values()
-            .filter(|attempt| attempt.phase.holds())
             .filter_map(|attempt| {
-                attempt
-                    .request
-                    .requirement
-                    .map(|id| (id, attempt.request.held))
+                let id = attempt.request.scope.requirement?;
+                let eligible = match attempt.phase {
+                    Phase::Queued | Phase::Approval | Phase::Ready => true,
+                    Phase::Sent(dispatch) => !dispatch.cancelled && !dispatch.invalidated,
+                    Phase::Settled(_) | Phase::Released | Phase::Denied | Phase::Expired => false,
+                };
+                (eligible && covers(self.requirements[id].forecast, attempt.request.held))
+                    .then_some(id)
             })
             .collect()
     }

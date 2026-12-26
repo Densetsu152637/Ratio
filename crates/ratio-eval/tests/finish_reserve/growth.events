@@ -1,38 +1,32 @@
-finish-reserve/1 finish-reserve vectors-1 growth
-node root - 100,-,-,-,- 3 40
+finish-reserve/2 finish-reserve vectors-2 growth
+node root - 100,-,-,-,- 4 40
 node tool root -,-,-,-,- - -
 node optional root -,-,-,-,- - -
 node review root -,-,-,-,- - -
 required final review 10,0,1,1,0 10,0,0,0,0 10,0,0,0,0
+subject work-approval optional - approval -
+subject look-up tool - open final
+subject sibling optional - open -
 
-event growth/01 0 grant work optional - 20,0,1,1,0 6,6,6,6 guarded approval | granted 0
+event growth/01 0 grant work work-approval 20,0,1,1,0 6,6,6,6 guarded | granted 0
 event growth/02 0 queue work | pending 0
-event growth/03 0 grant lookup tool - 0,0,0,0,1 6,6,6,6 guarded open | granted 0
-event growth/04 0 queue lookup | ready 0
-event growth/05 1 send lookup | sent 0
-event growth/06 1 grant rival optional - 1,0,0,1,0 6,6,6,6 guarded open | denied-slots:root 0
-event growth/07 2 receipt lookup tool growth/05 2 0,0,0,0,1 success | settled 1
-event growth/08 2 extend work 30,0,1,1,0 | extended 1
-event growth/09 2 forecast final 10,0,1,1,0 30,0,0,0,0 25,0,0,0,0 | forecast 2
-event growth/10 2 extend work 40,0,1,1,0 | denied-cap:root:tokens 2
-event growth/11 2 ledger root | ledger:0,0,0,0,1/30,0,1,1,0/65,0,1,1,0/1/1/0 2
-event growth/12 3 forecast final 10,0,1,1,0 ? 25,0,0,0,0 | forecast 3
-event growth/13 3 grant unknown optional - 1,0,0,1,0 6,6,6,6 guarded open | denied-forecast:root 3
-event growth/14 3 ledger root | ledger:0,0,0,0,1/30,0,1,1,0/35,0,1,1,0/1/1/1 3
-event growth/15 4 forecast final 10,0,1,1,0 40,0,0,0,0 25,0,0,0,0 | forecast 4
-event growth/16 4 approval work allow | ready 4
-event growth/17 4 send work | denied-cap:root:tokens 5
-event growth/18 4 send work | wrong-phase 5
-event growth/19 4 grant review-1 review final 75,0,1,1,0 6,6,6,6 guarded approval | granted 5
-event growth/20 4 queue review-1 | pending 5
-event growth/21 5 approval review-1 deny | approval-denied 6
-event growth/22 5 ledger root | ledger:0,0,0,0,1/0,0,0,0,0/75,0,1,1,0/0/1/0 6
-event growth/23 5 finish | incomplete 6
-event growth/24 6 grant review-2 review final 75,0,1,1,0 6,6,6,6 guarded open | granted 6
-event growth/25 6 queue review-2 | ready 6
-event growth/26 7 send review-2 | sent 6
-event growth/27 7 cancel review-2 | draining 6
-event growth/28 8 receipt review-2 review growth/26 8 70,0,1,1,0 success | drained 7
-event growth/29 8 grant review-3 review final 75,0,1,1,0 6,6,6,6 guarded open | denied-cap:root:tokens 7
-event growth/30 8 ledger root | ledger:70,0,1,1,1/0,0,0,0,0/75,0,1,1,0/0/1/0 7
-event growth/31 8 finish | incomplete 7
+event growth/03 0 grant waiting sibling 50,0,0,1,0 6,6,6,6 guarded | granted 0
+event growth/04 0 queue waiting | ready 0
+event growth/05 0 grant lookup look-up 0,0,0,0,1 6,6,6,6 guarded | granted 0
+event growth/06 0 queue lookup | ready 0
+event growth/07 1 send lookup | sent 0
+event growth/08 1 grant before sibling 1,0,0,1,0 6,6,6,6 guarded | denied-forecast:root 0
+event growth/09 2 receipt-forecast lookup tool growth/07 2 0,0,0,0,1 success unrelated 10,0,1,1,0 30,0,0,0,0 25,0,0,0,0 | bad-binding 0
+event growth/10 2 receipt-forecast lookup tool growth/07 2 0,0,0,0,1 success final 10,0,1,1,0 30,0,0,0,0 25,0,0,0,0 | settled 1
+event growth/10a 2 receipt-forecast lookup tool growth/07 2 0,0,0,0,1 success final 10,0,1,1,0 30,0,0,0,0 25,0,0,0,0 | duplicate 1
+event growth/10b 2 receipt-forecast lookup tool growth/07 2 0,0,0,0,1 success final 10,0,1,1,0 20,0,0,0,0 25,0,0,0,0 | bad-binding 1
+event growth/11 2 send waiting | denied-cap:root:tokens 2
+event growth/12 2 grant after sibling 50,0,0,1,0 6,6,6,6 guarded | denied-cap:root:tokens 2
+event growth/13 2 extend work 30,0,1,1,0 | extended 2
+event growth/14 2 extend work 40,0,1,1,0 | denied-cap:root:tokens 2
+event growth/15 2 ledger root | ledger:0,0,0,0,1/30,0,1,1,0/65,0,1,1,0/1/1/0 2
+event growth/16 3 forecast final 10,0,1,1,0 40,0,0,0,0 25,0,0,0,0 | forecast 3
+event growth/17 3 approval work allow | ready 3
+event growth/18 3 send work | denied-cap:root:tokens 4
+event growth/19 3 send work | wrong-phase 4
+event growth/20 3 finish | incomplete 4

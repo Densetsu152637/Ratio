@@ -3,12 +3,13 @@
 use std::collections::BTreeSet;
 
 use super::model::{
-    Charge, Control, Disposition, Forecast, Id, Ledger, Node, Receipt, Request, Transfer,
+    Charge, Control, Disposition, Forecast, ForecastUpdate, Id, Ledger, Node, Proposal, Receipt,
+    Subject, Transfer,
 };
 
-const SCHEMA: &str = "finish-reserve/1";
+const SCHEMA: &str = "finish-reserve/2";
 const TASK: &str = "finish-reserve";
-const REVISION: &str = "vectors-1";
+const REVISION: &str = "vectors-2";
 
 /// Verify the full envelope before constructing any ledger state.
 pub(super) fn bind(
@@ -52,6 +53,7 @@ pub(super) fn replay(text: &'static str, digest: &str, scenario: Id) {
                 let tick = number(tick);
                 assert!(tick >= now, "nonmonotone clock at {event}");
                 now = tick;
+                ledger.advance(now);
                 let verdict = apply(&mut ledger, event, now, command);
                 assert_eq!(format!("{verdict} {}", ledger.epoch()), expected, "{event}");
             }
@@ -78,26 +80,33 @@ fn setup(ledger: &mut Ledger, fields: &[Id]) {
         ["required", id, node, checks, prompt, answer] => {
             ledger.require(id, node, forecast([checks, prompt, answer]));
         }
+        ["subject", id, node, required, permission, target] => ledger.add_subject(
+            id,
+            Subject {
+                node,
+                requirement: reference(required),
+                needs_approval: flag(permission, "approval", "open"),
+                forecast_target: reference(target),
+            },
+        ),
         _ => panic!("unknown setup {fields:?}"),
     }
 }
 
 fn apply(ledger: &mut Ledger, event: Id, now: u64, fields: &[Id]) -> String {
     match *fields {
-        ["grant", id, node, required, held, durations, control, permission] => ledger.grant(
+        ["grant", id, subject, held, durations, control] => ledger.grant(
             id,
-            Request {
-                node,
-                requirement: reference(required),
+            Proposal {
+                subject,
                 held: charge(held),
                 durations: (durations != "?").then(|| vector(durations, number)),
                 control: controls(control),
-                needs_approval: flag(permission, "approval", "open"),
             },
             now,
         ),
-        ["queue", id] => ledger.leave_queue(id, now).into(),
-        ["approval", id, value] => ledger.approval(id, flag(value, "allow", "deny"), now).into(),
+        ["queue", id] => ledger.leave_queue(id).into(),
+        ["approval", id, value] => ledger.approval(id, flag(value, "allow", "deny")).into(),
         ["extend", id, held] => ledger.extend(id, charge(held)),
         ["send", id] => ledger.send(id, event, now),
         ["cancel", id] => ledger.cancel(id).into(),
@@ -110,12 +119,25 @@ fn apply(ledger: &mut Ledger, event: Id, now: u64, fields: &[Id]) -> String {
                 now,
             )
         }
-        ["transfer", id, node, send, finished, actual, next, required, held] => ledger.settle(
+        ["receipt-forecast", id, node, send, finished, actual, outcome, ref update @ ..] => {
+            let &[target, checks, prompt, answer] = update else {
+                panic!("forecast record at {event}");
+            };
+            let receipt = Receipt {
+                forecast: Some(ForecastUpdate {
+                    target,
+                    forecast: forecast([checks, prompt, answer]),
+                }),
+                ..receipt([node, send, finished, actual, outcome])
+            };
+            ledger.settle(id, receipt, None, now)
+        }
+        ["transfer", id, node, send, finished, actual, next, subject, held] => ledger.settle(
             id,
             receipt([node, send, finished, actual, "retry"]),
             Some(Transfer {
                 attempt: next,
-                requirement: required,
+                subject,
                 held: charge(held),
             }),
             now,
@@ -141,6 +163,7 @@ fn receipt([node, send, finished, actual, outcome]: [Id; 5]) -> Receipt {
             "retry" => Disposition::Retry,
             _ => panic!("unknown receipt outcome {outcome}"),
         },
+        forecast: None,
     }
 }
 

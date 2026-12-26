@@ -23,6 +23,7 @@ pub(super) enum Refusal {
     Cap(Id, &'static str),
     Capacity(Id),
     Deadline(Id),
+    Denied,
     Forecast(Id),
     TooSmall,
     Timing,
@@ -38,6 +39,7 @@ impl Refusal {
             Self::Cap(node, kind) => format!("denied-cap:{node}:{kind}"),
             Self::Capacity(node) => format!("denied-slots:{node}"),
             Self::Deadline(node) => format!("denied-deadline:{node}"),
+            Self::Denied => "approval-denied".into(),
             Self::Forecast(node) => format!("denied-forecast:{node}"),
             Self::TooSmall => "denied-reserve".into(),
             Self::Timing => "denied-timing".into(),
@@ -78,7 +80,8 @@ impl Ledger {
     fn balance(&self, node: Id, skip_attempt: Option<Id>, skip_requirement: Option<Id>) -> Balance {
         let mut balance = Balance::default();
         for (&id, attempt) in &self.attempts {
-            if skip_attempt == Some(id) || !self.ancestors(attempt.request.node).any(|at| at == node)
+            if skip_attempt == Some(id)
+                || !self.ancestors(attempt.request.scope.node).any(|at| at == node)
             {
                 continue;
             }
@@ -98,20 +101,15 @@ impl Ledger {
             {
                 continue;
             }
-            let backing = coverage.get(id);
-            if backing.is_none() {
-                balance.needed += 1;
+            if coverage.contains(id) {
+                continue;
             }
+            balance.needed += 1;
             if required.forecast.contains(&None) {
                 balance.unknown += 1;
             }
-            for ((uncovered, forecast), held) in balance
-                .uncovered
-                .iter_mut()
-                .zip(forecast_total(required.forecast))
-                .zip(backing.copied().unwrap_or_default())
-            {
-                *uncovered += forecast.saturating_sub(u128::from(held));
+            for amount in required.forecast.into_iter().flatten() {
+                add(&mut balance.uncovered, amount);
             }
         }
         balance
@@ -140,30 +138,37 @@ impl Ledger {
         skip_attempt: Option<Id>,
         deadlines: Deadlines,
     ) -> Result<(), Refusal> {
-        if !self.nodes.contains_key(request.node) {
+        if self.denied.contains(request.subject) {
+            return Err(Refusal::Denied);
+        }
+        if request
+            .scope
+            .forecast_target
+            .is_some_and(|id| self.requirements[id].done)
+        {
             return Err(Refusal::Binding);
         }
-        if request.requirement.is_none() && self.breach {
+        if request.scope.requirement.is_none() && self.breach {
             return Err(Refusal::Breach);
         }
         self.check_requirement(request, skip_attempt)?;
-        for at in self.ancestors(request.node) {
+        for at in self.ancestors(request.scope.node) {
             self.check_node(at, request, skip_attempt, deadlines)?;
         }
         Ok(())
     }
 
     fn check_requirement(&self, request: Request, skip_attempt: Option<Id>) -> Result<(), Refusal> {
-        let Some(id) = request.requirement else {
+        let Some(id) = request.scope.requirement else {
             return Ok(());
         };
         let required = self.requirements.get(id).ok_or(Refusal::Binding)?;
         if required.done
-            || required.node != request.node
+            || required.node != request.scope.node
             || self.attempts.iter().any(|(&attempt_id, held)| {
                 Some(attempt_id) != skip_attempt
                     && held.phase.holds()
-                    && held.request.requirement == Some(id)
+                    && held.request.scope.requirement == Some(id)
             })
         {
             return Err(Refusal::Binding);
@@ -185,14 +190,14 @@ impl Ledger {
         deadlines: Deadlines,
     ) -> Result<(), Refusal> {
         let limits = self.nodes[node];
-        let balance = self.balance(node, skip_attempt, request.requirement);
+        let balance = self.balance(node, skip_attempt, request.scope.requirement);
         if limits
             .deadline
             .is_some_and(|deadline| deadlines.settlement > deadline)
         {
             return Err(Refusal::Deadline(node));
         }
-        if request.requirement.is_none() && balance.unknown > 0 {
+        if request.scope.requirement.is_none() && balance.unknown > 0 {
             return Err(Refusal::Forecast(node));
         }
         if limits
