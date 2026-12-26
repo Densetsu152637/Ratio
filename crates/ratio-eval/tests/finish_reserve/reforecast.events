@@ -1,0 +1,18 @@
+finish-reserve/1 finish-reserve vectors-1 reforecast
+node root - 100,-,-,-,- 3 40
+node review root -,-,-,-,- - -
+node sibling root -,-,-,-,- - -
+required final review 20,0,0,1,0 10,0,0,0,0 0
+
+event reforecast/01 0 grant review-1 review final 40,0,0,1,0 4,4,4,4 guarded open | granted 0
+event reforecast/02 0 queue review-1 | ready 0
+event reforecast/03 1 send review-1 | sent 0
+event reforecast/04 1 forecast final 20,0,0,1,0 40,0,0,0,0 0 | forecast 1
+event reforecast/05 1 ledger root | ledger:0,0,0,0,0/40,0,0,1,0/20,0,0,0,0/1/0/0 1
+event reforecast/06 1 grant rival sibling - 41,0,0,1,0 4,4,4,4 guarded open | denied-cap:root:tokens 1
+event reforecast/07 2 forecast final 20,0,0,1,0 ? 0 | forecast 2
+event reforecast/08 2 grant rival sibling - 1,0,0,1,0 4,4,4,4 guarded open | denied-forecast:root 2
+event reforecast/09 2 ledger root | ledger:0,0,0,0,0/40,0,0,1,0/0,0,0,0,0/1/0/1 2
+event reforecast/10 3 receipt review-1 review reforecast/03 3 30,0,0,1,0 success | settled-incomplete 3
+event reforecast/11 3 ledger root | ledger:30,0,0,1,0/0,0,0,0,0/20,0,0,1,0/0/1/1 3
+event reforecast/12 3 finish | incomplete 3
