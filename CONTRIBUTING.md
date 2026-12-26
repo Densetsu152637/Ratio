@@ -30,7 +30,7 @@ CI (`.github/workflows/ci.yml`) runs on pull requests, merge groups, nightly and
 | `conformance` | The conformance runner (`cargo test -p ratio-syntax --test conformance`) and the check that the corpus and the specification agree (`cargo test -p ratio-lang --test spec`) |
 | `msrv` | `cargo +1.89 check --workspace --all-targets --locked` |
 | `docs` | markdownlint over every Markdown file (`.markdownlint-cli2.jsonc`), and `scripts/ci/check-links.py` for relative links and heading anchors |
-| `license` | `scripts/ci/check-license.py`: `LICENSE` is the MIT + No AI License and every crate inherits `LicenseRef-MIT-No-AI` |
+| `license` | `scripts/ci/check-license.py`: `LICENSE` is the AGPL + No AI License and every crate inherits `LicenseRef-AGPL-3.0-No-AI` |
 | `workflows` | actionlint (the image pinned by digest), and the runner-routing guard with its tests |
 | `quick` | For pull requests into a `release/*` branch: the checks of `rust` on hosted Linux, for the affected packages; `quick (windows)` repeats them on Windows when platform code changed |
 | `CI gate` | Requires the checks selected for this run. A pull request into a release branch must pass `quick` (and `quick (windows)` when selected), docs, license and workflow checks. A full-suite run must pass every OS leg, conformance and MSRV as well as the always-run checks |
