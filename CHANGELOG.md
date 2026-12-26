@@ -3,6 +3,40 @@
 Notable changes to the `ratio-lang` crates. Each slice's details are in `spec/README.md`
 (the draft notes) and the crates' READMEs.
 
+## 0.11.0
+
+Spec draft 0.55, `HOST_API_VERSION` 12, `TAPE_VERSION` 10 and `IR_VERSION` 2 are unchanged.
+This minor release includes a source change for test programs and changes stored hashes.
+
+### What you must do
+
+- **Accept stored hashes again.** Closure, program and scorer hashes of 0.10.0 no longer match,
+  because the prelude changed; IR hashes do not change for that reason. Re-evaluate and re-accept
+  every stored approval: otherwise a tuned overlay is not installed (`OverlayMismatch`), a
+  candidate patch is `StaleBase`, and a pinned authored candidate is not admitted
+  (`WrongCandidate`). Evaluation reports from 0.10.0 do not compare with new ones.
+- **Treat recorded agent call text as untrusted.** `AgentCall.group` and `AgentCall.label` are
+  `Untrusted<Str>?`, and `AgentCall.feedback` is `[Untrusted<Str>]`. A test that passes one to a
+  `Str` parameter needs an audited `trust`. Comparisons still work directly.
+
+### Security
+
+- **Breaking for test programs:** `eval.agent_calls()` now exposes `AgentCall.group` and
+  `AgentCall.label` as optional untrusted text and `AgentCall.feedback` as a list of
+  untrusted text. Repair feedback can quote an agent's report. Comparisons still work
+  directly. Passing these values to a trusted text parameter requires an audited `trust`.
+
+### Added
+
+- The opt-in `std:deliberation` package for answer recommendations from host-verified evidence.
+- An offline, test-only reference ledger and replay fixtures for protecting required work during
+  optional admission. It changes no public API.
+
+### Fixed
+
+- The width-two single-flight golden test uses controlled sleep completions and keeps its exact
+  peak heap check.
+
 ## 0.10.0
 
 Spec draft 0.55. `HOST_API_VERSION` goes from 9 to 12; `TAPE_VERSION` stays 10 and `IR_VERSION` 2.
