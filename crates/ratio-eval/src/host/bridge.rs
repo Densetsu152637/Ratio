@@ -886,6 +886,9 @@ mod tests {
         }
         assert_eq!(operation_class(BEGIN).class, CancelClass::Abort);
         assert_eq!(operation_class(COMMIT).class, CancelClass::Drain);
+        // A drained answer is taped unchecked, so a `meta.harness` one, which is taped with
+        // its closure hash, may not be drained.
+        assert_eq!(operation_class("meta.harness").class, CancelClass::Abort);
     }
 
     #[test]

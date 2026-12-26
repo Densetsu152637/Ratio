@@ -32,7 +32,8 @@ message says so.
 
 The tape records the host's answer and the closure hash of the package it named. A replay takes
 both from the tape without asking the host; a closure hash that differs from the program's is
-refused, and the evaluation does not continue.
+refused, and so is a recorded answer that names no closure hash; the evaluation does not
+continue.
 
 ## The frame
 

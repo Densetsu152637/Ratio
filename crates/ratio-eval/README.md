@@ -567,6 +567,17 @@ keeps many in flight next to the machines; a host may spawn them on its runtime)
 or `async_trait` is needed. Every asynchronous call gets an `EffectCtx`: the effect key
 (`frame path / branch path / e<node>#<occurrence>`), a cancellation token and the deadline.
 
+**`meta.harness`.** Nothing is loaded at run time. The host declares the packages it may name
+when it prepares the turn (`ratio::prepare_with_host_packages`, or
+`Prepared::declare_harness_packages` on a program that already holds them): at most
+`MAX_DECLARED_PACKAGES`, and `prepare_with_host_packages` also limits their source to
+`MAX_DECLARED_BYTES`. Through `operate` the host then answers each call with a record
+`{ package, harness }`, a declared package by its source-qualified name and a public harness of
+it. The interpreter checks the harness against the call's type and builds the harness value, so a
+host never builds one. A tape records the answer with the package's closure hash, and a replay or
+resume refuses an answer whose hash differs or is missing (chapter 06, `meta`, *Declared
+packages*).
+
 Version 8 carries the `commitments` operations (`OpFamily::Commitments`, `Scope::commitments`).
 The interpreter and reference store are in [`src/commitments/`](src/commitments/mod.rs), tested
 in `tests/commitments.rs`. Version 7 carries Ratio tools (`ChatRequest::ratio_tools`,

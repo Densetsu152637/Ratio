@@ -2641,6 +2641,16 @@ impl TapeHost {
         }
         let decoded = self.entry_body(l, e, &key, lenient)?;
         match decoded {
+            // A recorded load without the closure hash it was checked against would accept a
+            // package that has changed since.
+            Ok(Ok(v)) if builtin == "meta.harness" && v.field("closure").is_none() => {
+                self.diverge(format!(
+                    "the `meta.harness` answer at `{key}` names no closure hash"
+                ));
+                Some(Err(HostError::Invalid {
+                    message: "replay diverged".to_owned(),
+                }))
+            }
             // Replay keeps the recorded labels and adds the source rules' (never removes).
             Ok(Ok(v)) => {
                 let own = v.labels() | extra;

@@ -5,7 +5,10 @@ use std::sync::Arc;
 use ratio::frame::Scope;
 use ratio::interp::host::Host;
 use ratio::interp::scripted::ScriptedHost;
-use ratio::interp::tape::{RecordOptions, ReplayOptions, Tape, TapeHost};
+use ratio::interp::tape::{
+    RecordMode, RecordOptions, ReplayOptions, Resolver, ResumeOptions, Tape, TapeError, TapeHost,
+    TapeSink,
+};
 use ratio::interp::{self, CancelToken, Limits, Outcome, Prepared, Value};
 use ratio::names::{Area, Limits as LoadLimits, Loader, PackageName};
 use ratio::{
@@ -240,4 +243,75 @@ fn a_replay_reproduces_the_load_and_refuses_a_changed_hash() {
         out.as_ref().is_none_or(|o| o.starts_with("raise ")),
         "{out:?}"
     );
+}
+
+struct Sink;
+
+impl TapeSink for Sink {
+    fn append(&self, _: &str) -> Result<(), TapeError> {
+        Ok(())
+    }
+}
+
+struct Unused;
+
+impl Resolver for Unused {}
+
+/// Resumes from the lines of `text` before its end, on a host that answers `meta.harness` only
+/// with `answer`.
+fn resume(p: &Arc<Prepared>, text: &str, answer: Option<Value>) -> Option<String> {
+    let prefix = text
+        .lines()
+        .take_while(|line| !line.starts_with("{\"end\":"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let other = host(p, answer);
+    let tape = TapeHost::resume(
+        Arc::clone(&other) as Arc<dyn Host>,
+        &prefix,
+        ResumeOptions {
+            redaction_key: [7; 32],
+            mode: RecordMode::Default,
+            since_start: std::time::Duration::ZERO,
+            limit: None,
+            permute: None,
+        },
+        Arc::new(Sink),
+        Arc::new(Unused),
+    )
+    .ok()?;
+    Some(run(p, "ask", &other, Some(&Arc::new(tape))))
+}
+
+fn refused(out: Option<&str>) -> bool {
+    out.is_none_or(|o| o.starts_with("raise "))
+}
+
+#[test]
+fn a_resume_takes_the_recorded_load_and_refuses_a_changed_package() {
+    let p = program();
+    let text = record(&p);
+    assert_eq!(resume(&p, &text, None).as_deref(), Some("\"ran:in\""));
+
+    let changed = CANDIDATE.replace("ran:", "changed:");
+    let other = prepare(&[&load(SESSION, "candidate", &changed)]).expect("prepares");
+    let out = resume(&other, &text, None);
+    assert!(refused(out.as_deref()), "{out:?}");
+}
+
+#[test]
+fn a_recorded_answer_without_its_closure_hash_is_refused() {
+    let p = program();
+    let text = record(&p);
+    let hex = ratio::checker::hex(&p.closure_hash(CHOSEN).expect("a hash"));
+    let without = text.replace(&format!("\"closure\":[\"s\",\"{hex}\"],"), "");
+    assert_ne!(without, text);
+    let changed = CANDIDATE.replace("ran:", "changed:");
+    let other = prepare(&[&load(SESSION, "candidate", &changed)]).expect("prepares");
+    for p in [&p, &other] {
+        let out = replay(p, &without);
+        assert!(refused(out.as_deref()), "replay: {out:?}");
+        let out = resume(p, &without, None);
+        assert!(refused(out.as_deref()), "resume: {out:?}");
+    }
 }
