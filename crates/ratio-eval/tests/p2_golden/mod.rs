@@ -26,6 +26,7 @@
 //! The width-two single-flight row uses the live scheduler with manually completed sleep
 //! futures, so its peak measures a run with competing producers and a parked cache waiter.
 //!
+//! Run both harness tests with `cargo test -p ratio-eval --lib p2_golden`.
 //! `P2_GOLDEN_WRITE=1` rewrites `tests/golden/p2.txt` from this build.
 //! `P2_GOLDEN_WRITE=p2b` rewrites the `6f03989` table of this run's fast-path setting.
 //! Both write modes still require the width fixture's two schedules to agree.
