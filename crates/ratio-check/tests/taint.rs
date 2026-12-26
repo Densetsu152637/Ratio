@@ -50,7 +50,11 @@ fn check(source: &str) -> (Loaded, Checked) {
 
 #[test]
 fn recorded_agent_call_text_cannot_reach_trusted_parameters() {
-    for field in ["call.group ?? \"\"", "call.label ?? \"\"", "call.feedback[0]"] {
+    for field in [
+        "call.group ?? \"\"",
+        "call.label ?? \"\"",
+        "call.feedback[0]",
+    ] {
         let source = format!(
             r#"
 fn plain(value: Str) -> () {{}}
@@ -63,7 +67,12 @@ test "recorded text is untrusted" {{
         );
         let (_, checked) = check(&source);
         let codes: Vec<_> = checked.diagnostics.iter().map(|d| d.code).collect();
-        assert_eq!(codes, [Code::Untrusted], "{field}: {:?}", checked.diagnostics);
+        assert_eq!(
+            codes,
+            [Code::Untrusted],
+            "{field}: {:?}",
+            checked.diagnostics
+        );
     }
 }
 
