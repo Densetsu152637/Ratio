@@ -6,7 +6,7 @@ members = ["crates/*"]
 version = "0.10.0"
 edition = "2024"
 rust-version = "1.89"
-license = "LicenseRef-MIT-No-AI"
+license = "LicenseRef-AGPL-3.0-No-AI"
 repository = "https://github.com/Densetsu152637/Ratio"
 
 [workspace.dependencies]

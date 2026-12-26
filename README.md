@@ -127,4 +127,4 @@ Releases follow semantic versioning; chapter 10 defines the `Host` boundary and 
 
 ## Licence
 
-MIT + No AI License; see [LICENSE](LICENSE).
+AGPL + No AI License; see [LICENSE](LICENSE).
