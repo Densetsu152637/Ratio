@@ -1,0 +1,213 @@
+meta {
+  name: "std:deliberation",
+  version: "1.0.0",
+  description: "Advisory answer decisions from host-verified checks",
+}
+
+/// The host's current task, revision, event, authenticated input and checker policy.
+pub type Binding = {
+  task: Str,
+  revision: Str,
+  event: Str,
+  input_digest: Str,
+  scope: Str,
+  checker: Str,
+}
+
+/// A required assertion with a stable ID and kind: claim, protection, dependency or clarity.
+pub type Assertion = { id: Str, kind: Str }
+
+/// The host's independent assertion inventory, frozen before receiving any answers.
+pub type Manifest = { binding: Binding, assertions: [Assertion] }
+
+/// A host-assigned candidate ID and the digest of its exact rendered UTF-8 bytes.
+pub type Subject = { candidate: Str, digest: Str }
+
+/// A result authenticated by the host from the declared side-effect-free checker.
+/// Only "pass" and "fail" are conclusive. Every other outcome leaves the check unknown.
+pub type Receipt = { frozen: Str, subject: Subject, assertion: Str, outcome: Str }
+
+/// An answer observed by the host, with its verifier receipts held outside the answer text.
+pub type Answer = { candidate: Str, rendered: Untrusted<Str>, receipts: [Receipt] }
+
+/// Host verification that the replacement closes the named original gap and that all
+/// changed or added claims, including changes in modality, are supported.
+pub type Repair = { frozen: Str, original: Subject, replacement: Subject, assertion: Str }
+
+/// A candidate correction and its independently verified repair, if any.
+pub type Correction = { answer: Answer, repair?: Repair }
+
+/// The current review and the independently retained pre-answer manifest digest.
+pub type Review = {
+  current: Binding,
+  frozen: Str,
+  manifest: Manifest,
+  original: Answer,
+  corrections: [Correction],
+}
+
+/// A host-confirmed discriminator, available slack, material evidence and prior probe keys.
+pub type Probe = {
+  assertion: Str,
+  check: Str,
+  discriminating: Bool,
+  slack_confirmed: Bool,
+  evidence_digest: Str,
+  attempted: [Str],
+}
+
+/// The decision, its subject and the still-unknown required assertions on the original.
+pub type Verdict = { action: Str, reason: Str, subject: Subject, required: [Str] }
+
+/// Optional work advice. A suggested check has a key for the host to record at admission.
+pub type ProbeAdvice = { action: Str, reason: Str, key?: Str }
+
+/// A verdict plus advice on a proposed optional probe, when one was supplied.
+pub type Assessment = { verdict: Verdict, probe?: ProbeAdvice }
+
+type Check = { assertion: Assertion, outcome: Str }
+
+/// Digest the manifest the host will privately retain before observing any answer.
+pub fn manifest_digest(manifest: Manifest) -> Str {
+  hash.stable({ schema: "ratio.deliberation.manifest/1", manifest })
+}
+
+/// Identify exact answer bytes without changing their trust or returning their text.
+pub fn rendered_digest(rendered: Untrusted<Str>) -> Str {
+  "sha256:{hash.sha256(rendered)}"
+}
+
+fn is_digest(digest: Str) -> Bool {
+  digest.len() == 71 and re.is_match(r"""^sha256:[0-9a-f]{64}$""", digest)
+}
+
+fn valid_manifest(review: Review) -> Bool {
+  let binding = review.current
+  let assertions = review.manifest.assertions
+  let ids = [assertion.id for assertion in assertions]
+  let kinds = ["claim", "protection", "dependency", "clarity"]
+  let fields = [binding.task, binding.revision, binding.event, binding.scope, binding.checker]
+  binding == review.manifest.binding
+    and list.all(fields, |field| field.trim().len() != 0)
+    and is_digest(binding.input_digest)
+    and ids.len() > 0
+    and list.unique(ids).len() == ids.len()
+    and list.all(assertions, |item| item.id.trim().len() != 0 and item.kind in kinds)
+    and review.frozen == manifest_digest(review.manifest)
+}
+
+fn subject_of(answer: Answer) -> Subject {
+  { candidate: answer.candidate, digest: rendered_digest(answer.rendered) }
+}
+
+fn check_outcome(receipts: [Receipt], subject: Subject, frozen: Str) -> Str {
+  if receipts.len() != 1 { return "unknown" }
+  let receipt = receipts[0]
+  if receipt.frozen != frozen or receipt.subject != subject { return "unknown" }
+  if receipt.outcome == "pass" or receipt.outcome == "fail" { receipt.outcome } else { "unknown" }
+}
+
+fn coverage(review: Review, answer: Answer, subject: Subject) -> [Check] {
+  let valid_subject = subject.candidate.trim().len() != 0 and answer.rendered.trim().len() != 0
+  let by_assertion = list.group_by(answer.receipts, |receipt| receipt.assertion)
+  [
+    {
+      assertion,
+      outcome: if not valid_subject { "unknown" } else {
+        check_outcome(map.get(by_assertion, assertion.id) ?? [], subject, review.frozen)
+      },
+    }
+    for assertion in review.manifest.assertions
+  ]
+}
+
+fn failed(checks: [Check], kind: Str) -> Bool {
+  list.any(checks, |check| check.outcome == "fail" and check.assertion.kind == kind)
+}
+
+fn supported_replacement(review: Review, original: Subject, checks: [Check], correction: Correction) -> Subject? {
+  let replacement = subject_of(correction.answer)
+  if replacement.candidate == original.candidate or replacement.digest == original.digest { return none }
+  if let proof = correction.repair {
+    if proof.frozen == review.frozen and proof.original == original and proof.replacement == replacement
+      and list.any(checks, |check| check.assertion.id == proof.assertion and check.outcome == "fail")
+      and list.all(coverage(review, correction.answer, replacement), |check| check.outcome == "pass") {
+      return replacement
+    }
+  }
+  none
+}
+
+fn decide(review: Review, original: Subject, checks: [Check]) -> Verdict {
+  let required = [check.assertion.id for check in checks if check.outcome == "unknown"]
+  let invalid_dependency = failed(checks, "dependency")
+  if failed(checks, "clarity") {
+    let action = if invalid_dependency { "withdraw" } else { "unresolved" }
+    return { action, reason: "clarification-required", subject: original, required }
+  }
+  if required.len() == 0 {
+    if list.all(checks, |check| check.outcome == "pass") {
+      return { action: "keep", reason: "original-verified", subject: original, required }
+    }
+    for correction in review.corrections {
+      if let replacement = supported_replacement(review, original, checks, correction) {
+        return { action: "replace", reason: "correction-verified", subject: replacement, required }
+      }
+    }
+  }
+  if invalid_dependency {
+    return { action: "withdraw", reason: "dependency-invalid", subject: original, required }
+  }
+  if required.len() != 0 {
+    return { action: "unresolved", reason: "required-checks-pending", subject: original, required }
+  }
+  { action: "unresolved", reason: "no-verified-correction", subject: original, required }
+}
+
+fn probe_key(binding: Binding, original: Subject, request: Probe) -> Str {
+  // A new event, candidate ID, or proposed method by itself does not reopen the same gap.
+  hash.stable({
+    schema: "ratio.deliberation.probe/1",
+    task: binding.task, revision: binding.revision, input_digest: binding.input_digest,
+    scope: binding.scope, checker: binding.checker, rendered_digest: original.digest,
+    assertion: request.assertion, evidence_digest: request.evidence_digest,
+  })
+}
+
+fn advise(review: Review, checks: [Check], verdict: Verdict, request: Probe) -> ProbeAdvice {
+  if verdict.required.len() != 0 {
+    return { action: "hold", reason: "required-checks-pending" }
+  }
+  if verdict.reason == "clarification-required" {
+    return { action: "clarify", reason: verdict.reason }
+  }
+  if verdict.action != "unresolved" {
+    return { action: "hold", reason: verdict.reason }
+  }
+  let gap = list.any(checks, |check| check.assertion.id == request.assertion and check.outcome == "fail")
+  if not gap { return { action: "hold", reason: "no-open-gap" } }
+  let required_check = list.any(checks, |check| check.assertion.id == request.check)
+  if not request.discriminating or request.check.trim().len() == 0 or required_check {
+    return { action: "hold", reason: "no-discriminating-check" }
+  }
+  if not is_digest(request.evidence_digest) { return { action: "hold", reason: "unknown-evidence" } }
+  if not request.slack_confirmed { return { action: "hold", reason: "slack-unconfirmed" } }
+  let key = probe_key(review.current, verdict.subject, request)
+  if key in request.attempted { return { action: "hold", reason: "probe-already-attempted" } }
+  { action: "suggest", reason: "probe-discriminates", key }
+}
+
+/// Evaluate the original before considering any correction or optional work.
+/// Authentication, permissions, required work and atomic admission remain host responsibilities.
+pub fn assess(review: Review, request: Probe? = none) -> Assessment {
+  let original = subject_of(review.original)
+  if not valid_manifest(review) {
+    let verdict: Verdict = { action: "unresolved", reason: "invalid-manifest", subject: original, required: [] }
+    let probe: ProbeAdvice? = if request != none { { action: "hold", reason: "invalid-manifest" } } else { none }
+    return { verdict, probe }
+  }
+  let checked = coverage(review, review.original, original)
+  let verdict = decide(review, original, checked)
+  let probe = if let proposal = request { advise(review, checked, verdict, proposal) } else { none }
+  { verdict, probe }
+}
