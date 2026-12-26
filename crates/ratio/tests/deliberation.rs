@@ -96,7 +96,10 @@ fn verify_binding(input: &Value, review: &Value, golden: &Value, id: &str) {
         "{id}"
     );
     let lineages = field(input, "lineages").elements().unwrap();
-    assert!(complete_lineages(review, &lineages), "{id}: candidate lineages");
+    assert!(
+        complete_lineages(review, &lineages),
+        "{id}: candidate lineages"
+    );
 
     let input_text = field(input, "input_text");
     let bytes = input_text.as_text().unwrap().as_bytes();
@@ -145,7 +148,12 @@ fn the_embedded_deliberation_package_replays_the_versioned_vectors() {
     assert!(checked.is_clean(), "{:?}", checked.diagnostics);
     let prepared = ratio::prepare(&ratio::lower(&loaded, &checked).unwrap()).unwrap();
     let inputs = read_cases(&prepared, "inputs", INPUTS, "ratio.deliberation.inputs/1");
-    let goldens = read_cases(&prepared, "goldens", GOLDENS, "ratio.deliberation.verdicts/1");
+    let goldens = read_cases(
+        &prepared,
+        "goldens",
+        GOLDENS,
+        "ratio.deliberation.verdicts/1",
+    );
     assert!(!inputs.is_empty());
     assert_eq!(inputs.len(), goldens.len());
 
