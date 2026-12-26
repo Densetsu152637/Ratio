@@ -25,6 +25,9 @@ module has its own page.
 The [`std:workflow` package](workflow.md) composes these built-ins for settled branches,
 per-item pipelines, bounded rounds and progress events. Import it by package name.
 
+The [`std:deliberation` package](deliberation.md) recommends answer dispositions and
+follow-up checks from host-verified evidence. Import it by package name.
+
 ## How entries are written
 
 Each built-in has one row:
