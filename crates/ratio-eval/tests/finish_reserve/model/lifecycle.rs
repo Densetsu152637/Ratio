@@ -1,6 +1,6 @@
 //! Attempt lifecycle. Unknown sends retain their original attempt and slot until reconciled.
 
-use super::budget::{Refusal, covers};
+use super::budget::{Refusal, covers, known_within};
 use super::{
     ApprovalRecord, Attempt, Charge, Control, Deadlines, Dispatch, Disposition, Id, Ledger, Phase,
     Proposal, Receipt, Request, Transfer,
@@ -81,6 +81,9 @@ impl Ledger {
         let Some(attempt) = self.attempts.get_mut(id) else {
             return "bad-binding";
         };
+        if attempt.approval == ApprovalRecord::Withdrawn {
+            return "withdrawn";
+        }
         let subject = attempt.request.subject;
         if self.denied.contains(subject) {
             return "approval-denied";
@@ -167,8 +170,9 @@ impl Ledger {
             missing: false,
             invalidated: false,
         });
-        if let Some(target) = attempt.request.scope.forecast_target {
-            self.defer_forecast(target);
+        if let Some(producer) = attempt.request.scope.producer {
+            let bound = producer.bound.expect("admitted producer bound");
+            self.defer_forecast(producer.target, bound.charge);
         }
         "sent".into()
     }
@@ -179,7 +183,12 @@ impl Ledger {
             return "bad-binding";
         };
         match &mut attempt.phase {
-            Phase::Queued | Phase::Approval | Phase::Ready => self.release(id, "cancelled-unsent"),
+            Phase::Queued | Phase::Approval | Phase::Ready => {
+                if attempt.approval == ApprovalRecord::Pending {
+                    attempt.approval = ApprovalRecord::Withdrawn;
+                }
+                self.release(id, "cancelled-unsent")
+            }
             Phase::Sent(dispatch) if dispatch.cancelled => "duplicate",
             Phase::Sent(dispatch) => {
                 dispatch.cancelled = true;
@@ -274,14 +283,23 @@ impl Ledger {
             || receipt.send != dispatch.event
             || receipt
                 .forecast
-                .is_some_and(|update| Some(update.target) != source.scope.forecast_target)
+                .is_some_and(|update| {
+                    Some(update.target) != source.scope.producer.map(|producer| producer.target)
+                })
             || !(dispatch.at..=now).contains(&receipt.finished)
             || receipt.actual[3] < held[3]
             || receipt.actual[4] < held[4]
         {
             return Err("bad-binding");
         }
-        let overrun = receipt.finished > attempt.deadlines.execution
+        let forecast_overrun = receipt.forecast.zip(source.scope.producer).is_some_and(
+            |(update, producer)| {
+                let bound = producer.bound.expect("admitted producer bound");
+                !known_within(update.forecast, bound.charge)
+            },
+        );
+        let overrun = forecast_overrun
+            || receipt.finished > attempt.deadlines.execution
             || now > attempt.deadlines.settlement
             || receipt
                 .actual

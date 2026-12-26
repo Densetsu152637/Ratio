@@ -1,10 +1,10 @@
-finish-reserve/2 finish-reserve vectors-2 reforecast
+finish-reserve/3 finish-reserve vectors-3 reforecast
 node root - 100,-,-,-,- 4 40
 node review root -,-,-,-,- - -
 node sibling root -,-,-,-,- - -
 required final review 20,0,0,1,0 10,0,0,0,0 0
-subject review review final open -
-subject peer sibling - open -
+subject review review final open - - -
+subject peer sibling - open - - -
 
 event reforecast/01 0 grant first review 40,0,0,1,0 4,4,4,4 guarded | granted 0
 event reforecast/02 0 queue first | ready 0

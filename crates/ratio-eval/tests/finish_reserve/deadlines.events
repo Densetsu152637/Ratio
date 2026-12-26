@@ -1,10 +1,10 @@
-finish-reserve/2 finish-reserve vectors-2 deadlines
+finish-reserve/3 finish-reserve vectors-3 deadlines
 node root - 100,-,-,-,- 3 30
 node strict root -,-,-,-,- - 12
 node general root -,-,-,-,- - -
-subject strict-open strict - open -
-subject general-open general - open -
-subject strict-approval strict - approval -
+subject strict-open strict - open - - -
+subject general-open general - open - - -
+subject strict-approval strict - approval - - -
 
 event deadlines/01 0 grant unsupported strict-open 1,0,0,1,0 2,2,2,2 unsupported | denied-control 0
 event deadlines/02 0 grant no-guard general-open 0,0,20000,0,0 2,2,2,2 unguarded | denied-guard 0

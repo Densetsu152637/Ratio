@@ -8,7 +8,7 @@ separate validation of those host controls.
 ## Replay format
 
 Each file is UTF-8 with LF line endings and starts with
-**finish-reserve/2 finish-reserve vectors-2 SCENARIO**. The first three fields give the schema,
+**finish-reserve/3 finish-reserve vectors-3 SCENARIO**. The first three fields give the schema,
 task and revision. Verify the SHA-256 of the entire file against **SHA256SUMS** before replaying it.
 Each event ID is scoped by task and revision and begins with its scenario. Subject and physical attempt
 IDs are scoped by task, revision and scenario. Each physical attempt permits at most one dispatch.
@@ -22,9 +22,11 @@ Blank lines have no meaning. Setup rows precede events.
   requirements. Deadlines are absolute ticks.
 - **required ID NODE CHECKS PROMPT ANSWER** declares a requirement. The three additive forecasts cover
   downstream checks, prompt growth and answer space. Use **?** for an unknown forecast part.
-- **subject ID NODE REQUIREMENT PERMISSION FORECAST_TARGET** declares the exact authorization subject
-  supplied by the host. Use **-** for absent requirements and forecast targets. Permission is **open**
-  or **approval**. An optional producer may declare the requirement whose forecast its receipt can update.
+- **subject ID NODE REQUIREMENT PERMISSION FORECAST_TARGET CEILING TAIL_TICKS** declares the frozen
+  host authorization. Use **-** for an absent requirement and **- - -** when the subject has no forecast
+  target. Permission is **open** or **approval**. An optional forecast producer declares the target,
+  its downstream additive ceiling and the maximum ticks needed to finish the affected review after
+  producer settlement. Use **?** for an unknown ceiling or tail bound.
 - **event ID TICK ACTION ARGS | VERDICT EPOCH** applies an ordered event. Ticks never move backward. The
   verdict and epoch to the right of the pipe are the hand-worked expected results.
 
@@ -38,6 +40,13 @@ A requirement is covered only while an eligible attempt holds its entire current
 invalidated attempts still hold their original resources. Their requirement needs its full forecast and a
 slot for a later replacement. An increased or unknown forecast invalidates an inadequate sent review, even
 if the bound later shrinks. Optional admission requires a complete forecast on every enclosing ledger.
+
+Grant and dispatch project a producer's own hold on its path and a replacement reserve on the target's
+path. The replacement reserve uses the greater of each current forecast amount and its declared ceiling.
+It consumes its own slot while an older review still holds one. A shared ancestor sees both projected
+charges once. The target's deadline constrains producer settlement plus the declared replacement tail.
+The reserve exists from grant through settlement or proven-unsent release, so a sibling cannot consume
+it while the producer is queued or pending approval. A producer with an unknown envelope is refused.
 
 | Action | Arguments |
 | --- | --- |
@@ -55,14 +64,16 @@ if the bound later shrinks. Optional admission requires a complete forecast on e
 
 The **grant** controls are **guarded**, **unguarded** and **unsupported**. Ending queueing starts the
 frozen subject's approval if required. A denial persists for that subject through subsequent grants and
-transfers, including denials from a permission request that expired while waiting. A late allow cannot
-revive an expired hold. An alternative subject must have its own authorization in setup.
+transfers. Explicit withdrawal discards either late answer and preserves other attempts on the subject.
+A late allow cannot revive an expired hold. An alternative subject must have its own authorization in setup.
 
 An **extend** event can grow an unsent hold without changing call counts or cutoffs. **send** rechecks
 current forecasts. Dispatch of a forecast producer marks its target's prompt bound unknown. An independent
 **forecast** event for that target returns **forecast-pending** until the producer settles. The producer's bound receipt can
-install a new or explicitly unknown forecast in the settlement transaction. Without a bound update,
-the prompt stays unknown. Waiting siblings observe that state with the release.
+install a new or explicitly unknown forecast in the settlement transaction. With no complete update,
+the forecast stays incomplete and the ceiling stays reserved for uncovered completion. Waiting
+siblings observe that state with the release. A reported requirement above the producer's declared
+ceiling records a breach, including when a later forecast resolves its unknown bound.
 
 Cancellation releases proven-unsent work and leaves dispatched work draining. **missing** keeps its hold
 and slot until the receipt arrives. Duplicate receipts leave accounting and the epoch intact. A transfer
@@ -78,12 +89,19 @@ any replacement hold are committed. A late or oversized charge counts in full an
 ## Schedules
 
 - **headroom** checks the 100-token boundary, each additive resource and ancestor totals.
-- **growth** installs the tool's new forecast before releasing it. A waiting sibling cannot revalidate
-  its dispatch against the old forecast. **growth-unknown** keeps an unreported bound unknown.
+- **growth** installs the tool's new forecast before releasing it. **growth-unknown** keeps an
+  unreported bound unknown and preserves its reserved ceiling.
+- **producer-peer-first** charges the sibling before a producer competes for the remaining cap.
+  **producer-first** reserves a fitting replacement before sibling dispatch and protects it even when
+  the producer reports exactly the original forecast.
+- **producer-target** checks a separate target ancestor's cap and deadline. **producer-recheck** rejects
+  a queued producer after the target forecast grows. **producer-overrun** records an observed forecast
+  that exceeds the producer's ceiling.
 - **draining** and **reforecast** place an optional sibling's dispatch between an invalidation and its
   receipt, then settle both lanes and admit the replacement review.
 - **approvals** retries a denied subject under a fresh attempt and through a transfer, then exercises
-  permission for a separately authorized alternative.
+  permission for a separately authorized alternative. **withdrawal** discards a late denial and a
+  late allow while concurrent and subsequent attempts at the same subject run normally.
 - **receipts** reorders settlements, misbinds receipts and races cancellation across dispatch.
 - **deadlines** exercises all phase cutoffs and a guarded 20,000-step run with no step cap. **expiry**
   frees a queue and a pending approval without either callback. The required review settles on time.

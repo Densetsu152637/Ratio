@@ -1,4 +1,4 @@
-finish-reserve/2 finish-reserve vectors-2 headroom
+finish-reserve/3 finish-reserve vectors-3 headroom
 node root - 100,50,50,4,0 5 100
 node group root 100,20,-,-,- 4 -
 node alpha group 55,-,-,-,- - -
@@ -6,10 +6,10 @@ node beta group -,-,-,-,- - -
 node review group -,-,-,-,- - -
 node sibling root -,-,-,-,- - -
 required final review 10,2,3,1,0 8,1,0,0,0 12,1,0,0,0
-subject alpha-open alpha - open -
-subject beta-open beta - open -
-subject sibling-open sibling - open -
-subject review-final-open review final open -
+subject alpha-open alpha - open - - -
+subject beta-open beta - open - - -
+subject sibling-open sibling - open - - -
+subject review-final-open review final open - - -
 
 event headroom/01 0 grant prior alpha-open 32,3,1,1,0 4,4,4,4 guarded | granted 0
 event headroom/02 0 queue prior | ready 0

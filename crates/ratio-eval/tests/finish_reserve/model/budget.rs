@@ -1,10 +1,10 @@
 //! Ancestor projection and admission. No balance is copied between ledgers.
 
-use super::{Charge, Deadlines, Forecast, Id, Ledger, Phase, Request};
+use std::collections::BTreeMap;
+
+use super::{Charge, Deadlines, Forecast, Id, Ledger, Phase, Request, WideCharge};
 
 const RESOURCES: [&str; 5] = ["tokens", "cost", "steps", "model-calls", "tool-calls"];
-
-type WideCharge = [u128; 5];
 
 #[derive(Default)]
 struct Balance {
@@ -16,6 +16,12 @@ struct Balance {
     unknown: u128,
 }
 
+struct Projection {
+    skip_attempt: Option<Id>,
+    replacing: Option<Id>,
+    producers: BTreeMap<Id, Charge>,
+}
+
 /// Binding reason for a denied admission.
 pub(super) enum Refusal {
     Binding,
@@ -25,6 +31,8 @@ pub(super) enum Refusal {
     Deadline(Id),
     Denied,
     Forecast(Id),
+    ProducerBound(Id),
+    ProducerBusy(Id),
     TooSmall,
     Timing,
     Unguarded,
@@ -41,6 +49,8 @@ impl Refusal {
             Self::Deadline(node) => format!("denied-deadline:{node}"),
             Self::Denied => "approval-denied".into(),
             Self::Forecast(node) => format!("denied-forecast:{node}"),
+            Self::ProducerBound(id) => format!("denied-producer-bound:{id}"),
+            Self::ProducerBusy(id) => format!("denied-producer-busy:{id}"),
             Self::TooSmall => "denied-reserve".into(),
             Self::Timing => "denied-timing".into(),
             Self::Unguarded => "denied-guard".into(),
@@ -55,7 +65,7 @@ fn add(total: &mut WideCharge, charge: Charge) {
     }
 }
 
-fn forecast_total(forecast: Forecast) -> WideCharge {
+pub(super) fn forecast_total(forecast: Forecast) -> WideCharge {
     let mut total = WideCharge::default();
     for amount in forecast.into_iter().flatten() {
         add(&mut total, amount);
@@ -63,12 +73,22 @@ fn forecast_total(forecast: Forecast) -> WideCharge {
     total
 }
 
+pub(super) fn max_charge(mut total: WideCharge, other: Charge) -> WideCharge {
+    for (amount, other) in total.iter_mut().zip(other) {
+        *amount = (*amount).max(u128::from(other));
+    }
+    total
+}
+
+pub(super) fn known_within(forecast: Forecast, hold: Charge) -> bool {
+    forecast_total(forecast)
+        .into_iter()
+        .zip(hold)
+        .all(|(required, held)| required <= u128::from(held))
+}
+
 pub(super) fn covers(forecast: Forecast, hold: Charge) -> bool {
-    !forecast.contains(&None)
-        && forecast_total(forecast)
-            .into_iter()
-            .zip(hold)
-            .all(|(required, held)| required <= u128::from(held))
+    !forecast.contains(&None) && known_within(forecast, hold)
 }
 
 fn amounts_wire(amounts: WideCharge) -> String {
@@ -77,10 +97,27 @@ fn amounts_wire(amounts: WideCharge) -> String {
 }
 
 impl Ledger {
-    fn balance(&self, node: Id, skip_attempt: Option<Id>, skip_requirement: Option<Id>) -> Balance {
+    fn projection(&self, skip_attempt: Option<Id>, replacing: Option<Id>) -> Projection {
+        let producers = self
+            .attempts
+            .iter()
+            .filter(|&(&id, attempt)| skip_attempt != Some(id) && attempt.phase.holds())
+            .filter_map(|(_, attempt)| {
+                let producer = attempt.request.scope.producer?;
+                Some((producer.target, producer.bound?.charge))
+            })
+            .collect();
+        Projection {
+            skip_attempt,
+            replacing,
+            producers,
+        }
+    }
+
+    fn balance(&self, node: Id, projection: &Projection) -> Balance {
         let mut balance = Balance::default();
         for (&id, attempt) in &self.attempts {
-            if skip_attempt == Some(id)
+            if projection.skip_attempt == Some(id)
                 || !self.ancestors(attempt.request.scope.node).any(|at| at == node)
             {
                 continue;
@@ -95,32 +132,39 @@ impl Ledger {
 
         let coverage = self.coverage();
         for (&id, required) in &self.requirements {
-            if required.done
-                || skip_requirement == Some(id)
-                || !self.ancestors(required.node).any(|at| at == node)
-            {
+            if required.done || !self.ancestors(required.node).any(|at| at == node) {
                 continue;
             }
-            if coverage.contains(id) {
+            let producer = projection.producers.get(id).copied();
+            if producer.is_none() && (projection.replacing == Some(id) || coverage.contains(id)) {
                 continue;
             }
             balance.needed += 1;
             if required.forecast.contains(&None) {
                 balance.unknown += 1;
             }
-            for amount in required.forecast.into_iter().flatten() {
-                add(&mut balance.uncovered, amount);
+            let mut liability = forecast_total(required.forecast);
+            if let Some(unresolved) = &required.unresolved {
+                for (amount, bound) in liability.iter_mut().zip(unresolved.liability) {
+                    *amount = (*amount).max(bound);
+                }
+            }
+            if let Some(bound) = producer {
+                liability = max_charge(liability, bound);
+            }
+            for (uncovered, liability) in balance.uncovered.iter_mut().zip(liability) {
+                *uncovered += liability;
             }
         }
         balance
     }
 
-    /// Export the actual, held and uncovered balances plus their separate slot counts.
+    /// Export actual charges, active holds and outstanding completion liabilities.
     pub(crate) fn balances(&self, node: Id) -> String {
         if !self.nodes.contains_key(node) {
             return "bad-binding".into();
         }
-        let balance = self.balance(node, None, None);
+        let balance = self.balance(node, &self.projection(None, None));
         format!(
             "ledger:{}/{}/{}/{}/{}/{}",
             amounts_wire(balance.spent),
@@ -141,21 +185,60 @@ impl Ledger {
         if self.denied.contains(request.subject) {
             return Err(Refusal::Denied);
         }
-        if request
-            .scope
-            .forecast_target
-            .is_some_and(|id| self.requirements[id].done)
-        {
-            return Err(Refusal::Binding);
-        }
-        if request.scope.requirement.is_none() && self.breach {
+        let optional = request.scope.requirement.is_none();
+        if optional && self.breach {
             return Err(Refusal::Breach);
         }
         self.check_requirement(request, skip_attempt)?;
-        for at in self.ancestors(request.scope.node) {
-            self.check_node(at, request, skip_attempt, deadlines)?;
+        let mut projection = self.projection(skip_attempt, request.scope.requirement);
+        let target = self.project_producer(request, deadlines, &mut projection)?;
+
+        let source_path = self.ancestors(request.scope.node).collect::<Vec<_>>();
+        let target_path =
+            target.map(|(node, finish)| (self.ancestors(node).collect::<Vec<_>>(), finish));
+        for &node in &source_path {
+            let cutoff = target_path
+                .as_ref()
+                .filter(|(path, _)| path.contains(&node))
+                .map_or(deadlines.settlement, |(_, finish)| *finish);
+            self.check_node(node, &projection, optional, Some(request.held), cutoff)?;
+        }
+        if let Some((path, finish)) = target_path {
+            for node in path.into_iter().filter(|node| !source_path.contains(node)) {
+                self.check_node(node, &projection, optional, None, finish)?;
+            }
         }
         Ok(())
+    }
+
+    fn project_producer(
+        &self,
+        request: Request,
+        deadlines: Deadlines,
+        projection: &mut Projection,
+    ) -> Result<Option<(Id, u64)>, Refusal> {
+        let Some(producer) = request.scope.producer else {
+            return Ok(None);
+        };
+        let required = &self.requirements[producer.target];
+        if required.done {
+            return Err(Refusal::Binding);
+        }
+        let bound = producer
+            .bound
+            .ok_or(Refusal::ProducerBound(producer.target))?;
+        let finish = deadlines
+            .settlement
+            .checked_add(bound.ticks)
+            .ok_or(Refusal::Timing)?;
+        if projection
+            .producers
+            .insert(producer.target, bound.charge)
+            .is_some()
+        {
+            return Err(Refusal::ProducerBusy(producer.target));
+        }
+        Ok(Some((required.node, finish)))
     }
 
     fn check_requirement(&self, request: Request, skip_attempt: Option<Id>) -> Result<(), Refusal> {
@@ -185,32 +268,32 @@ impl Ledger {
     fn check_node(
         &self,
         node: Id,
-        request: Request,
-        skip_attempt: Option<Id>,
-        deadlines: Deadlines,
+        projection: &Projection,
+        optional: bool,
+        incoming: Option<Charge>,
+        cutoff: u64,
     ) -> Result<(), Refusal> {
         let limits = self.nodes[node];
-        let balance = self.balance(node, skip_attempt, request.scope.requirement);
-        if limits
-            .deadline
-            .is_some_and(|deadline| deadlines.settlement > deadline)
-        {
+        let balance = self.balance(node, projection);
+        if limits.deadline.is_some_and(|deadline| cutoff > deadline) {
             return Err(Refusal::Deadline(node));
         }
-        if request.scope.requirement.is_none() && balance.unknown > 0 {
+        if optional && balance.unknown > 0 {
             return Err(Refusal::Forecast(node));
         }
+        let new_slot = u128::from(u8::from(incoming.is_some()));
         if limits
             .slots
-            .is_some_and(|slots| balance.active + balance.needed + 1 > u128::from(slots))
+            .is_some_and(|slots| balance.active + balance.needed + new_slot > u128::from(slots))
         {
             return Err(Refusal::Capacity(node));
         }
+        let incoming = incoming.unwrap_or_default();
         for (index, cap) in limits.caps.into_iter().enumerate() {
             let projected = balance.spent[index]
                 + balance.held[index]
                 + balance.uncovered[index]
-                + u128::from(request.held[index]);
+                + u128::from(incoming[index]);
             if cap.is_some_and(|cap| projected > u128::from(cap)) {
                 return Err(Refusal::Cap(node, RESOURCES[index]));
             }

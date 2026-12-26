@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use self::budget::covers;
+use self::budget::{covers, forecast_total, known_within, max_charge};
 
 #[path = "model/budget.rs"]
 mod budget;
@@ -13,6 +13,8 @@ mod lifecycle;
 pub(super) type Id = &'static str;
 /// Tokens, cost, steps, model calls and tool calls, in that order.
 pub(super) type Charge = [u64; 5];
+
+type WideCharge = [u128; 5];
 
 /// Limits set at one node. A missing limit inherits any limits on the path.
 #[derive(Clone, Copy)]
@@ -29,7 +31,13 @@ pub(super) type Forecast = [Option<Charge>; 3];
 struct Requirement {
     node: Id,
     forecast: Forecast,
+    unresolved: Option<UnresolvedForecast>,
     done: bool,
+}
+
+struct UnresolvedForecast {
+    liability: WideCharge,
+    maximum: Charge,
 }
 
 /// Host controls for the simulated work.
@@ -49,7 +57,21 @@ pub(super) struct Subject {
     pub(super) node: Id,
     pub(super) requirement: Option<Id>,
     pub(super) needs_approval: bool,
-    pub(super) forecast_target: Option<Id>,
+    pub(super) producer: Option<Producer>,
+}
+
+/// A receipt producer and its independently established downstream envelope.
+#[derive(Clone, Copy)]
+pub(super) struct Producer {
+    pub(super) target: Id,
+    pub(super) bound: Option<ProducerBound>,
+}
+
+/// The maximum additive charge and completion time of the affected requirement.
+#[derive(Clone, Copy)]
+pub(super) struct ProducerBound {
+    pub(super) charge: Charge,
+    pub(super) ticks: u64,
 }
 
 /// Resources proposed for one physical attempt at a frozen subject.
@@ -172,6 +194,7 @@ enum ApprovalRecord {
     Unasked,
     Pending,
     Resolved,
+    Withdrawn,
 }
 
 #[derive(Clone, Copy)]
@@ -217,6 +240,7 @@ impl Ledger {
             Requirement {
                 node,
                 forecast,
+                unresolved: None,
                 done: false,
             },
         );
@@ -227,10 +251,10 @@ impl Ledger {
         assert!(self.nodes.contains_key(subject.node), "unknown subject node");
         if let Some(required) = subject.requirement {
             assert_eq!(self.requirements[required].node, subject.node, "wrong subject path");
-            assert!(subject.forecast_target.is_none(), "a review cannot change its own scope");
+            assert!(subject.producer.is_none(), "a review cannot change its own scope");
         }
-        if let Some(target) = subject.forecast_target {
-            assert!(self.requirements.contains_key(target), "unknown forecast target");
+        if let Some(producer) = subject.producer {
+            assert!(self.requirements.contains_key(producer.target), "unknown forecast target");
         }
         assert!(self.subjects.insert(id, subject).is_none(), "duplicate subject {id}");
     }
@@ -265,20 +289,29 @@ impl Ledger {
         };
         if self.attempts.values().any(|attempt| {
             matches!(attempt.phase, Phase::Sent(_))
-                && attempt.request.scope.forecast_target == Some(id)
+                && attempt.request.scope.producer.is_some_and(|producer| producer.target == id)
         }) {
             return "forecast-pending";
         }
         if required.forecast == forecast {
             return "duplicate";
         }
+        let overrun = required
+            .unresolved
+            .as_ref()
+            .is_some_and(|bound| !known_within(forecast, bound.maximum));
         self.set_forecast(id, forecast);
+        self.breach |= overrun;
         self.epoch += 1;
-        "forecast"
+        if overrun { "forecast-breach" } else { "forecast" }
     }
 
     fn set_forecast(&mut self, id: Id, forecast: Forecast) {
-        self.requirements.get_mut(id).expect("bound forecast").forecast = forecast;
+        let required = self.requirements.get_mut(id).expect("bound forecast");
+        required.forecast = forecast;
+        if !forecast.contains(&None) {
+            required.unresolved = None;
+        }
         for attempt in self.attempts.values_mut() {
             if attempt.request.scope.requirement == Some(id)
                 && let Phase::Sent(dispatch) = &mut attempt.phase
@@ -288,8 +321,14 @@ impl Ledger {
         }
     }
 
-    fn defer_forecast(&mut self, id: Id) {
-        let mut forecast = self.requirements[id].forecast;
+    fn defer_forecast(&mut self, id: Id, ceiling: Charge) {
+        let required = self.requirements.get_mut(id).expect("bound forecast");
+        let mut forecast = required.forecast;
+        let base = forecast_total(forecast);
+        required.unresolved = Some(UnresolvedForecast {
+            liability: max_charge(base, ceiling),
+            maximum: ceiling,
+        });
         forecast[1] = None;
         self.set_forecast(id, forecast);
     }

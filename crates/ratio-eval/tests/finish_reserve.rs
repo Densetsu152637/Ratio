@@ -82,6 +82,48 @@ fn a_denied_subject_cannot_be_retried_by_grant_or_transfer() {
 }
 
 #[test]
+fn forecast_producers_protect_replacements_in_either_sibling_order() {
+    fixture::replay(
+        include_str!("finish_reserve/producer-peer-first.events"),
+        digest("producer-peer-first"),
+        "producer-peer-first",
+    );
+    fixture::replay(
+        include_str!("finish_reserve/producer-first.events"),
+        digest("producer-first"),
+        "producer-first",
+    );
+}
+
+#[test]
+fn forecast_producers_recheck_the_target_path_and_envelope() {
+    fixture::replay(
+        include_str!("finish_reserve/producer-target.events"),
+        digest("producer-target"),
+        "producer-target",
+    );
+    fixture::replay(
+        include_str!("finish_reserve/producer-recheck.events"),
+        digest("producer-recheck"),
+        "producer-recheck",
+    );
+    fixture::replay(
+        include_str!("finish_reserve/producer-overrun.events"),
+        digest("producer-overrun"),
+        "producer-overrun",
+    );
+}
+
+#[test]
+fn withdrawn_prompt_callbacks_preserve_concurrent_and_subsequent_requests() {
+    fixture::replay(
+        include_str!("finish_reserve/withdrawal.events"),
+        digest("withdrawal"),
+        "withdrawal",
+    );
+}
+
+#[test]
 fn a_sibling_cannot_take_the_retry_reserve_in_either_order() {
     fixture::replay(
         include_str!("finish_reserve/retry-before.events"),

@@ -1,10 +1,10 @@
-finish-reserve/2 finish-reserve vectors-2 receipts
+finish-reserve/3 finish-reserve vectors-3 receipts
 node root - 100,-,-,-,- 2 50
 node left root 80,-,-,-,- - -
 node right root 80,-,-,-,- - -
-subject left-open left - open -
-subject right-open right - open -
-subject right-approval right - approval -
+subject left-open left - open - - -
+subject right-open right - open - - -
+subject right-approval right - approval - - -
 
 event receipts/01 0 grant a left-open 30,0,0,1,0 2,3,4,5 guarded | granted 0
 event receipts/02 0 grant b right-open 30,0,0,1,0 2,3,4,5 guarded | granted 0
@@ -28,7 +28,7 @@ event receipts/19 6 ledger root | ledger:20,0,0,1,0/30,0,0,1,0/0,0,0,0,0/1/0/0 1
 event receipts/20 6 grant c right-approval 40,0,0,1,0 2,3,4,5 guarded | granted 1
 event receipts/21 6 queue c | pending 1
 event receipts/22 7 cancel c | cancelled-unsent 2
-event receipts/23 7 approval c allow | wrong-phase 2
+event receipts/23 7 approval c allow | withdrawn 2
 event receipts/24 7 send c | wrong-phase 2
 event receipts/25 7 receipt c right receipts/24 7 40,0,0,1,0 success | wrong-phase 2
 event receipts/26 7 grant c right-open 40,0,0,1,0 2,3,4,5 guarded | bad-binding 2

@@ -1,11 +1,11 @@
-finish-reserve/2 finish-reserve vectors-2 retry-after
+finish-reserve/3 finish-reserve vectors-3 retry-after
 node root - 1200,-,-,-,- 3 80
 node original root -,-,-,-,- - -
 node sibling root -,-,-,-,- - -
 required correction original 0 0 600,0,0,1,0
-subject original-open original - open -
-subject original-correction-open original correction open -
-subject sibling-open sibling - open -
+subject original-open original - open - - -
+subject original-correction-open original correction open - - -
+subject sibling-open sibling - open - - -
 
 event retry-after/01 0 grant first original-open 600,0,0,1,0 3,3,5,5 guarded | granted 0
 event retry-after/02 0 queue first | ready 0

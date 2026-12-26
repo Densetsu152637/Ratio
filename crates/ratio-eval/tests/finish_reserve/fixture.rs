@@ -3,13 +3,13 @@
 use std::collections::BTreeSet;
 
 use super::model::{
-    Charge, Control, Disposition, Forecast, ForecastUpdate, Id, Ledger, Node, Proposal, Receipt,
-    Subject, Transfer,
+    Charge, Control, Disposition, Forecast, ForecastUpdate, Id, Ledger, Node, Producer,
+    ProducerBound, Proposal, Receipt, Subject, Transfer,
 };
 
-const SCHEMA: &str = "finish-reserve/2";
+const SCHEMA: &str = "finish-reserve/3";
 const TASK: &str = "finish-reserve";
-const REVISION: &str = "vectors-2";
+const REVISION: &str = "vectors-3";
 
 /// Verify the full envelope before constructing any ledger state.
 pub(super) fn bind(
@@ -80,13 +80,13 @@ fn setup(ledger: &mut Ledger, fields: &[Id]) {
         ["required", id, node, checks, prompt, answer] => {
             ledger.require(id, node, forecast([checks, prompt, answer]));
         }
-        ["subject", id, node, required, permission, target] => ledger.add_subject(
+        ["subject", id, node, required, permission, target, ceiling, ticks] => ledger.add_subject(
             id,
             Subject {
                 node,
                 requirement: reference(required),
                 needs_approval: flag(permission, "approval", "open"),
-                forecast_target: reference(target),
+                producer: producer(target, ceiling, ticks),
             },
         ),
         _ => panic!("unknown setup {fields:?}"),
@@ -165,6 +165,18 @@ fn receipt([node, send, finished, actual, outcome]: [Id; 5]) -> Receipt {
         },
         forecast: None,
     }
+}
+
+fn producer(target: Id, ceiling: Id, ticks: Id) -> Option<Producer> {
+    if target == "-" {
+        assert_eq!((ceiling, ticks), ("-", "-"), "bound without a producer");
+        return None;
+    }
+    let bound = (ceiling != "?" && ticks != "?").then(|| ProducerBound {
+        charge: charge(ceiling),
+        ticks: number(ticks),
+    });
+    Some(Producer { target, bound })
 }
 
 fn forecast(parts: [Id; 3]) -> Forecast {

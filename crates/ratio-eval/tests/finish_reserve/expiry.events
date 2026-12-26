@@ -1,11 +1,11 @@
-finish-reserve/2 finish-reserve vectors-2 expiry
+finish-reserve/3 finish-reserve vectors-3 expiry
 node root - 100,-,-,-,- 3 40
 node optional root -,-,-,-,- - -
 node review root -,-,-,-,- - -
 required final review 30,0,0,1,0 0 0
-subject approval optional - approval -
-subject queued optional - open -
-subject review review final open -
+subject approval optional - approval - - -
+subject queued optional - open - - -
+subject review review final open - - -
 
 event expiry/01 0 grant work approval 30,0,0,1,0 6,6,6,6 guarded | granted 0
 event expiry/02 0 queue work | pending 0
