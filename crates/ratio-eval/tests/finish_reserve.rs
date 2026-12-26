@@ -103,6 +103,11 @@ fn forecast_producers_recheck_the_target_path_and_envelope() {
         "producer-target",
     );
     fixture::replay(
+        include_str!("finish_reserve/producer-slot.events"),
+        digest("producer-slot"),
+        "producer-slot",
+    );
+    fixture::replay(
         include_str!("finish_reserve/producer-recheck.events"),
         digest("producer-recheck"),
         "producer-recheck",
@@ -111,6 +116,11 @@ fn forecast_producers_recheck_the_target_path_and_envelope() {
         include_str!("finish_reserve/producer-overrun.events"),
         digest("producer-overrun"),
         "producer-overrun",
+    );
+    fixture::replay(
+        include_str!("finish_reserve/producer-receipt-overrun.events"),
+        digest("producer-receipt-overrun"),
+        "producer-receipt-overrun",
     );
 }
 

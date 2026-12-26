@@ -96,9 +96,12 @@ any replacement hold are committed. A late or oversized charge counts in full an
 - **producer-peer-first** charges the sibling before a producer competes for the remaining cap.
   **producer-first** reserves a fitting replacement before sibling dispatch and protects it even when
   the producer reports exactly the original forecast.
-- **producer-target** checks a separate target ancestor's cap and deadline. **producer-recheck** rejects
-  a queued producer after the target forecast grows. **producer-overrun** records an observed forecast
-  that exceeds the producer's ceiling.
+- **producer-target** checks a separate target ancestor's cap and deadline. **producer-slot** isolates
+  that ancestor's replacement slot limit and lets the original review finish. **producer-recheck**
+  rejects a queued producer after the target forecast grows.
+- **producer-overrun** exceeds the declared ceiling in a later forecast. **producer-receipt-overrun**
+  exceeds it by one token in the receipt, checks that a duplicate preserves the single charge, and
+  refuses the next optional grant.
 - **producer-deadline** places the prior review before the producer grant and between its grant and
   dispatch. **producer-drain-fit** settles the prior review at tick 20 and the replacement at its
   exact tick-28 deadline. **producer-drain-overdue** keeps the old hold after its promised cutoff
