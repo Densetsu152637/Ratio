@@ -48,6 +48,40 @@ fn check(source: &str) -> (Loaded, Checked) {
     (loaded, checked)
 }
 
+#[test]
+fn recorded_agent_call_text_cannot_reach_trusted_parameters() {
+    for field in ["call.group ?? \"\"", "call.label ?? \"\"", "call.feedback[0]"] {
+        let source = format!(
+            r#"
+fn plain(value: Str) -> () {{}}
+
+test "recorded text is untrusted" {{
+  let call = eval.agent_calls()[0]
+  plain({field})
+}}
+"#
+        );
+        let (_, checked) = check(&source);
+        let codes: Vec<_> = checked.diagnostics.iter().map(|d| d.code).collect();
+        assert_eq!(codes, [Code::Untrusted], "{field}: {:?}", checked.diagnostics);
+    }
+}
+
+#[test]
+fn recorded_agent_call_text_can_be_compared() {
+    let (_, checked) = check(
+        r#"
+test "compare recorded text" {
+  let call = eval.agent_calls()[0]
+  assert_eq(call.group ?? "", "inspect")
+  assert_eq(call.label ?? "", "runtime")
+  assert_eq(call.feedback[0], "missing field")
+}
+"#,
+    );
+    assert!(checked.is_clean(), "{:?}", checked.diagnostics);
+}
+
 /// The type a top-level `type` alias of the entry module names.
 fn alias(loaded: &Loaded, checked: &Checked, name: &str) -> TypeId {
     let module = &loaded.modules[0];

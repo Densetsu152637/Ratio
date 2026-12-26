@@ -257,9 +257,9 @@ type ScriptedAgentReply = {                                        // eval.scrip
   json?: Json, reports?: [Json], refused?: DeniedBy, error?: ErrorKind, unfinished?: Bool,
 }                               // exactly one ending besides `label`
 type AgentCall = {                                                 // eval.agent_calls
-  order: Int, group?: Str, label?: Str, brief?: Str, brief_digest: Str, package?: Str,
-  agent?: Str, model?: ModelRef, tier?: Tier, access?: Access, tags: [Str], schema: Json,
-  repairs: Int, attempts: Int, feedback: [Str],
+  order: Int, group?: Untrusted<Str>, label?: Untrusted<Str>, brief?: Untrusted<Str>,
+  brief_digest: Str, package?: Str, agent?: Str, model?: ModelRef, tier?: Tier,
+  access?: Access, tags: [Str], schema: Json, repairs: Int, attempts: Int, feedback: [Untrusted<Str>],
 }
 type RunRecord = {                                                 // a suite scorer's run
   reply: Untrusted<Str>, ok: Bool, error?: ErrorKind,
