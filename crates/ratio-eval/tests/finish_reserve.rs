@@ -115,6 +115,25 @@ fn forecast_producers_recheck_the_target_path_and_envelope() {
 }
 
 #[test]
+fn a_producer_reserves_the_replacement_tail_after_prior_review_settlement() {
+    fixture::replay(
+        include_str!("finish_reserve/producer-deadline.events"),
+        digest("producer-deadline"),
+        "producer-deadline",
+    );
+    fixture::replay(
+        include_str!("finish_reserve/producer-drain-fit.events"),
+        digest("producer-drain-fit"),
+        "producer-drain-fit",
+    );
+    fixture::replay(
+        include_str!("finish_reserve/producer-drain-overdue.events"),
+        digest("producer-drain-overdue"),
+        "producer-drain-overdue",
+    );
+}
+
+#[test]
 fn withdrawn_prompt_callbacks_preserve_concurrent_and_subsequent_requests() {
     fixture::replay(
         include_str!("finish_reserve/withdrawal.events"),

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use super::{Charge, Deadlines, Forecast, Id, Ledger, Phase, Request, WideCharge};
+use super::{Attempt, Charge, Deadlines, Forecast, Id, Ledger, Phase, Request, WideCharge};
 
 const RESOURCES: [&str; 5] = ["tokens", "cost", "steps", "model-calls", "tool-calls"];
 
@@ -33,6 +33,7 @@ pub(super) enum Refusal {
     Forecast(Id),
     ProducerBound(Id),
     ProducerBusy(Id),
+    ProducerDrain(Id),
     TooSmall,
     Timing,
     Unguarded,
@@ -51,6 +52,7 @@ impl Refusal {
             Self::Forecast(node) => format!("denied-forecast:{node}"),
             Self::ProducerBound(id) => format!("denied-producer-bound:{id}"),
             Self::ProducerBusy(id) => format!("denied-producer-busy:{id}"),
+            Self::ProducerDrain(id) => format!("denied-producer-drain:{id}"),
             Self::TooSmall => "denied-reserve".into(),
             Self::Timing => "denied-timing".into(),
             Self::Unguarded => "denied-guard".into(),
@@ -181,6 +183,7 @@ impl Ledger {
         request: Request,
         skip_attempt: Option<Id>,
         deadlines: Deadlines,
+        now: u64,
     ) -> Result<(), Refusal> {
         if self.denied.contains(request.subject) {
             return Err(Refusal::Denied);
@@ -191,7 +194,7 @@ impl Ledger {
         }
         self.check_requirement(request, skip_attempt)?;
         let mut projection = self.projection(skip_attempt, request.scope.requirement);
-        let target = self.project_producer(request, deadlines, &mut projection)?;
+        let target = self.project_producer(request, deadlines, now, &mut projection)?;
 
         let source_path = self.ancestors(request.scope.node).collect::<Vec<_>>();
         let target_path =
@@ -215,6 +218,7 @@ impl Ledger {
         &self,
         request: Request,
         deadlines: Deadlines,
+        now: u64,
         projection: &mut Projection,
     ) -> Result<Option<(Id, u64)>, Refusal> {
         let Some(producer) = request.scope.producer else {
@@ -227,10 +231,8 @@ impl Ledger {
         let bound = producer
             .bound
             .ok_or(Refusal::ProducerBound(producer.target))?;
-        let finish = deadlines
-            .settlement
-            .checked_add(bound.ticks)
-            .ok_or(Refusal::Timing)?;
+        let start_by = self.replacement_start_by(producer.target, deadlines.settlement, now)?;
+        let finish = start_by.checked_add(bound.ticks).ok_or(Refusal::Timing)?;
         if projection
             .producers
             .insert(producer.target, bound.charge)
@@ -241,6 +243,30 @@ impl Ledger {
         Ok(Some((required.node, finish)))
     }
 
+    fn replacement_start_by(
+        &self,
+        requirement: Id,
+        producer_settlement: u64,
+        now: u64,
+    ) -> Result<u64, Refusal> {
+        // The replacement cannot start until both the producer and prior holds settle.
+        let mut start_by = producer_settlement;
+        for (_, blocker) in self.blocking_reviews(requirement) {
+            let cutoff = blocker.deadlines.settlement;
+            if now > cutoff {
+                return Err(Refusal::ProducerDrain(requirement));
+            }
+            start_by = start_by.max(cutoff);
+        }
+        Ok(start_by)
+    }
+
+    fn blocking_reviews(&self, requirement: Id) -> impl Iterator<Item = (&Id, &Attempt)> {
+        self.attempts.iter().filter(move |(_, attempt)| {
+            attempt.phase.holds() && attempt.request.scope.requirement == Some(requirement)
+        })
+    }
+
     fn check_requirement(&self, request: Request, skip_attempt: Option<Id>) -> Result<(), Refusal> {
         let Some(id) = request.scope.requirement else {
             return Ok(());
@@ -248,11 +274,9 @@ impl Ledger {
         let required = self.requirements.get(id).ok_or(Refusal::Binding)?;
         if required.done
             || required.node != request.scope.node
-            || self.attempts.iter().any(|(&attempt_id, held)| {
-                Some(attempt_id) != skip_attempt
-                    && held.phase.holds()
-                    && held.request.scope.requirement == Some(id)
-            })
+            || self
+                .blocking_reviews(id)
+                .any(|(&attempt_id, _)| Some(attempt_id) != skip_attempt)
         {
             return Err(Refusal::Binding);
         }

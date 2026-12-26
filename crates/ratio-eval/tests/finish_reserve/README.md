@@ -44,7 +44,9 @@ if the bound later shrinks. Optional admission requires a complete forecast on e
 Grant and dispatch project a producer's own hold on its path and a replacement reserve on the target's
 path. The replacement reserve uses the greater of each current forecast amount and its declared ceiling.
 It consumes its own slot while an older review still holds one. A shared ancestor sees both projected
-charges once. The target's deadline constrains producer settlement plus the declared replacement tail.
+charges once. The target's deadline must cover the replacement tail after the later of the producer's
+settlement cutoff and the cutoffs of prior reviews still holding that requirement. A prior review that
+has already missed its settlement cutoff prevents optional production until it reconciles.
 The reserve exists from grant through settlement or proven-unsent release, so a sibling cannot consume
 it while the producer is queued or pending approval. A producer with an unknown envelope is refused.
 
@@ -97,6 +99,10 @@ any replacement hold are committed. A late or oversized charge counts in full an
 - **producer-target** checks a separate target ancestor's cap and deadline. **producer-recheck** rejects
   a queued producer after the target forecast grows. **producer-overrun** records an observed forecast
   that exceeds the producer's ceiling.
+- **producer-deadline** places the prior review before the producer grant and between its grant and
+  dispatch. **producer-drain-fit** settles the prior review at tick 20 and the replacement at its
+  exact tick-28 deadline. **producer-drain-overdue** keeps the old hold after its promised cutoff
+  and denies an optional producer while that hold still blocks replacement.
 - **draining** and **reforecast** place an optional sibling's dispatch between an invalidation and its
   receipt, then settle both lanes and admit the replacement review.
 - **approvals** retries a denied subject under a fresh attempt and through a transfer, then exercises

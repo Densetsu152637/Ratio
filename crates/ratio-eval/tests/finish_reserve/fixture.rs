@@ -107,7 +107,7 @@ fn apply(ledger: &mut Ledger, event: Id, now: u64, fields: &[Id]) -> String {
         ),
         ["queue", id] => ledger.leave_queue(id).into(),
         ["approval", id, value] => ledger.approval(id, flag(value, "allow", "deny")).into(),
-        ["extend", id, held] => ledger.extend(id, charge(held)),
+        ["extend", id, held] => ledger.extend(id, charge(held), now),
         ["send", id] => ledger.send(id, event, now),
         ["cancel", id] => ledger.cancel(id).into(),
         ["missing", id] => ledger.missing(id).into(),

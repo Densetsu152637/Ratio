@@ -45,7 +45,7 @@ impl Ledger {
             .durations
             .and_then(|durations| Deadlines::admit(now, durations))
             .ok_or(Refusal::Timing)?;
-        self.check(request, None, deadlines)?;
+        self.check(request, None, deadlines, now)?;
         self.attempts.insert(
             id,
             Attempt {
@@ -125,7 +125,7 @@ impl Ledger {
     }
 
     /// Refuse an extension without changing the original hold or its clock.
-    pub(crate) fn extend(&mut self, id: Id, held: Charge) -> String {
+    pub(crate) fn extend(&mut self, id: Id, held: Charge, now: u64) -> String {
         let Some(attempt) = self.attempts.get(&id).copied() else {
             return "bad-binding".into();
         };
@@ -144,7 +144,7 @@ impl Ledger {
             held,
             ..attempt.request
         };
-        if let Err(reason) = self.check(request, Some(id), attempt.deadlines) {
+        if let Err(reason) = self.check(request, Some(id), attempt.deadlines, now) {
             return reason.wire();
         }
         self.attempts.get_mut(id).expect("existing attempt").request = request;
@@ -159,7 +159,7 @@ impl Ledger {
         if !matches!(attempt.phase, Phase::Ready) {
             return attempt.phase.unavailable().into();
         }
-        if let Err(reason) = self.check(attempt.request, Some(id), attempt.deadlines) {
+        if let Err(reason) = self.check(attempt.request, Some(id), attempt.deadlines, now) {
             self.release(id, "superseded");
             return reason.wire();
         }

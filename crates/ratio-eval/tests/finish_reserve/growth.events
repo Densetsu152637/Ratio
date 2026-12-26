@@ -1,5 +1,5 @@
 finish-reserve/3 finish-reserve vectors-3 growth
-node root - 100,-,-,-,- 4 40
+node root - 100,-,-,-,- 5 40
 node tool root -,-,-,-,- - -
 node optional root -,-,-,-,- - -
 node review root -,-,-,-,- - -
