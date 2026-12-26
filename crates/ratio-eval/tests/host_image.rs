@@ -40,7 +40,12 @@ fn image_of(f: &Finished, p: &Prepared) -> (String, u32, u32, Vec<u8>) {
         Outcome::Raised(e) => panic!("raised {} {:?}", e.kind(p), e.message()),
     };
     let i = v.as_image().expect("an image");
-    (i.mime().to_owned(), i.width(), i.height(), i.bytes().to_vec())
+    (
+        i.mime().to_owned(),
+        i.width(),
+        i.height(),
+        i.bytes().to_vec(),
+    )
 }
 
 /// Records one screenshot of `len` bytes, then replays it on a host that offers none.

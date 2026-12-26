@@ -13,7 +13,7 @@ const SRC: &str = r#"
 fn work() -> Untrusted<Str> {
   let id = context.scope_open("read the parser")
   context.scope_close(id)
-  let ids = context.cull_candidates() |> list.map(fn(c) { c.id })
+  let ids = context.cull_candidates() |> list.map(fn(c: CullCandidate) -> Str { c.id })
   let culled = context.cull(ids)
   context.recall(id: id)
 }

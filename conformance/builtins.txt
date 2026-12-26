@@ -59,6 +59,11 @@ context.clear_stale	(conv: Conversation, older_than_turns: Int = 2) -> Int	engin
 context.pin	(conv: Conversation, from: Mark, to: Mark? = none, reason: Str) -> Pin	engine	-
 context.unpin	(pin: Pin) -> ()	engine	-
 context.pins	(conv: Conversation) -> [PinInfo]	engine	-
+context.scope_open	(title: Untrusted<Str>) -> Str	engine	-
+context.scope_close	(scope: Str) -> ()	engine	-
+context.recall	(id: Str? = none, path: Str? = none, query: Untrusted<Str>? = none, part: Str? = none, range: Str? = none) -> Untrusted<Str>	engine	-
+context.cull_candidates	() -> [CullCandidate]	engine	-
+context.cull	(ids: [Str]) -> Int	engine	-
 context.labelled	(conv: Conversation) -> Bool	engine	-
 context.tokens	(conv: Conversation) -> TokenCount	engine	-
 context.window	(conv: Conversation? = none) -> Int?	engine	-

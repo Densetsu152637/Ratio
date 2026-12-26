@@ -105,7 +105,9 @@ impl Scheduler {
         if &*req.builtin == "meta.setting" && !self.setting_request(id, &mut req) {
             return;
         }
-        if is_scoped_context(&req.builtin) && !self.replaying() && !self.host.offers_scoped_context()
+        if is_scoped_context(&req.builtin)
+            && !self.replaying()
+            && !self.host.offers_scoped_context()
         {
             let e = HostError::unsupported(format!(
                 "this host keeps no task scopes, so it has no `{}`",
