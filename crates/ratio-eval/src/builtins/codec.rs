@@ -93,7 +93,7 @@ fn b64_value(c: u8) -> Option<u32> {
 }
 
 /// Decodes Base64 to bytes, or `None` when it is not valid (see the module documentation).
-fn b64_decode(input: &[u8], out: &mut Vec<u8>) -> Option<()> {
+pub(crate) fn b64_decode(input: &[u8], out: &mut Vec<u8>) -> Option<()> {
     let body = match input {
         [rest @ .., b'=', b'='] => {
             if !input.len().is_multiple_of(4) {

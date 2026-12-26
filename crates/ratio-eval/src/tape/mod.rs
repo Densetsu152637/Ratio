@@ -3976,7 +3976,7 @@ impl Tape for TapeHost {
                 // An answer that cannot be written fails the turn: an entry left out would
                 // only be found missing by a replay.
                 let program = self.program_of();
-                let j = codec::encode_in(v, true, program.as_deref()).map_err(|m| {
+                let j = codec::encode_answer(&builtin, v, program.as_deref()).map_err(|m| {
                     format!("the answer to `{builtin}` at `{key}` cannot be recorded: {m}")
                 })?;
                 let labelled = crate::sink::check(v).is_err();
