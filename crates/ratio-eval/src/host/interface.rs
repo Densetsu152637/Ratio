@@ -181,6 +181,15 @@ pub trait Host: Send + Sync + 'static {
         false
     }
 
+    /// Whether the host keeps task scopes and culls context: `context.scope_open`,
+    /// `context.scope_close`, `context.recall`, `context.cull_candidates` and `context.cull`
+    /// (`HOST_API_VERSION` 13), answered through [`Host::operate`]. Without it each of them is
+    /// `Unsupported` before the host is asked. A host that wraps another answers as the inner
+    /// one does.
+    fn offers_scoped_context(&self) -> bool {
+        false
+    }
+
     /// Whether `path` matches `ratio.secret_paths` (a write of secret content to such a path
     /// is not a sink, chapter 03).
     fn is_secret_path(&self, frame: &FrameCtx, path: &str) -> bool;

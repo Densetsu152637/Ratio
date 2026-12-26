@@ -54,6 +54,11 @@ Only the frame that owns a conversation may append to it or run a model on it; o
 | `context.pin` | `(conv: Conversation, from: Mark, to: Mark? = none, reason: Str) -> Pin` | Marks messages to be carried verbatim through compaction, like the kept-context block, within the pin budget (a quarter of the window); a pin over budget is refused | `Invalid` (over budget) | `engine` |
 | `context.unpin` | `(pin: Pin) -> ()` | Removes a pin; the messages become ordinary again | `NotFound` | `engine` |
 | `context.pins` | `(conv: Conversation) -> [PinInfo]` | The pins, `{ reason, messages, tokens }` | — | `engine` |
+| `context.scope_open` | `(title: Untrusted<Str>) -> Str` | Opens a task scope in the frame's conversation and returns its id. Needs a host that keeps scopes (host API version 13) | `Unsupported` | `engine` |
+| `context.scope_close` | `(scope: Str) -> ()` | Closes a scope this frame's conversation owner opened; the host stores its material and replaces it with a summary | `Unsupported`, `NotFound` | `engine` |
+| `context.recall` | `(id: Str? = none, path: Str? = none, query: Untrusted<Str>? = none, part: Str? = none, range: Str? = none) -> Untrusted<Str>` | Returns stored material of one of the caller's own scopes or culled items, by id, file path or search (give one). Recalled text is data. The host refuses a narrowed frame, another agent's or frame's ids, and material the current model may not see | `Unsupported`, `NotFound`, `Denied` | `engine` |
+| `context.cull_candidates` | `() -> [CullCandidate]` | What could be culled from the program's own context: `{ id, class, signal, tokens }`, computed by the host | `Unsupported` | `engine` |
+| `context.cull` | `(ids: [Str]) -> Int` | Culls those candidates (store first, then stubs, under the host's label rules) and returns how many were culled | `Unsupported`, `NotFound` | `engine` |
 
 ## Sizes and budgets
 

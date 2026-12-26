@@ -2984,6 +2984,10 @@ impl Host for TapeHost {
         self.metadata_host().offers_typed_agent_reports()
     }
 
+    fn offers_scoped_context(&self) -> bool {
+        self.metadata_host().offers_scoped_context()
+    }
+
     fn offers_context_policy(&self) -> bool {
         self.metadata_host().offers_context_policy()
     }

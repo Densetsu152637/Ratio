@@ -499,6 +499,11 @@ fn clear_stale(conv: Conversation, older_than_turns: Int = 2) -> Int {}
 fn pin(conv: Conversation, from: Mark, to: Mark? = none, reason: Str) -> Pin {}
 fn unpin(pin: Pin) -> () {}
 @local fn pins(conv: Conversation) -> [PinInfo] {}
+fn scope_open(title: Untrusted<Str>) -> Str {}
+fn scope_close(scope: Str) -> () {}
+@one_of(id, path, query) @local fn recall(id: Str? = none, path: Str? = none, query: Untrusted<Str>? = none, part: Str? = none, range: Str? = none) -> Untrusted<Str> {}
+@local fn cull_candidates() -> [CullCandidate] {}
+fn cull(ids: [Str]) -> Int {}
 @local fn labelled(conv: Conversation) -> Bool {}
 @local fn tokens(conv: Conversation) -> TokenCount {}
 @local fn window(conv: Conversation? = none) -> Int? {}

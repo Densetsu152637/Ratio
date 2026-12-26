@@ -427,6 +427,8 @@ fn operation_class(builtin: &str) -> ToolClass {
         | "session.rewind_files"
         | "session.branch"
         | "session.start"
+        | "context.scope_close"
+        | "context.cull"
         | "context.compact" => ToolClass::drain(OPERATION_DRAIN),
         _ => ToolClass::abort(false),
     }

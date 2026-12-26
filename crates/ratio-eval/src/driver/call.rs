@@ -105,6 +105,16 @@ impl Scheduler {
         if &*req.builtin == "meta.setting" && !self.setting_request(id, &mut req) {
             return;
         }
+        if is_scoped_context(&req.builtin) && !self.replaying() && !self.host.offers_scoped_context()
+        {
+            let e = HostError::unsupported(format!(
+                "this host keeps no task scopes, so it has no `{}`",
+                req.builtin
+            ));
+            let e = self.rt(id, e, req.loc);
+            self.resume(id, Err(e));
+            return;
+        }
         if req.builtin.starts_with("commitments.")
             && !refinement::is_operation(&req.builtin)
             && !self.commitments_request(id, &mut req)
@@ -949,4 +959,16 @@ impl Scheduler {
         self.check_image_binding(frame, &call)?;
         Ok(call)
     }
+}
+
+/// The built-ins only a host that answers [`Host::offers_scoped_context`] is asked for.
+fn is_scoped_context(builtin: &str) -> bool {
+    matches!(
+        builtin,
+        "context.scope_open"
+            | "context.scope_close"
+            | "context.recall"
+            | "context.cull_candidates"
+            | "context.cull"
+    )
 }
