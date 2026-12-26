@@ -11,6 +11,7 @@
 mod build;
 mod error;
 mod fast;
+mod host_packages;
 mod inplace;
 mod items;
 mod kinds;
@@ -30,4 +31,5 @@ pub(crate) use nodes::{
     PatId,
 };
 pub use program::{Entry, LoadedPackage, LoadedProgram, Prepared};
+pub use host_packages::{DeclareError, MAX_DECLARED_BYTES, MAX_DECLARED_PACKAGES};
 pub use slots::SlotSelectionError;

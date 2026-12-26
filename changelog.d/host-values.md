@@ -12,3 +12,7 @@
 - `Value::host_image` builds the image a host answers `tools.browser_screenshot` with, within the
   limits of every image. A tape stores that answer, bytes included, and replays it. Other answers
   holding an image still cannot be recorded.
+- `meta.harness` loads harnesses of packages the host declares when it prepares a turn
+  (`prepare_with_host_packages`, at most 16 packages and 256 KiB of source). The host answers a
+  record `{ package, harness }`; a tape records it with the closure hash. A package written
+  during a turn is available from the next one.

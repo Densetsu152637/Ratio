@@ -34,6 +34,10 @@ pub enum SlotAdmissionError {
     Prepare(interp::PrepareError),
     /// The requested harness or slot was unavailable or incompatible.
     Selection(interp::SlotSelectionError),
+    /// The declared packages were refused.
+    Declare(interp::DeclareError),
+    /// The declared packages hold more than [`interp::MAX_DECLARED_BYTES`] of source.
+    PackagesTooLarge,
 }
 
 /// Prepare a user package with one explicitly selected authored slot, keeping both
@@ -77,17 +81,7 @@ pub fn prepare_with_authored_slot(
             return Err(SlotAdmissionError::FingerprintChanged);
         }
     }
-    if combined.modules.iter().any(|module| {
-        !independent_user
-            .packages
-            .iter()
-            .any(|p| p.name == module.package)
-            && module
-                .items
-                .iter()
-                .flatten()
-                .any(|item| matches!(item.kind, ir::ItemKind::Harness { tool: Some(_), .. }))
-    }) {
+    if adds_model_tools(&combined, &independent_user) {
         return Err(SlotAdmissionError::AdditionalModelTools);
     }
     let mut prepared = interp::prepare(&combined).map_err(SlotAdmissionError::Prepare)?;
@@ -99,6 +93,84 @@ pub fn prepare_with_authored_slot(
         )
         .map_err(SlotAdmissionError::Selection)?;
     Ok(prepared)
+}
+
+/// Prepare a program with the packages the host declares for `meta.harness`, checked and
+/// lowered as authored harnesses are admitted, and linked into the one program. A harness of
+/// one of them is then loaded at run time by the host naming its package and harness.
+///
+/// # Errors
+///
+/// Refuses too many or too large packages, any check failure, a changed package fingerprint,
+/// invalid composition and a package that would add model tools.
+pub fn prepare_with_host_packages(
+    user: &Loaded,
+    packages: &[&Loaded],
+    limits: names::Limits,
+) -> Result<Arc<Prepared>, SlotAdmissionError> {
+    if packages.len() > interp::MAX_DECLARED_PACKAGES {
+        return Err(SlotAdmissionError::Declare(
+            interp::DeclareError::TooManyPackages,
+        ));
+    }
+    let mut loaded = user.clone();
+    let mut names = Vec::new();
+    let mut alone = vec![checked_lower(user)?];
+    let mut bytes = 0usize;
+    for package in packages {
+        let name = entry_name(package)?;
+        bytes = package
+            .modules
+            .iter()
+            .filter(|m| m.package.to_string() == name)
+            .fold(bytes, |n, m| n.saturating_add(m.source.len()));
+        if bytes > interp::MAX_DECLARED_BYTES {
+            return Err(SlotAdmissionError::PackagesTooLarge);
+        }
+        alone.push(checked_lower(package)?);
+        loaded = loaded
+            .with_host_package(package, limits)
+            .map_err(SlotAdmissionError::Composition)?;
+        names.push(name);
+    }
+    let combined = checked_lower(&loaded)?;
+    same_fingerprints(&alone, &combined)?;
+    if adds_model_tools(&combined, &alone[0]) {
+        return Err(SlotAdmissionError::AdditionalModelTools);
+    }
+    let mut prepared = interp::prepare(&combined).map_err(SlotAdmissionError::Prepare)?;
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    Arc::get_mut(&mut prepared)
+        .ok_or(SlotAdmissionError::InvalidLoad)?
+        .declare_harness_packages(&names)
+        .map_err(SlotAdmissionError::Declare)?;
+    Ok(prepared)
+}
+
+fn same_fingerprints(alone: &[ir::Program], combined: &ir::Program) -> Result<(), SlotAdmissionError> {
+    for package in alone.iter().flat_map(|p| &p.packages) {
+        if !combined.packages.iter().any(|joined| {
+            joined.name == package.name
+                && joined.hash == package.hash
+                && joined.closure_hash == package.closure_hash
+                && joined.authored == package.authored
+        }) {
+            return Err(SlotAdmissionError::FingerprintChanged);
+        }
+    }
+    Ok(())
+}
+
+/// Whether a module outside the user's packages declares a model tool.
+fn adds_model_tools(combined: &ir::Program, user: &ir::Program) -> bool {
+    combined.modules.iter().any(|module| {
+        !user.packages.iter().any(|p| p.name == module.package)
+            && module
+                .items
+                .iter()
+                .flatten()
+                .any(|item| matches!(item.kind, ir::ItemKind::Harness { tool: Some(_), .. }))
+    })
 }
 
 fn entry_name(loaded: &Loaded) -> Result<String, SlotAdmissionError> {

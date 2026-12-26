@@ -37,6 +37,32 @@ impl Loaded {
         {
             return Err(CompositionError::WrongSource);
         }
+        self.compose(candidate, limits)
+    }
+
+    /// Compose a load and a separately loaded package the host declares for `meta.harness`,
+    /// under the same rules as [`Loaded::with_authored_candidate`], but of any source but
+    /// `std`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Loaded::with_authored_candidate`].
+    pub fn with_host_package(
+        &self,
+        candidate: &Self,
+        limits: Limits,
+    ) -> Result<Self, CompositionError> {
+        if !self.is_clean() || !candidate.is_clean() {
+            return Err(CompositionError::UncleanLoad);
+        }
+        let package = candidate.entry.and_then(|id| candidate.module(id));
+        if package.is_none_or(|m| m.package.source == Source::Std) {
+            return Err(CompositionError::WrongSource);
+        }
+        self.compose(candidate, limits)
+    }
+
+    fn compose(&self, candidate: &Self, limits: Limits) -> Result<Self, CompositionError> {
         let mut indices: HashMap<_, _> = self
             .modules
             .iter()

@@ -1908,10 +1908,12 @@ impl Scheduler {
             self.refinement_done(id, &f.req, a.result);
             return;
         }
-        let result = if &*f.req.builtin == "meta.setting" {
-            Self::bounded_setting(a.result)
-        } else {
-            a.result
+        let result = match self.checked_answer(id, &f.req, a.result) {
+            Ok(result) => result,
+            Err(message) => {
+                self.abort = Some(self.diverged(id, &message, loc));
+                return;
+            }
         };
         if f.input_bearing
             && let Some(t) = &self.tape
@@ -1929,6 +1931,14 @@ impl Scheduler {
         req: &EffectRequest,
         result: Result<Value, HostError>,
     ) {
+        // A `meta.harness` answer was taped as the names and closure hash it was checked
+        // against: the program gets the harness value.
+        let result = match result {
+            Ok(v) if &*req.builtin == "meta.harness" => {
+                self.machine_of(id).prepared().harness_value(&v)
+            }
+            other => other,
+        };
         // A plain `model.chat` was taped as the host's reply facts: the program gets the
         // `ModelReply` built from them.
         let result = match result {

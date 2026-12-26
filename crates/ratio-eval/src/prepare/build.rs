@@ -152,6 +152,7 @@ fn skeleton(program: &ir::Program, enums: Vec<PEnum>, rt: Runtime) -> Prepared {
             .filter(|pk| pk.authored)
             .map(|pk| Arc::from(pk.name.as_str()))
             .collect(),
+        declared: std::collections::BTreeMap::new(),
         task_entries: std::collections::HashSet::new(),
         rt,
         by_name: HashMap::new(),

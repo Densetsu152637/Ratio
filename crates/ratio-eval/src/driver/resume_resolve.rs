@@ -153,11 +153,7 @@ impl Scheduler {
             key,
             how: how.to_owned(),
         });
-        let result = if &*request.builtin == "meta.setting" {
-            Self::bounded_setting(result)
-        } else {
-            result
-        };
+        let result = self.checked_answer(id, &request, result)?;
         self.finish_interrupted_answer(tape, &request, reservations, &result)?;
         self.tasks[id].resume_wait = Some(DeferredSuspension::Answer(request, result));
         Ok(())

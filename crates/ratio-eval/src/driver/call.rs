@@ -250,6 +250,25 @@ impl Scheduler {
         false
     }
 
+    /// A host's answer as it is taped and used, live or from a tape: what the engine checks
+    /// before either. `Err`: the evaluation may not continue past it.
+    pub(super) fn checked_answer(
+        &self,
+        id: TaskId,
+        req: &EffectRequest,
+        answer: Result<Value, HostError>,
+    ) -> Result<Result<Value, HostError>, String> {
+        match &*req.builtin {
+            "meta.setting" => Ok(Self::bounded_setting(answer)),
+            "meta.harness" => self.machine_of(id).prepared().harness_answer(
+                req.loc.module,
+                req.site.1,
+                answer,
+            ),
+            _ => Ok(answer),
+        }
+    }
+
     /// A host's answer to `meta.setting`, bounded (chapter 06): `none` or text of at most
     /// [`ratio_check::SETTING_VALUE_MAX`] bytes. Applied to a live answer and to one taken from
     /// a tape, before either is recorded or used, so no host and no crafted tape can hand the
