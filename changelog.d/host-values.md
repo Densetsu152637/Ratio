@@ -1,3 +1,4 @@
+<!-- markdownlint-disable MD041 -->
 ### What you must do
 
 - **Host API version 13.** Change a compile-time assertion on `ratio::HOST_API_VERSION` to 13. A

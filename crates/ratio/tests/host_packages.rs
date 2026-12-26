@@ -222,7 +222,7 @@ fn a_replay_reproduces_the_load_and_refuses_a_changed_hash() {
     let p = program();
     let text = record(&p);
     let hash = p.closure_hash(CHOSEN).expect("a hash");
-    let hex: String = hash.iter().map(|b| format!("{b:02x}")).collect();
+    let hex = ratio::checker::hex(&hash);
     assert!(text.contains(&hex), "the tape names the closure hash");
     assert_eq!(replay(&p, &text).as_deref(), Some("\"ran:in\""));
 
