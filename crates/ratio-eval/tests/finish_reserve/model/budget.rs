@@ -120,7 +120,9 @@ impl Ledger {
         let mut balance = Balance::default();
         for (&id, attempt) in &self.attempts {
             if projection.skip_attempt == Some(id)
-                || !self.ancestors(attempt.request.scope.node).any(|at| at == node)
+                || !self
+                    .ancestors(attempt.request.scope.node)
+                    .any(|at| at == node)
             {
                 continue;
             }

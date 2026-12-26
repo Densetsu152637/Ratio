@@ -80,7 +80,16 @@ fn setup(ledger: &mut Ledger, fields: &[Id]) {
         ["required", id, node, checks, prompt, answer] => {
             ledger.require(id, node, forecast([checks, prompt, answer]));
         }
-        ["subject", id, node, required, permission, target, ceiling, ticks] => ledger.add_subject(
+        [
+            "subject",
+            id,
+            node,
+            required,
+            permission,
+            target,
+            ceiling,
+            ticks,
+        ] => ledger.add_subject(
             id,
             Subject {
                 node,
@@ -111,15 +120,22 @@ fn apply(ledger: &mut Ledger, event: Id, now: u64, fields: &[Id]) -> String {
         ["send", id] => ledger.send(id, event, now),
         ["cancel", id] => ledger.cancel(id).into(),
         ["missing", id] => ledger.missing(id).into(),
-        ["receipt", id, node, send, finished, actual, outcome] => {
-            ledger.settle(
-                id,
-                receipt([node, send, finished, actual, outcome]),
-                None,
-                now,
-            )
-        }
-        ["receipt-forecast", id, node, send, finished, actual, outcome, ref update @ ..] => {
+        ["receipt", id, node, send, finished, actual, outcome] => ledger.settle(
+            id,
+            receipt([node, send, finished, actual, outcome]),
+            None,
+            now,
+        ),
+        [
+            "receipt-forecast",
+            id,
+            node,
+            send,
+            finished,
+            actual,
+            outcome,
+            ref update @ ..,
+        ] => {
             let &[target, checks, prompt, answer] = update else {
                 panic!("forecast record at {event}");
             };
@@ -132,7 +148,17 @@ fn apply(ledger: &mut Ledger, event: Id, now: u64, fields: &[Id]) -> String {
             };
             ledger.settle(id, receipt, None, now)
         }
-        ["transfer", id, node, send, finished, actual, next, subject, held] => ledger.settle(
+        [
+            "transfer",
+            id,
+            node,
+            send,
+            finished,
+            actual,
+            next,
+            subject,
+            held,
+        ] => ledger.settle(
             id,
             receipt([node, send, finished, actual, "retry"]),
             Some(Transfer {
@@ -142,9 +168,9 @@ fn apply(ledger: &mut Ledger, event: Id, now: u64, fields: &[Id]) -> String {
             }),
             now,
         ),
-        ["forecast", id, checks, prompt, answer] => {
-            ledger.forecast(id, forecast([checks, prompt, answer])).into()
-        }
+        ["forecast", id, checks, prompt, answer] => ledger
+            .forecast(id, forecast([checks, prompt, answer]))
+            .into(),
         ["ledger", node] => ledger.balances(node),
         ["finish"] => ledger.finish(now).into(),
         _ => panic!("unknown action at {event}: {fields:?}"),

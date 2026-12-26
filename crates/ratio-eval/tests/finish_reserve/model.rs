@@ -248,15 +248,30 @@ impl Ledger {
 
     /// Register the stable subject of a grant, its authorization and any forecast it may change.
     pub(super) fn add_subject(&mut self, id: Id, subject: Subject) {
-        assert!(self.nodes.contains_key(subject.node), "unknown subject node");
+        assert!(
+            self.nodes.contains_key(subject.node),
+            "unknown subject node"
+        );
         if let Some(required) = subject.requirement {
-            assert_eq!(self.requirements[required].node, subject.node, "wrong subject path");
-            assert!(subject.producer.is_none(), "a review cannot change its own scope");
+            assert_eq!(
+                self.requirements[required].node, subject.node,
+                "wrong subject path"
+            );
+            assert!(
+                subject.producer.is_none(),
+                "a review cannot change its own scope"
+            );
         }
         if let Some(producer) = subject.producer {
-            assert!(self.requirements.contains_key(producer.target), "unknown forecast target");
+            assert!(
+                self.requirements.contains_key(producer.target),
+                "unknown forecast target"
+            );
         }
-        assert!(self.subjects.insert(id, subject).is_none(), "duplicate subject {id}");
+        assert!(
+            self.subjects.insert(id, subject).is_none(),
+            "duplicate subject {id}"
+        );
     }
 
     /// Expire proven-unsent work at each event boundary, even without a callback.
@@ -289,7 +304,11 @@ impl Ledger {
         };
         if self.attempts.values().any(|attempt| {
             matches!(attempt.phase, Phase::Sent(_))
-                && attempt.request.scope.producer.is_some_and(|producer| producer.target == id)
+                && attempt
+                    .request
+                    .scope
+                    .producer
+                    .is_some_and(|producer| producer.target == id)
         }) {
             return "forecast-pending";
         }
@@ -303,7 +322,11 @@ impl Ledger {
         self.set_forecast(id, forecast);
         self.breach |= overrun;
         self.epoch += 1;
-        if overrun { "forecast-breach" } else { "forecast" }
+        if overrun {
+            "forecast-breach"
+        } else {
+            "forecast"
+        }
     }
 
     fn set_forecast(&mut self, id: Id, forecast: Forecast) {

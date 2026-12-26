@@ -23,7 +23,10 @@ impl Ledger {
     fn reserve(&mut self, id: Id, proposal: Proposal, now: u64) -> Result<(), Refusal> {
         let request = Request {
             subject: proposal.subject,
-            scope: *self.subjects.get(proposal.subject).ok_or(Refusal::Binding)?,
+            scope: *self
+                .subjects
+                .get(proposal.subject)
+                .ok_or(Refusal::Binding)?,
             held: proposal.held,
             durations: proposal.durations,
             control: proposal.control,
@@ -31,9 +34,7 @@ impl Ledger {
         if self.denied.contains(request.subject) {
             return Err(Refusal::Denied);
         }
-        if self.attempts.contains_key(id)
-            || request.held[3].saturating_add(request.held[4]) > 1
-        {
+        if self.attempts.contains_key(id) || request.held[3].saturating_add(request.held[4]) > 1 {
             return Err(Refusal::Binding);
         }
         match request.control {
@@ -129,7 +130,10 @@ impl Ledger {
         let Some(attempt) = self.attempts.get(&id).copied() else {
             return "bad-binding".into();
         };
-        if !matches!(attempt.phase, Phase::Queued | Phase::Approval | Phase::Ready) {
+        if !matches!(
+            attempt.phase,
+            Phase::Queued | Phase::Approval | Phase::Ready
+        ) {
             return attempt.phase.unavailable().into();
         }
         if held
@@ -269,7 +273,12 @@ impl Ledger {
     }
 
     // The receipt may arrive late, but its charge is still real.
-    fn reconcile(&mut self, id: Id, receipt: Receipt, now: u64) -> Result<Settlement, &'static str> {
+    fn reconcile(
+        &mut self,
+        id: Id,
+        receipt: Receipt,
+        now: u64,
+    ) -> Result<Settlement, &'static str> {
         let attempt = self.attempts.get_mut(id).ok_or("bad-binding")?;
         let dispatch = match attempt.phase {
             Phase::Sent(dispatch) => dispatch,
@@ -281,23 +290,23 @@ impl Ledger {
         let held = source.held;
         if receipt.node != source.scope.node
             || receipt.send != dispatch.event
-            || receipt
-                .forecast
-                .is_some_and(|update| {
-                    Some(update.target) != source.scope.producer.map(|producer| producer.target)
-                })
+            || receipt.forecast.is_some_and(|update| {
+                Some(update.target) != source.scope.producer.map(|producer| producer.target)
+            })
             || !(dispatch.at..=now).contains(&receipt.finished)
             || receipt.actual[3] < held[3]
             || receipt.actual[4] < held[4]
         {
             return Err("bad-binding");
         }
-        let forecast_overrun = receipt.forecast.zip(source.scope.producer).is_some_and(
-            |(update, producer)| {
-                let bound = producer.bound.expect("admitted producer bound");
-                !known_within(update.forecast, bound.charge)
-            },
-        );
+        let forecast_overrun =
+            receipt
+                .forecast
+                .zip(source.scope.producer)
+                .is_some_and(|(update, producer)| {
+                    let bound = producer.bound.expect("admitted producer bound");
+                    !known_within(update.forecast, bound.charge)
+                });
         let overrun = forecast_overrun
             || receipt.finished > attempt.deadlines.execution
             || now > attempt.deadlines.settlement
@@ -333,9 +342,6 @@ impl Ledger {
         } else {
             "settled"
         };
-        Ok(Settlement {
-            source,
-            verdict,
-        })
+        Ok(Settlement { source, verdict })
     }
 }
