@@ -50,7 +50,7 @@ belong to which repository).
 | `docs/` | Guides and design notes, among them [docs/testing.md](docs/testing.md) |
 | `conformance/` | The conformance corpus; `spec-map.txt` names the chapters each directory tests; `builtins.txt` lists every built-in of chapter 06 with its signature, Needs and cost class, generated from the chapter (regenerate with `RATIO_BLESS=1 cargo test -p ratio-lang --test spec builtins`) |
 | `scripts/` | The checks CI runs: `check-rust.sh`, and `ci/check-links.py` and `ci/check-license.py` |
-| `.github/workflows/` | `ci.yml` (every pull request and `main`) and `release.yml` (every `v*` tag) |
+| `.github/workflows/` | `ci.yml` (every pull request, and nightly) and `release.yml` (every `v*` tag) |
 
 The facade's package is `ratio-lang` because a bare `ratio` may be taken on crates.io; code still
 reads `ratio::lex`. The crates behind the facade are implementation details, and only `ratio` is
@@ -106,7 +106,7 @@ the names, is deferred until the user's account is set up for it.
 
 ```toml
 [dependencies]
-ratio-lang = { git = "https://github.com/Densetsu152637/Ratio", tag = "v0.10.0" }
+ratio-lang = { git = "https://github.com/Densetsu152637/Ratio", tag = "v0.11.0" }
 ```
 
 ```rust

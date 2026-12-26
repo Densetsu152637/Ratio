@@ -403,9 +403,11 @@ machine word, with the same operations in index order); the callback walks keep 
 Values, labels, errors and their order, steps, yields, cancellation points and tapes are the
 walk's. The fast paths can be turned off for tests, with `Prepared::set_fast_paths`
 or `RATIO_FAST_PATHS=off` in a debug build, which also restores the exact heap charges of the
-walk; `tests/p2_golden.rs` pins every corpus program's outcome, steps, yields, step-limit sweep,
-cancellation points and heap to what `main` gave before P2, and `tests/p2_fast.rs` compares the
-fast paths with the walk over random simple callbacks.
+walk. The [P2 golden harness](tests/p2_golden/mod.rs) pins every corpus program's outcome,
+steps, yields, step-limit sweep, cancellation points and heap to what `main` gave before P2.
+It controls sleep completion for the width-two fixture and checks that both initial producers
+hold slots and a consumer parks without a slot. `tests/p2_fast.rs` compares the fast paths with
+the walk over random simple callbacks.
 
 ## Frames
 

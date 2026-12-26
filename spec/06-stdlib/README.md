@@ -25,6 +25,9 @@ module has its own page.
 The [`std:workflow` package](workflow.md) composes these built-ins for settled branches,
 per-item pipelines, bounded rounds and progress events. Import it by package name.
 
+The [`std:deliberation` package](deliberation.md) recommends answer dispositions and
+follow-up checks from host-verified evidence. Import it by package name.
+
 ## How entries are written
 
 Each built-in has one row:
@@ -257,9 +260,9 @@ type ScriptedAgentReply = {                                        // eval.scrip
   json?: Json, reports?: [Json], refused?: DeniedBy, error?: ErrorKind, unfinished?: Bool,
 }                               // exactly one ending besides `label`
 type AgentCall = {                                                 // eval.agent_calls
-  order: Int, group?: Str, label?: Str, brief?: Str, brief_digest: Str, package?: Str,
-  agent?: Str, model?: ModelRef, tier?: Tier, access?: Access, tags: [Str], schema: Json,
-  repairs: Int, attempts: Int, feedback: [Str],
+  order: Int, group?: Untrusted<Str>, label?: Untrusted<Str>, brief?: Untrusted<Str>,
+  brief_digest: Str, package?: Str, agent?: Str, model?: ModelRef, tier?: Tier,
+  access?: Access, tags: [Str], schema: Json, repairs: Int, attempts: Int, feedback: [Untrusted<Str>],
 }
 type RunRecord = {                                                 // a suite scorer's run
   reply: Untrusted<Str>, ok: Bool, error?: ErrorKind,

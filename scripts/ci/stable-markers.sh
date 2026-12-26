@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Per-platform stability markers for `experimental`. Run by ci.yml's `stable-markers` job after a
-# push to experimental, once every other job of the run has finished. For each OS (windows, linux,
+# Per-platform stability markers for `experimental`. Run by experimental.yml's `stable-markers` job
+# after a push to experimental, with the verdicts of the release pull request's CI run in PASSED. For each OS (windows, linux,
 # macos) whose legs ALL passed for this commit, it moves the lightweight tag `experimental-stable-<os>`
 # to the commit (PATCH with force, POST when missing), but only forward: never to a commit that is
 # not a descendant of the one the tag holds; an OS that failed or did not run keeps its tag
@@ -17,7 +17,8 @@
 #      $GITHUB_STEP_SUMMARY), LINUX_JOB (optional: the exact name of a Linux-only job whose name has no
 #      platform word, e.g. Imperium-Cloud's `Rust (fmt, clippy, test)`). Test hooks: COMPARE_FILE ("old-sha status" lines), JOBS_FILE (tab separated "name status conclusion" lines
 #      instead of the API), TAGS_FILE ("os sha" lines for the current tags) and DRY_RUN=1 (print the
-#      moves instead of calling the API).
+#      moves instead of calling the API). PASSED (optional, may be empty): the OSes that passed, space
+#      separated; the run's jobs are then not read.
 set -euo pipefail
 
 summary="${SUMMARY:-${GITHUB_STEP_SUMMARY:-/dev/stdout}}"
@@ -25,7 +26,11 @@ sha="${SHA:?}"
 self="${SELF:-stable-markers}"
 
 jobs_tsv() {
-  if [ -n "${JOBS_FILE:-}" ]; then
+  # The publication's own verdict (ci-os-status.sh), when given, decides alone.
+  if [ -n "${PASSED+given}" ]; then
+    local os
+    for os in $PASSED; do printf '%s (verdict)\tcompleted\tsuccess\n' "$os"; done
+  elif [ -n "${JOBS_FILE:-}" ]; then
     cat "$JOBS_FILE"
   else
     gh api --paginate "repos/${REPO:?}/actions/runs/${RUN_ID:?}/jobs?per_page=100&filter=latest" \
