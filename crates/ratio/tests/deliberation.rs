@@ -51,6 +51,33 @@ fn read_cases(prepared: &Arc<Prepared>, entry: &str, source: &str, schema: &str)
     field(&loaded, "cases").elements().unwrap()
 }
 
+fn candidate_id(answer: &Value) -> String {
+    field(answer, "candidate").as_text().unwrap().to_owned()
+}
+
+fn complete_lineages(review: &Value, lineages: &[Value]) -> bool {
+    let original = field(review, "original");
+    let corrections = field(review, "corrections").elements().unwrap();
+    let expected: BTreeSet<_> = std::iter::once(candidate_id(&original))
+        .chain(
+            corrections
+                .iter()
+                .map(|correction| candidate_id(&field(correction, "answer"))),
+        )
+        .collect();
+    let observed: BTreeSet<_> = lineages.iter().map(candidate_id).collect();
+    expected.len() == corrections.len() + 1
+        && observed.len() == lineages.len()
+        && expected == observed
+        && lineages.iter().all(|lineage| {
+            ["origin", "attempt"].into_iter().all(|name| {
+                field(lineage, name)
+                    .as_text()
+                    .is_some_and(|text| !text.trim().is_empty())
+            })
+        })
+}
+
 fn verify_binding(input: &Value, review: &Value, golden: &Value, id: &str) {
     let key = field(golden, "key");
     let current = field(review, "current");
@@ -69,18 +96,7 @@ fn verify_binding(input: &Value, review: &Value, golden: &Value, id: &str) {
         "{id}"
     );
     let lineages = field(input, "lineages").elements().unwrap();
-    assert!(
-        lineages.iter().any(|lineage| {
-            field(lineage, "candidate").as_text() == candidate.as_text()
-                && field(lineage, "origin")
-                    .as_text()
-                    .is_some_and(|text| !text.is_empty())
-                && field(lineage, "attempt")
-                    .as_text()
-                    .is_some_and(|text| !text.is_empty())
-        }),
-        "{id}: original lineage"
-    );
+    assert!(complete_lineages(review, &lineages), "{id}: candidate lineages");
 
     let input_text = field(input, "input_text");
     let bytes = input_text.as_text().unwrap().as_bytes();
@@ -141,6 +157,36 @@ fn the_embedded_deliberation_package_replays_the_versioned_vectors() {
         assert!(seen.insert(id.as_text().unwrap().to_owned()));
         replay_case(&prepared, input, &golden);
     }
+}
+
+#[test]
+fn lineage_rows_cover_each_candidate_once_and_allow_shared_origins() {
+    let answer = |candidate| Value::record(vec![("candidate", Value::text(candidate))]).unwrap();
+    let correction = Value::record(vec![("answer", answer("second"))]).unwrap();
+    let review = Value::record(vec![
+        ("original", answer("first")),
+        ("corrections", Value::list(vec![correction]).unwrap()),
+    ])
+    .unwrap();
+    let row = |candidate, origin, attempt| {
+        Value::record(vec![
+            ("candidate", Value::text(candidate)),
+            ("origin", Value::text(origin)),
+            ("attempt", Value::text(attempt)),
+        ])
+        .unwrap()
+    };
+    let first = row("first", "shared", "attempt-1");
+    let second = row("second", "shared", "attempt-2");
+    assert!(complete_lineages(&review, &[first.clone(), second]));
+    assert!(!complete_lineages(&review, std::slice::from_ref(&first)));
+    assert!(!complete_lineages(&review, &[first.clone(), first.clone()]));
+    let unrelated = row("third", "shared", "attempt-3");
+    assert!(!complete_lineages(&review, &[first.clone(), unrelated]));
+    let no_origin = row("second", "", "attempt-2");
+    assert!(!complete_lineages(&review, &[first.clone(), no_origin]));
+    let no_attempt = row("second", "shared", "");
+    assert!(!complete_lineages(&review, &[first, no_attempt]));
 }
 
 #[test]

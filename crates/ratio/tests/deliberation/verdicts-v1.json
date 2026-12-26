@@ -747,6 +747,29 @@
         },
         "probe": {"action":"clarify","reason":"clarification-required"}
       }
+    },
+    {
+      "id": "invalid-dependency-with-missing-protection",
+      "key": {
+        "task": "mass-subtraction",
+        "revision": "r1",
+        "event": "invalid-dependency-with-missing-protection",
+        "candidate": "first"
+      },
+      "input_case_digest": "sha256:5c350c8aca960209dd8a555769f46c85fb4b7ebbb127570a4a69176f9fa1bbf8",
+      "assessment_digest": "sha256:2e6af6bedb0d59e3465f7da367a3e3490b7c1e1a5c82065c16a43220ce6e03bc",
+      "expected": {
+        "verdict": {
+          "action": "withdraw",
+          "reason": "dependency-invalid",
+          "subject": {
+            "candidate": "first",
+            "digest": "sha256:ae86f2341b107bfd39b79abedf1167a189274907911dc8f59c117d34a2bb0cf9"
+          },
+          "required": ["unit"]
+        },
+        "probe": {"action":"hold","reason":"required-checks-pending"}
+      }
     }
   ]
 }

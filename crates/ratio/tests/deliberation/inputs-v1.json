@@ -2636,6 +2636,57 @@
         "evidence_digest": "sha256:da416126537a07e829fb9880205363487bc367d9172e8384ea2243f41f886a5b",
         "attempted": []
       }
+    },
+    {
+      "id": "invalid-dependency-with-missing-protection",
+      "input_text": "Initial mass: 10 kg.\nSubtract 3 kg.",
+      "lineages": [{"candidate":"first","origin":"scale-a","attempt":"first"}],
+      "review": {
+        "current": {
+          "task": "mass-subtraction",
+          "revision": "r1",
+          "event": "invalid-dependency-with-missing-protection",
+          "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+          "scope": "rendered-answer",
+          "checker": "synthetic-checker-v1"
+        },
+        "manifest": {
+          "binding": {
+            "task": "mass-subtraction",
+            "revision": "r1",
+            "event": "invalid-dependency-with-missing-protection",
+            "input_digest": "sha256:e97c80fc85889efccfe615c0e24a4491ad2190189bcfe928b132bd095c022519",
+            "scope": "rendered-answer",
+            "checker": "synthetic-checker-v1"
+          },
+          "assertions": [{"id":"source","kind":"dependency"},{"id":"unit","kind":"protection"}]
+        },
+        "frozen": "sha256:fa8a6c46b6f20fa26e157d6448c3c140446983cea34fea98df672a22c48ee712",
+        "original": {
+          "candidate": "first",
+          "rendered": "7 kg (scale A)",
+          "receipts": [
+            {
+              "frozen": "sha256:fa8a6c46b6f20fa26e157d6448c3c140446983cea34fea98df672a22c48ee712",
+              "subject": {
+                "candidate": "first",
+                "digest": "sha256:ae86f2341b107bfd39b79abedf1167a189274907911dc8f59c117d34a2bb0cf9"
+              },
+              "assertion": "source",
+              "outcome": "fail"
+            }
+          ]
+        },
+        "corrections": []
+      },
+      "request": {
+        "assertion": "source",
+        "check": "read-independent-scale",
+        "discriminating": true,
+        "slack_confirmed": true,
+        "evidence_digest": "sha256:76c6327b312e023129ffa5b848a07a32f562c30abfe632a68806bd7367e1f21a",
+        "attempted": []
+      }
     }
   ]
 }
