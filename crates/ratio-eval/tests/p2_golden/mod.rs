@@ -23,10 +23,17 @@
 //! row must match the table of its setting exactly, the heap peak and least heap included:
 //! P2b changes no charge and no charge point, so it states no heap bound.
 //!
-//! `P2_GOLDEN_WRITE=1` rewrites `tests/golden/p2.txt` from this build instead of comparing;
+//! The width-two single-flight row uses the live scheduler with manually completed sleep
+//! futures, so its peak measures a run with competing producers and a parked cache waiter.
+//!
+//! Run both harness tests with `cargo test -p ratio-eval --lib p2_golden`.
+//! `P2_GOLDEN_WRITE=1` rewrites `tests/golden/p2.txt` from this build.
 //! `P2_GOLDEN_WRITE=p2b` rewrites the `6f03989` table of this run's fast-path setting.
+//! Both write modes still require the width fixture's two schedules to agree.
 
+#[path = "../support/mod.rs"]
 mod support;
+mod width_single_flight;
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -37,10 +44,10 @@ use std::task::{Context, Poll, Waker};
 use ratio_eval::{CancelToken, Limits, Outcome, Prepared, Value, to_json_text};
 use support::SECRET;
 
-const GOLDEN: &str = include_str!("golden/p2.txt");
-const GOLDEN_MAIN: &str = include_str!("golden/p2-449f70e.txt");
-const GOLDEN_P2B_ON: &str = include_str!("golden/p2b-6f03989-on.txt");
-const GOLDEN_P2B_OFF: &str = include_str!("golden/p2b-6f03989-off.txt");
+const GOLDEN: &str = include_str!("../golden/p2.txt");
+const GOLDEN_MAIN: &str = include_str!("../golden/p2-449f70e.txt");
+const GOLDEN_P2B_ON: &str = include_str!("../golden/p2b-6f03989-on.txt");
+const GOLDEN_P2B_OFF: &str = include_str!("../golden/p2b-6f03989-off.txt");
 
 /// The corpus files slice F changed or added between `8bca680` and `449f70e`.
 const CHANGED_SINCE_BASE: &[&str] = &[
@@ -121,6 +128,7 @@ fn short(p: &Prepared, outcome: &Outcome) -> String {
 
 // ---- running ----
 
+#[derive(Debug, PartialEq, Eq)]
 struct Seen {
     steps: u64,
     peak: u64,
@@ -144,12 +152,16 @@ fn start(
 fn seen(p: &Arc<Prepared>, name: &str, args: &[Value], limits: Limits) -> Option<Seen> {
     let (mut eval, _) = start(p, name, args, limits)?;
     let f = ratio_eval::block_on(&mut eval);
-    Some(Seen {
+    Some(observe(p, &eval, &f))
+}
+
+fn observe(p: &Prepared, eval: &ratio_eval::Evaluation, f: &ratio_eval::Finished) -> Seen {
+    Seen {
         steps: f.steps,
         peak: f.heap_peak,
         yields: eval.yields(),
         text: render(p, &f.outcome),
-    })
+    }
 }
 
 /// Cancels after the `after`-th time the evaluation yields and runs it to its end: the
@@ -1039,6 +1051,45 @@ fn own_row(r: &Row) -> Golden {
     }
 }
 
+fn seen_width(p: &Arc<Prepared>, release: width_single_flight::InitialRelease) -> Seen {
+    let (mut eval, _) = start(p, "main", &[], Limits::default()).expect("starts width fixture");
+    let finished = width_single_flight::run(&mut eval, release);
+    observe(p, &eval, &finished)
+}
+
+#[test]
+fn width_single_flight_schedules() {
+    use width_single_flight::InitialRelease::{First, Second};
+
+    let source = include_str!("../../../../conformance/eval/width-single-flight.ratio");
+    let p = support::prepared(source);
+    let first = seen_width(&p, First);
+    let second = seen_width(&p, Second);
+    assert_eq!(
+        first, second,
+        "width fixture differs by initial release order"
+    );
+
+    // The compiled table can be stale while regenerating it.
+    if matches!(std::env::var("P2_GOLDEN_WRITE").as_deref(), Ok("1" | "p2b")) {
+        return;
+    }
+    let expected = p2b_table()
+        .lines()
+        .filter_map(Golden::parse)
+        .find(|row| row.name == "eval/width-single-flight.ratio:main")
+        .expect("the width golden row is present");
+    assert_eq!(
+        (first.steps, first.peak, first.yields, fnv(&first.text)),
+        (
+            expected.steps,
+            expected.peak,
+            expected.yields,
+            expected.digest
+        )
+    );
+}
+
 fn corpus_rows(out: &mut Vec<Golden>) {
     for path in corpus_files() {
         let Ok(text) = std::fs::read_to_string(&path) else {
@@ -1067,7 +1118,12 @@ fn corpus_rows(out: &mut Vec<Golden>) {
                 continue;
             }
             let given: &[Value] = if name == "main" { &args } else { &[] };
-            if let Some(s) = seen(&p, &name, given, Limits::default()) {
+            let result = if dir == "eval" && file == "width-single-flight.ratio" && name == "main" {
+                Some(seen_width(&p, width_single_flight::InitialRelease::First))
+            } else {
+                seen(&p, &name, given, Limits::default())
+            };
+            if let Some(s) = result {
                 out.push(Golden {
                     name: format!("{dir}/{file}:{name}"),
                     steps: s.steps,
@@ -1150,17 +1206,20 @@ fn p2b_file() -> &'static str {
     }
 }
 
+fn p2b_table() -> &'static str {
+    if fast_paths_on() {
+        GOLDEN_P2B_ON
+    } else {
+        GOLDEN_P2B_OFF
+    }
+}
+
 /// Compares every row with the table captured on `main` at `6f03989`, before slice P2b,
 /// for this run's fast-path setting: exactly the same steps, yields, outcome, step
 /// sweep, cancellation points, heap peak and least heap. P2b states no heap bound: its
 /// in-place updates are charged as the copies were, at the same points.
 fn compare_p2b(got: &[Golden], bad: &mut Vec<String>) {
-    let text = if fast_paths_on() {
-        GOLDEN_P2B_ON
-    } else {
-        GOLDEN_P2B_OFF
-    };
-    let want: Vec<Golden> = text.lines().filter_map(Golden::parse).collect();
+    let want: Vec<Golden> = p2b_table().lines().filter_map(Golden::parse).collect();
     assert!(want.len() > 500, "the 6f03989 table is missing or short");
     for g in got {
         match want.iter().find(|w| w.name == g.name) {
