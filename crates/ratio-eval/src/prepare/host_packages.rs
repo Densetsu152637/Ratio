@@ -195,10 +195,8 @@ impl Prepared {
     /// part that can hold text under `Untrusted`. `covered`: an outer `Untrusted` holds it.
     fn untrusted_fits(&self, want: u32, have: u32, covered: bool) -> bool {
         use ir::Type as T;
-        let (Some(w), Some(mut h)) = (
-            self.types.get(want as usize),
-            self.types.get(have as usize),
-        ) else {
+        let (Some(w), Some(mut h)) = (self.types.get(want as usize), self.types.get(have as usize))
+        else {
             return false;
         };
         if let T::Untrusted(inner) = w {

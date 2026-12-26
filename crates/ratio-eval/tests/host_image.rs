@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use ratio_eval::frame::Scope;
 use ratio_eval::host::{Host, ToolClass};
-use ratio_eval::tape::{RecordMode, Resolver, ResumeOptions, TapeError, TapeSink};
 use ratio_eval::scripted::{Behaviour, ScriptedHost};
+use ratio_eval::tape::{RecordMode, Resolver, ResumeOptions, TapeError, TapeSink};
 use ratio_eval::tape::{RecordOptions, ReplayOptions, Tape, TapeHost};
 use ratio_eval::{CancelToken, Finished, Labels, Limits, Outcome, Prepared, Value};
 

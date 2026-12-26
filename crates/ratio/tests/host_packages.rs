@@ -78,7 +78,12 @@ fn host(p: &Arc<Prepared>, answer: Option<Value>) -> Arc<ScriptedHost> {
 }
 
 /// The result as text, or `raise <kind> <message>`.
-fn run(p: &Arc<Prepared>, entry: &str, host: &Arc<ScriptedHost>, tape: Option<&Arc<TapeHost>>) -> String {
+fn run(
+    p: &Arc<Prepared>,
+    entry: &str,
+    host: &Arc<ScriptedHost>,
+    tape: Option<&Arc<TapeHost>>,
+) -> String {
     let entry = p.find_root("main.ratio", entry).expect("an entry");
     let effects: Arc<dyn Host> = match tape {
         Some(tape) => Arc::clone(tape) as Arc<dyn Host>,
@@ -112,12 +117,18 @@ const CHOSEN: &str = "authored:session/candidate";
 
 #[test]
 fn a_declared_harness_is_loaded_and_run() {
-    assert_eq!(answered("ask", Some(choice(CHOSEN, "candidate"))), "\"ran:in\"");
+    assert_eq!(
+        answered("ask", Some(choice(CHOSEN, "candidate"))),
+        "\"ran:in\""
+    );
 }
 
 #[test]
 fn an_undeclared_package_is_not_found_until_the_next_turn() {
-    let out = answered("ask", Some(choice("authored:session/written_now", "candidate")));
+    let out = answered(
+        "ask",
+        Some(choice("authored:session/written_now", "candidate")),
+    );
     assert!(out.starts_with("raise NotFound"), "{out}");
     assert!(out.contains(NEXT_TURN), "{out}");
 }
@@ -148,7 +159,12 @@ fn an_authored_or_project_harness_never_returns_trusted_text() {
     ] {
         let package = load(source, "candidate", PLAIN);
         let p = prepare(&[&package]).expect("prepares");
-        let out = run(&p, "ask_trusted", &host(&p, Some(choice(name, "candidate"))), None);
+        let out = run(
+            &p,
+            "ask_trusted",
+            &host(&p, Some(choice(name, "candidate"))),
+            None,
+        );
         if fits {
             assert_eq!(out, "\"plain\"");
         } else {
@@ -163,7 +179,9 @@ fn the_declared_packages_are_limited() {
     let many = vec![&one; interp::MAX_DECLARED_PACKAGES + 1];
     assert!(matches!(
         prepare(&many),
-        Err(SlotAdmissionError::Declare(interp::DeclareError::TooManyPackages))
+        Err(SlotAdmissionError::Declare(
+            interp::DeclareError::TooManyPackages
+        ))
     ));
     let filler = format!("{CANDIDATE}//{}\n", "x".repeat(60 * 1024));
     let big: Vec<Loaded> = (0..5)
@@ -210,10 +228,16 @@ fn a_replay_reproduces_the_load_and_refuses_a_changed_hash() {
 
     let tampered = text.replace(&hex, &"0".repeat(64));
     let out = replay(&p, &tampered);
-    assert!(out.as_ref().is_none_or(|o| o.starts_with("raise ")), "{out:?}");
+    assert!(
+        out.as_ref().is_none_or(|o| o.starts_with("raise ")),
+        "{out:?}"
+    );
 
     let changed = CANDIDATE.replace("ran:", "changed:");
     let other = prepare(&[&load(SESSION, "candidate", &changed)]).expect("prepares");
     let out = replay(&other, &text);
-    assert!(out.as_ref().is_none_or(|o| o.starts_with("raise ")), "{out:?}");
+    assert!(
+        out.as_ref().is_none_or(|o| o.starts_with("raise ")),
+        "{out:?}"
+    );
 }

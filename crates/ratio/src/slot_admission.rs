@@ -147,7 +147,10 @@ pub fn prepare_with_host_packages(
     Ok(prepared)
 }
 
-fn same_fingerprints(alone: &[ir::Program], combined: &ir::Program) -> Result<(), SlotAdmissionError> {
+fn same_fingerprints(
+    alone: &[ir::Program],
+    combined: &ir::Program,
+) -> Result<(), SlotAdmissionError> {
     for package in alone.iter().flat_map(|p| &p.packages) {
         if !combined.packages.iter().any(|joined| {
             joined.name == package.name

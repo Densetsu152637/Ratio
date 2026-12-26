@@ -118,11 +118,13 @@ impl Scheduler {
             return;
         }
         // `@one_of(id, path, query)`, repeated for arguments that are given but `none`.
-        if &*req.builtin == "context.recall" && req
+        if &*req.builtin == "context.recall"
+            && req
                 .args
                 .iter()
                 .take(3)
-                .all(|a| a.as_ref().is_none_or(Value::is_none)) {
+                .all(|a| a.as_ref().is_none_or(Value::is_none))
+        {
             let e = HostError::Invalid {
                 message: "`context.recall` needs one of `id`, `path` or `query`".to_owned(),
             };
@@ -273,11 +275,11 @@ impl Scheduler {
     ) -> Result<Result<Value, HostError>, String> {
         match &*req.builtin {
             "meta.setting" => Ok(Self::bounded_setting(answer)),
-            "meta.harness" => self.machine_of(id).prepared().harness_answer(
-                req.loc.module,
-                req.site.1,
-                answer,
-            ),
+            "meta.harness" => {
+                self.machine_of(id)
+                    .prepared()
+                    .harness_answer(req.loc.module, req.site.1, answer)
+            }
             _ => Ok(answer),
         }
     }

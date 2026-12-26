@@ -24,6 +24,7 @@ mod slots;
 pub use build::prepare;
 pub use error::PrepareError;
 pub(crate) use fast::FastOp;
+pub use host_packages::{DeclareError, MAX_DECLARED_BYTES, MAX_DECLARED_PACKAGES};
 pub(crate) use inplace::{InPlace, InPlaceOp};
 pub(crate) use items::PItemKind;
 pub(crate) use nodes::{
@@ -31,5 +32,4 @@ pub(crate) use nodes::{
     PatId,
 };
 pub use program::{Entry, LoadedPackage, LoadedProgram, Prepared};
-pub use host_packages::{DeclareError, MAX_DECLARED_BYTES, MAX_DECLARED_PACKAGES};
 pub use slots::SlotSelectionError;
