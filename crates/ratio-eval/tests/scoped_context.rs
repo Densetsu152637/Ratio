@@ -22,6 +22,10 @@ fn close() -> () { context.scope_close("1") }
 fn recall() -> Untrusted<Str> { context.recall(path: "src/lib.rs") }
 fn candidates() -> Int { list.len(context.cull_candidates()) }
 fn cull() -> Int { context.cull(["m1"]) }
+fn bare() -> Untrusted<Str> {
+  let id: Str? = none
+  context.recall(id: id)
+}
 "#;
 
 fn run(name: &str, host: &Arc<ScriptedHost>) -> String {
@@ -80,4 +84,23 @@ fn a_host_without_scopes_is_never_asked() {
         assert!(out.contains(builtin), "{name}: {out}");
         assert!(host.ops_seen().is_empty(), "{name} reached the host");
     }
+}
+
+/// `@one_of(id, path, query)`: the check refuses a literal call without any of them, and a
+/// call whose arguments are all `none` is refused when it runs, before the host is asked.
+#[test]
+fn recall_needs_one_of_id_path_or_query() {
+    let loaded = support::load_files(&[(
+        "main.ratio",
+        "fn f() -> Untrusted<Str> { context.recall(part: \"a\") }\n",
+    )]);
+    let found = ratio_check::check(&loaded).diagnostics;
+    assert!(
+        found.iter().any(|d| d.message.contains("path")),
+        "{found:?}"
+    );
+    let host = Arc::new(ScriptedHost::new("turn", Scope::session()));
+    host.op("context.recall", Ok(Value::text("stored")));
+    let out = run("bare", &host);
+    assert!(out.starts_with("raise Invalid"), "{out}");
 }

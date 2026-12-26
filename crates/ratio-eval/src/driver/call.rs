@@ -117,6 +117,19 @@ impl Scheduler {
             self.resume(id, Err(e));
             return;
         }
+        // `@one_of(id, path, query)`, repeated for arguments that are given but `none`.
+        if &*req.builtin == "context.recall" && req
+                .args
+                .iter()
+                .take(3)
+                .all(|a| a.as_ref().is_none_or(Value::is_none)) {
+            let e = HostError::Invalid {
+                message: "`context.recall` needs one of `id`, `path` or `query`".to_owned(),
+            };
+            let e = self.rt(id, e, req.loc);
+            self.resume(id, Err(e));
+            return;
+        }
         if req.builtin.starts_with("commitments.")
             && !refinement::is_operation(&req.builtin)
             && !self.commitments_request(id, &mut req)
