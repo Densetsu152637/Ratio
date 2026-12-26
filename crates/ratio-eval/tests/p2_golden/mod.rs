@@ -26,8 +26,9 @@
 //! The width-two single-flight row uses the live scheduler with manually completed sleep
 //! futures, so its peak measures a run with competing producers and a parked cache waiter.
 //!
-//! `P2_GOLDEN_WRITE=1` rewrites `tests/golden/p2.txt` from this build instead of comparing;
+//! `P2_GOLDEN_WRITE=1` rewrites `tests/golden/p2.txt` from this build.
 //! `P2_GOLDEN_WRITE=p2b` rewrites the `6f03989` table of this run's fast-path setting.
+//! Both write modes still require the width fixture's two schedules to agree.
 
 #[path = "../support/mod.rs"]
 mod support;
@@ -126,6 +127,7 @@ fn short(p: &Prepared, outcome: &Outcome) -> String {
 
 // ---- running ----
 
+#[derive(Debug, PartialEq, Eq)]
 struct Seen {
     steps: u64,
     peak: u64,
@@ -1060,29 +1062,31 @@ fn width_single_flight_schedules() {
 
     let source = include_str!("../../../../conformance/eval/width-single-flight.ratio");
     let p = support::prepared(source);
+    let first = seen_width(&p, First);
+    let second = seen_width(&p, Second);
+    assert_eq!(
+        first, second,
+        "width fixture differs by initial release order"
+    );
+
+    // The compiled table can be stale while regenerating it.
+    if matches!(std::env::var("P2_GOLDEN_WRITE").as_deref(), Ok("1" | "p2b")) {
+        return;
+    }
     let expected = p2b_table()
         .lines()
         .filter_map(Golden::parse)
         .find(|row| row.name == "eval/width-single-flight.ratio:main")
         .expect("the width golden row is present");
-    for release in [First, Second] {
-        let observed = seen_width(&p, release);
-        assert_eq!(
-            (
-                observed.steps,
-                observed.peak,
-                observed.yields,
-                fnv(&observed.text)
-            ),
-            (
-                expected.steps,
-                expected.peak,
-                expected.yields,
-                expected.digest
-            ),
-            "first timer release: {release:?}"
-        );
-    }
+    assert_eq!(
+        (first.steps, first.peak, first.yields, fnv(&first.text)),
+        (
+            expected.steps,
+            expected.peak,
+            expected.yields,
+            expected.digest
+        )
+    );
 }
 
 fn corpus_rows(out: &mut Vec<Golden>) {
