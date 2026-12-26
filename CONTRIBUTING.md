@@ -21,8 +21,8 @@ what changed at the top of `spec/README.md`.
 
 ## Checks
 
-CI (`.github/workflows/ci.yml`) runs on pull requests, merge groups, and pushes to `main`,
-`experimental`, `release/**` and `train/**`.
+CI (`.github/workflows/ci.yml`) runs on pull requests, merge groups, nightly and on pushes to
+`train/**` (not on pushes to `main`, `experimental` or a release branch).
 
 | Job | What it runs |
 | --- | --- |
@@ -49,9 +49,9 @@ that policy cannot be read.
 
 Name the next train for its target version, such as `release/0.8.1`, and create it from a commit
 that includes the CI policy. The train's aggregate PR runs the full workspace suite on Linux,
-Windows and macOS plus conformance and MSRV, as do pushes to the train branch and `main`. PR label
-changes and retargeting rerun the decision. The release tag workflow still requires successful CI
-on `main` for the tagged commit.
+Windows and macOS plus conformance and MSRV, and nothing runs on a push to the train branch or `main`. PR label
+changes and retargeting rerun the decision. The release tag workflow requires that run to have passed on all
+three systems.
 
 ### Snapshot failures
 
@@ -78,8 +78,9 @@ the run's job list every 30 seconds. For an ordinary PR, one green Rust leg pass
 For train, release and security PRs, each of the three named OS jobs must pass.
 `scripts/ci/test-gate-any-os.sh` covers the polling decisions.
 
-**Stability markers.** After a push to `experimental` (never a pull request, a fork or a
-self-hosted runner), the `stable-markers` job runs `scripts/ci/stable-markers.sh`. For each OS
+**Stability markers.** After a push to `experimental` (never from a fork),
+`.github/workflows/stable-markers.yml` reads the release pull request's CI run and runs
+`scripts/ci/stable-markers.sh`. For each OS
 (`windows`, `linux`, `macos`) whose legs all passed for that commit it moves the lightweight tag
 `experimental-stable-<os>` to it (a forced `PATCH` of `git/refs/tags/...`; a `POST` when missing), only
 forward (the commit the marker holds must be an ancestor of the new one, so rerunning an old run
@@ -131,7 +132,7 @@ The ordinary CI lane keeps its existing optimizations.
   reads the repository root); add the path to `EXTRA_READERS`, or the package to `ALWAYS_RUN`. On a
   pull request `changes` runs the script from the base commit, not the change's own copy, so a
   change cannot alter its own classification; a base without the script, any error, an empty diff,
-  and every event that is not a pull request (a push to `main`, a merge group, a manual run) run
+  and every event that is not a pull request (the nightly run, a merge group, a manual run) run
   everything.
 - **Compiler cache.** Hosted runners compile through sccache (`.github/actions/sccache`, the GitHub
   cache backend, with `SCCACHE_IGNORE_SERVER_IO_ERROR=1` so a cache outage falls back to plain
@@ -200,8 +201,8 @@ chapters and headings it tests; the `spec` test fails otherwise. Files are byte-
 
 Releases are tags `vX.Y.Z` on `main`, made only from a commit whose CI is green, with the
 workspace version bumped to match. `.github/workflows/release.yml` runs on every pushed `v*` tag
-and creates the GitHub release only if the tagged commit is on `main`, its CI run on `main`
-succeeded, and the workspace version equals the tag.
+and creates the GitHub release only if the tagged commit is on `main`, the release pull request's
+CI run passed on all three systems, and the workspace version equals the tag.
 
 The maintainer protects tags with a repository ruleset (Settings, Rules, Rulesets): target
 `v*` tags, restrict creation to the maintainer, and block updates and deletions. It is a

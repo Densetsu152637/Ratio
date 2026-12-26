@@ -32,6 +32,10 @@
     reason = "the evaluator keeps one arm per kind of node or value, even where two agree"
 )]
 
+// The in-crate golden harness also uses the integration tests' shared helpers.
+#[cfg(test)]
+extern crate self as ratio_eval;
+
 pub mod args;
 pub mod builtins;
 #[cfg(all(test, feature = "r6-token-pilot"))]

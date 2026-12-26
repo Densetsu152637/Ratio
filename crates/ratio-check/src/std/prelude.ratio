@@ -426,9 +426,9 @@ type ScriptedAgentReply = {
   unfinished?: Bool,
 }
 type AgentCall = {
-  order: Int, group?: Str, label?: Str, brief?: Untrusted<Str>, brief_digest: Str, package?: Str,
-  agent?: Str, model?: ModelRef, tier?: Tier, access?: Access, tags: [Str], schema: Json,
-  repairs: Int, attempts: Int, feedback: [Str],
+  order: Int, group?: Untrusted<Str>, label?: Untrusted<Str>, brief?: Untrusted<Str>,
+  brief_digest: Str, package?: Str, agent?: Str, model?: ModelRef, tier?: Tier,
+  access?: Access, tags: [Str], schema: Json, repairs: Int, attempts: Int, feedback: [Untrusted<Str>],
 }
 
 // meta

@@ -83,8 +83,9 @@ call with no scripted result fails the test.
 `join_as`, `delegate_as`): by `label` (the call's `SpawnOpts.title`), else in order, with a
 `json` report or `reports` (one per attempt), `refused`, `error` or `unfinished`. No agent
 runs. `eval.agent_calls()` returns the calls the host received: order, `phase:` group, label,
-brief and digest, model options, reply schema, attempts and repair feedback. An unscripted
-call fails the test, even if the program catches it:
+brief and digest, model options, reply schema, attempts and repair feedback. The brief,
+group, label and each feedback item are untrusted text. Tests can compare and search them
+directly. An unscripted call fails the test, even if the program catches it:
 
 ```ratio
 test "a report that breaks the schema is refused" {

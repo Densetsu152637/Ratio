@@ -1,7 +1,7 @@
 name: Release
 
 # Runs on every pushed version tag. A release is created only from a commit that is on main,
-# whose CI run on main succeeded, and whose workspace version equals the tag; otherwise the run
+# whose release pull request passed CI, and whose workspace version equals the tag; otherwise the run
 # fails and nothing is published. The tags themselves are protected by a repository ruleset
 # (CONTRIBUTING.md, "Releases").
 on:
@@ -22,6 +22,7 @@ jobs:
     permissions:
       contents: write
       actions: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -40,15 +41,21 @@ jobs:
             echo "The tag is $TAG but the workspace version is $version." >&2
             exit 1
           fi
-      - name: CI passed on main for the tagged commit
+      # No CI runs on a push to main: the proof is the run of the release pull request that made
+      # the tagged commit, on a head with the same tree.
+      - name: The release pull request's CI passed for the tagged commit
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_BASE: main
+          RELEASE_HEAD: "^release/"
+          CI_WORKFLOW: .github/workflows/ci.yml
+          CI_WAIT_MINUTES: "5"
         run: |
-          passed="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&branch=main&status=success" --jq '.total_count')"
-          if [ "$passed" -lt 1 ]; then
-            echo "No successful CI run on main for $GITHUB_SHA." >&2
-            exit 1
-          fi
+          for os in linux windows macos; do
+            out="$(mktemp)"
+            GITHUB_OUTPUT="$out" bash scripts/ci/ci-os-status.sh "$GITHUB_SHA" "$os"
+            grep -qx passed=true "$out" || { echo "CI did not pass on $os for $GITHUB_SHA." >&2; exit 1; }
+          done
       - name: Create the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}

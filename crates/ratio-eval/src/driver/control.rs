@@ -39,6 +39,10 @@ use crate::machine::{Outcome, Reading, Suspend};
 use crate::tape::{CacheDecision, Event, Tape};
 use crate::value::Value;
 
+#[cfg(test)]
+#[path = "../../tests/p2_golden/mod.rs"]
+mod p2_golden;
+
 /// A fold's answer: its accumulator, the outcomes delivered, whether `Stop` ended it, and
 /// the labels of what decided the last two.
 pub(crate) type FoldAnswer = Result<(Value, u32, bool, crate::labels::Labels), RtError>;
@@ -160,6 +164,8 @@ pub(super) struct Caches {
     /// The producers of this run and their keys.
     replay_producers: HashMap<String, TaskId>,
     resume_sleeps: BTreeMap<TaskId, RecordedSleep>,
+    #[cfg(test)]
+    manual_sleeps: bool,
     resume_cache_ends: HashMap<KeyDigest, DeferredCacheEnd>,
     resume_cache_leaves: Vec<Event>,
     resume_state_reads: Vec<Arc<str>>,
@@ -352,7 +358,15 @@ impl Scheduler {
         if let Some(dl) = self.deadline(id) {
             d = d.min(dl.saturating_duration_since(self.host.now()));
         }
+        #[cfg(not(test))]
         let mut timer = self.bound_timer(d);
+        #[cfg(test)]
+        let mut timer = if self.caches.manual_sleeps {
+            // The width golden drives the whole wait, including Ratio's fallback clock.
+            Box::pin(std::future::pending()) as crate::host::HostFuture<()>
+        } else {
+            self.bound_timer(d)
+        };
         if timer.as_mut().poll(cx).is_ready() {
             if let Some(m) = &mut self.tasks[id].machine {
                 m.sleep_done();

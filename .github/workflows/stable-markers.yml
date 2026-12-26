@@ -1,0 +1,46 @@
+name: Stability markers
+
+# Moves `experimental-stable-<os>` after a merge into experimental. Nothing is tested here: the proof
+# is the CI run of the release pull request that brought the commit in (scripts/ci/ci-os-status.sh).
+on:
+  push:
+    branches: [experimental]
+
+permissions:
+  contents: read
+
+jobs:
+  marker:
+    name: stable marker (${{ matrix.os }})
+    if: ${{ !github.event.repository.fork }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 170
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [linux, windows, macos]
+    concurrency:
+      group: experimental-marker-${{ matrix.os }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      actions: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: verdict
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_BASE: experimental
+          RELEASE_HEAD: "^release/"
+          CI_WORKFLOW: .github/workflows/ci.yml
+        run: bash scripts/ci/ci-os-status.sh "$GITHUB_SHA" ${{ matrix.os }}
+      - name: Move the marker if the system passed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          PASSED: ${{ steps.verdict.outputs.passed == 'true' && matrix.os || '' }}
+        run: bash scripts/ci/stable-markers.sh
