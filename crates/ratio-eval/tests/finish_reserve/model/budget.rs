@@ -126,7 +126,7 @@ impl Ledger {
             {
                 continue;
             }
-            if let Phase::Settled(receipt) = attempt.phase {
+            if let Phase::Settled(receipt) = &attempt.phase {
                 add(&mut balance.spent, receipt.actual);
             } else if attempt.phase.holds() {
                 add(&mut balance.held, attempt.request.held);

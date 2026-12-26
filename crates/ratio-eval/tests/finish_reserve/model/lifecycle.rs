@@ -127,7 +127,7 @@ impl Ledger {
 
     /// Refuse an extension without changing the original hold or its clock.
     pub(crate) fn extend(&mut self, id: Id, held: Charge, now: u64) -> String {
-        let Some(attempt) = self.attempts.get(&id).copied() else {
+        let Some(attempt) = self.attempts.get(&id) else {
             return "bad-binding".into();
         };
         if !matches!(
@@ -157,13 +157,14 @@ impl Ledger {
 
     /// Revalidate the hold against forecasts at the physical dispatch boundary.
     pub(crate) fn send(&mut self, id: Id, event: Id, now: u64) -> String {
-        let Some(attempt) = self.attempts.get(&id).copied() else {
+        let Some(attempt) = self.attempts.get(&id) else {
             return "bad-binding".into();
         };
         if !matches!(attempt.phase, Phase::Ready) {
             return attempt.phase.unavailable().into();
         }
-        if let Err(reason) = self.check(attempt.request, Some(id), attempt.deadlines, now) {
+        let request = attempt.request;
+        if let Err(reason) = self.check(request, Some(id), attempt.deadlines, now) {
             self.release(id, "superseded");
             return reason.wire();
         }
@@ -174,7 +175,7 @@ impl Ledger {
             missing: false,
             invalidated: false,
         });
-        if let Some(producer) = attempt.request.scope.producer {
+        if let Some(producer) = request.scope.producer {
             let bound = producer.bound.expect("admitted producer bound");
             self.defer_forecast(producer.target, bound.charge);
         }
@@ -280,9 +281,9 @@ impl Ledger {
         now: u64,
     ) -> Result<Settlement, &'static str> {
         let attempt = self.attempts.get_mut(id).ok_or("bad-binding")?;
-        let dispatch = match attempt.phase {
-            Phase::Sent(dispatch) => dispatch,
-            Phase::Settled(prior) if prior == receipt => return Err("duplicate"),
+        let dispatch = match &attempt.phase {
+            Phase::Sent(dispatch) => *dispatch,
+            Phase::Settled(prior) if prior.as_ref() == &receipt => return Err("duplicate"),
             Phase::Settled(_) => return Err("bad-binding"),
             phase => return Err(phase.unavailable()),
         };
@@ -315,7 +316,7 @@ impl Ledger {
                 .into_iter()
                 .zip(held)
                 .any(|(used, reserved)| used > reserved);
-        attempt.phase = Phase::Settled(receipt);
+        attempt.phase = Phase::Settled(Box::new(receipt));
         if let Some(update) = receipt.forecast {
             self.set_forecast(update.target, update.forecast);
         }

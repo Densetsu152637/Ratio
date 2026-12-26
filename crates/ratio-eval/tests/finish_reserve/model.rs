@@ -160,27 +160,26 @@ pub(super) struct Transfer {
     pub(super) held: Charge,
 }
 
-#[derive(Clone, Copy)]
 enum Phase {
     Queued,
     Approval,
     Ready,
     Sent(Dispatch),
-    Settled(Receipt),
+    Settled(Box<Receipt>),
     Released,
     Denied,
     Expired,
 }
 
 impl Phase {
-    fn holds(self) -> bool {
+    fn holds(&self) -> bool {
         matches!(
             self,
             Self::Queued | Self::Approval | Self::Ready | Self::Sent(_)
         )
     }
 
-    fn unavailable(self) -> &'static str {
+    fn unavailable(&self) -> &'static str {
         match self {
             Self::Denied => "approval-denied",
             Self::Expired => "expired",
@@ -197,7 +196,6 @@ enum ApprovalRecord {
     Withdrawn,
 }
 
-#[derive(Clone, Copy)]
 struct Attempt {
     request: Request,
     deadlines: Deadlines,
@@ -386,7 +384,7 @@ impl Ledger {
             .values()
             .filter_map(|attempt| {
                 let id = attempt.request.scope.requirement?;
-                let eligible = match attempt.phase {
+                let eligible = match &attempt.phase {
                     Phase::Queued | Phase::Approval | Phase::Ready => true,
                     Phase::Sent(dispatch) => !dispatch.cancelled && !dispatch.invalidated,
                     Phase::Settled(_) | Phase::Released | Phase::Denied | Phase::Expired => false,
