@@ -248,20 +248,23 @@ impl Scheduler {
     }
 
     /// A host's answer as it is taped and used, live or from a tape: what the engine checks
-    /// before either. `Err`: the evaluation may not continue past it.
+    /// before either. `live`: the answer is not one read from a tape. `Err`: the evaluation may
+    /// not continue past it.
     pub(super) fn checked_answer(
         &self,
         id: TaskId,
         req: &EffectRequest,
         answer: Result<Value, HostError>,
+        live: bool,
     ) -> Result<Result<Value, HostError>, String> {
         match &*req.builtin {
             "meta.setting" => Ok(Self::bounded_setting(answer)),
-            "meta.harness" => {
-                self.machine_of(id)
-                    .prepared()
-                    .harness_answer(req.loc.module, req.site.1, answer)
-            }
+            "meta.harness" => self.machine_of(id).prepared().harness_answer(
+                req.loc.module,
+                req.site.1,
+                answer,
+                live,
+            ),
             _ => Ok(answer),
         }
     }

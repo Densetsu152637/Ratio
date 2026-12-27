@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use ratio::frame::Scope;
 use ratio::interp::Labels;
-use ratio::interp::host::Host;
+use ratio::interp::host::{Host, HostError};
 use ratio::interp::scripted::ScriptedHost;
 use ratio::interp::tape::{
     RecordMode, RecordOptions, ReplayOptions, Resolver, ResumeOptions, Tape, TapeError, TapeHost,
@@ -157,6 +157,54 @@ fn a_missing_or_private_harness_is_not_found() {
         let out = answered("ask", Some(choice(CHOSEN, harness)));
         assert!(out.starts_with("raise NotFound"), "{out}");
     }
+}
+
+/// A host that answers `meta.harness` with its own `NotFound`, without the next-turn note.
+fn not_found_host(p: &Arc<Prepared>) -> Arc<ScriptedHost> {
+    let live = host(p, None);
+    live.operation_handler(|_, op| {
+        (&*op.builtin == "meta.harness").then(|| {
+            Err(HostError::NotFound {
+                message: "no such harness".to_owned(),
+            })
+        })
+    });
+    live
+}
+
+fn record_on(p: &Arc<Prepared>, live: &Arc<ScriptedHost>) -> (String, String) {
+    let tape = Arc::new(TapeHost::record(
+        Arc::clone(live) as Arc<dyn Host>,
+        RecordOptions::new([7; 32]).expect("a key"),
+    ));
+    let out = run(p, "ask", live, Some(&tape));
+    (out, tape.tape())
+}
+
+#[test]
+fn a_refused_load_replays_and_resumes_with_the_same_message() {
+    let p = program();
+    let absent = host(&p, Some(choice(CHOSEN, "absent")));
+    for live in [absent, not_found_host(&p)] {
+        let (out, text) = record_on(&p, &live);
+        assert!(out.starts_with("raise NotFound"), "{out}");
+        assert_eq!(replay(&p, &text).as_ref(), Some(&out), "replay");
+        assert_eq!(resume(&p, &text, None).as_ref(), Some(&out), "resume");
+    }
+}
+
+/// A tape of 0.11 holds a host's `NotFound` without the next-turn note, which only a live
+/// answer is given. A resume shows it: a replay would also compare the edited tape's reply digest.
+#[test]
+fn a_taped_not_found_without_the_note_is_not_rewritten() {
+    let p = program();
+    let (out, text) = record_on(&p, &not_found_host(&p));
+    assert!(out.contains(NEXT_TURN), "{out}");
+    let note = "; a package written during this turn is available from the next turn";
+    let old = text.replace(note, "");
+    assert_ne!(old, text);
+    let plain = "raise NotFound no such harness";
+    assert_eq!(resume(&p, &old, None).as_deref(), Some(plain), "resume");
 }
 
 #[test]

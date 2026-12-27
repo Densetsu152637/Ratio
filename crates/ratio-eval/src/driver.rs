@@ -1908,7 +1908,12 @@ impl Scheduler {
             self.refinement_done(id, &f.req, a.result);
             return;
         }
-        let result = match self.checked_answer(id, &f.req, a.result) {
+        // While a tape is replayed, or a resume is in its prefix, the answer may be the tape's.
+        let live = !self
+            .tape
+            .as_ref()
+            .is_some_and(|t| t.replaying() || t.resuming());
+        let result = match self.checked_answer(id, &f.req, a.result, live) {
             Ok(result) => result,
             Err(message) => {
                 self.abort = Some(self.diverged(id, &message, loc));

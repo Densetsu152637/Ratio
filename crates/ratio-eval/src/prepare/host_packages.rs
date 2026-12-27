@@ -121,17 +121,22 @@ impl Prepared {
     /// `package` and `harness` (and, from a tape, `closure`). The accepted answer names the
     /// closure hash, which is what the tape records.
     ///
+    /// `live`: the answer is the host's own, not one read from a tape. Only then is a host's
+    /// `NotFound` given the next-turn note; a taped error is returned as recorded, so the
+    /// program sees the message it saw before.
+    ///
     /// The outer error is a changed closure hash, which the evaluation may not continue past.
     pub(crate) fn harness_answer(
         &self,
         module: u32,
         site: u32,
         answer: Result<Value, HostError>,
+        live: bool,
     ) -> Result<Result<Value, HostError>, String> {
         let v = match answer {
             Ok(v) => v,
             Err(HostError::NotFound { mut message }) => {
-                if !message.contains(NEXT_TURN) {
+                if live && !message.contains(NEXT_TURN) {
                     message = format!("{message}; {NEXT_TURN}");
                 }
                 return Ok(Err(HostError::NotFound { message }));
