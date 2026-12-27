@@ -70,7 +70,7 @@ fn load(source: Source, name: &str, text: &str) -> Loaded {
 }
 
 fn prepare(packages: &[&Loaded]) -> Result<Arc<Prepared>, SlotAdmissionError> {
-    let user = load(Source::Std, "app", USER);
+    let user = load(Source::User, "app", USER);
     prepare_with_host_packages(&user, packages, LoadLimits::default())
 }
 
@@ -352,8 +352,9 @@ fn meta_harness_follows_the_import_rule_of_the_calling_package() {
     let refused_loads = [
         (SESSION, Source::User, "user:candidate"),
         (Source::Project, Source::User, "user:candidate"),
-        (plugin, Source::User, "user:candidate"),
-        (Source::User, SESSION, CHOSEN),
+        (plugin.clone(), Source::User, "user:candidate"),
+        (Source::Project, SESSION, CHOSEN),
+        (plugin, SESSION, CHOSEN),
     ];
     for (caller, target_source, target) in refused_loads {
         let (_, out) = load_across(caller.clone(), target_source, target);
@@ -362,8 +363,52 @@ fn meta_harness_follows_the_import_rule_of_the_calling_package() {
             "{caller} -> {target}: {out}"
         );
     }
-    let (_, out) = load_across(SESSION, SESSION, CHOSEN);
-    assert_eq!(out, "\"ran:in\"");
+    for caller in [SESSION, Source::User, Source::Std] {
+        let (_, out) = load_across(caller.clone(), SESSION, CHOSEN);
+        assert_eq!(out, "\"ran:in\"", "{caller}");
+    }
+}
+
+#[test]
+fn a_user_caller_replays_and_resumes_an_authored_load() {
+    let p = program();
+    let text = record(&p);
+    assert_eq!(replay(&p, &text).as_deref(), Some("\"ran:in\""));
+    assert_eq!(resume(&p, &text, None).as_deref(), Some("\"ran:in\""));
+}
+
+/// A tape of an authored load, edited to name a user package. A `user` caller may make that
+/// load, so the edited tape replays; an `authored` caller may not, so the recorded answer is
+/// refused and the run does not return the harness's result.
+#[test]
+fn an_authored_caller_may_not_load_a_user_package_live_or_from_a_tape() {
+    let own = load(SESSION, "candidate", CANDIDATE);
+    let theirs = load(Source::User, "theirs", CANDIDATE);
+    for (source, may) in [(Source::User, true), (SESSION, false)] {
+        let caller = load(source, "app", CALLER);
+        let p = prepare_with_host_packages(&caller, &[&own, &theirs], LoadLimits::default())
+            .expect("prepares");
+        let live = host(&p, Some(choice("user:theirs", "candidate")));
+        let out = run(&p, "ask", &live, None);
+        assert_eq!(out.starts_with("raise Denied"), !may, "{out}");
+
+        let hex = |name: &str| ratio::checker::hex(&p.closure_hash(name).expect("a hash"));
+        let text = record(&p);
+        let edited = text
+            .replace(CHOSEN, "user:theirs")
+            .replace(&hex(CHOSEN), &hex("user:theirs"));
+        assert_ne!(edited, text);
+        for out in [replay(&p, &edited), resume(&p, &edited, None)] {
+            if may {
+                assert_eq!(out.as_deref(), Some("\"ran:in\""));
+            } else {
+                assert!(
+                    out.as_deref().is_some_and(|o| o.starts_with("raise ")),
+                    "{out:?}"
+                );
+            }
+        }
+    }
 }
 
 #[test]

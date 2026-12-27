@@ -25,7 +25,8 @@
   (`prepare_with_host_packages`, at most 16 packages and 256 KiB of source). The host answers a
   record `{ package, harness }`; a tape records it with the closure hash, and a recorded answer
   without one is refused. A load follows
-  the trust rules of imports for the calling package (`std` packages may load any declared one;
-  user, project, plugin and authored packages get `Denied` for what they may not import), and a
-  labelled host answer is refused. A package written
+  the trust rules of imports for the calling package (`std` packages may load any declared one,
+  and `user` packages also a declared authored one, whose results stay untrusted and which the host
+  must run in the contained tier; any other load of what the caller may not import is `Denied`),
+  and a labelled host answer is refused. A package written
   during a turn is available from the next one.

@@ -579,8 +579,9 @@ resume refuses an answer whose hash differs or is missing (chapter 06, `meta`, *
 packages*).
 
 Trust follows source at the call: a user, project, plugin or authored package loads only its own
-package and what it may import, else `Denied`; a `std` package loads any declared one. A labelled
-host answer is refused. **The host must run an authored harness loaded this way in the contained
+package and what it may import, else `Denied`, except that a user package may also load a declared
+authored one; a `std` package loads any declared one. An authored or project harness stays untrusted
+whoever loads it. A labelled host answer is refused. **The host must run an authored harness loaded this way in the contained
 tier** (chapter 07): the interpreter only attenuates it from the caller's frame, so the host
 refuses or limits its frame in `open_frame`.
 

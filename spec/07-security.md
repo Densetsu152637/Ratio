@@ -206,8 +206,9 @@ whatever the checker saw:
   refused. The engine's own record of the frame drops them too.
 
 **Running.** An authored harness runs as a frame, from Ratio with
-`meta.harness` (from a `std` package or the same authored area, chapter 06, `meta`) or from a
-model with the model-facing tool `run_harness(name, arguments)`. It runs in one of two tiers:
+`meta.harness` (from a `std` or `user` package or the same authored area, chapter 06, `meta`; the
+host must run it in the contained tier) or from a model with the model-facing tool
+`run_harness(name, arguments)`. It runs in one of two tiers:
 
 | Tier | Authority | Approval |
 | --- | --- | --- |

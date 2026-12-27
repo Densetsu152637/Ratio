@@ -36,11 +36,12 @@ refused, and so is a recorded answer that names no closure hash; the evaluation 
 continue.
 
 Trust follows source (chapter 03) by the package that contains the call: a user, project, plugin or
-authored package loads only its own package and packages it may import, so a user package loads no
-authored one; a `std` package loads any declared package, and the results of an authored or project
-harness stay untrusted. Any other load is `Denied`, live, on replay and on resume. An answer that
-carries labels is `Invalid`. A host runs an authored harness loaded this way in the contained tier
-(chapter 07).
+authored package loads only its own package and packages it may import, with one exception: a user
+package may also load a declared authored package, although it cannot import one. A `std` package
+loads any declared package. Any other load is `Denied`, live, on replay and on resume. The results of
+an authored or project harness stay untrusted whoever loads it, and a type argument that claims a
+trusted result is `Invalid`. An answer that carries labels is `Invalid`. A host must run an authored
+harness loaded this way in the contained tier (chapter 07).
 
 ## The frame
 

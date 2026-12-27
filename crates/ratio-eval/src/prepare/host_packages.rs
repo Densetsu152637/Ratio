@@ -71,8 +71,9 @@ impl Prepared {
     }
 
     /// Trust follows source (chapter 03) for the package holding the call: its own package,
-    /// what it may import, or, for a `std` package, any declared one. A caller or target
-    /// whose source cannot be read is refused.
+    /// what it may import, for a `user` package also an authored one (whose results stay
+    /// untrusted), or, for a `std` package, any declared one. A caller or target whose source
+    /// cannot be read is refused.
     fn may_load(&self, module: u32, package: &str) -> bool {
         let source = |name: &str| match QualifiedName::parse(name).map(|n| n.lookup) {
             Ok(Lookup::In(source)) => Some(source),
@@ -85,7 +86,7 @@ impl Prepared {
             return true;
         }
         match (source(caller), source(package)) {
-            (Some(Source::Std), _) => true,
+            (Some(Source::Std), _) | (Some(Source::User), Some(Source::Authored(_))) => true,
             (Some(from), Some(to)) => from.may_import(&to),
             _ => false,
         }

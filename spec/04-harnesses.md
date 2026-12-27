@@ -382,8 +382,8 @@ unattended frame. Both fields are untrusted text.
 A harness is identified by its package's source-qualified name and version
 (`meta { version: "1.4.0" }`, semver) and by its IR hash. Imports by name may pin a range;
 `meta.harness::<H>` resolves nothing at run time: the host names one of the packages it
-declared when the turn was prepared, under the trust rules of imports (chapter 06, `meta`,
-*Declared packages*). A package's public harness signatures are its API: the
+declared when the turn was prepared, under the trust rules of imports, except that a user package
+may also load a declared authored one (chapter 06, `meta`, *Declared packages*). A package's public harness signatures are its API: the
 registry warns when a newer version of a package changes a public signature without a major
 version bump. A package selected as a session or agent harness is **pinned by IR hash** at
 selection (chapter 08): editing its files changes nothing until the user selects it again.
