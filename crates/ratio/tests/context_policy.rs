@@ -9,7 +9,10 @@ use ratio::frame::{FrameOrigin, Scope};
 use ratio::host::Host;
 use ratio::interp::commitments::KeySet;
 use ratio::overlay::{ApprovedOverlay, Overlay, OverlayError};
-use ratio::tape::{RecordOptions, ReplayOptions, Tape, TapeHost};
+use ratio::tape::{
+    RecordMode, RecordOptions, ReplayOptions, Resolver, ResumeOptions, Tape, TapeError, TapeHost,
+    TapeSink,
+};
 use ratio::{
     CancelToken, Limits, Loader, MemoryRegistry, Outcome, PackageId, PackageName, Prepared,
     QualifiedName, RelPath, ScriptedHost, Source, Value, block_on,
@@ -308,4 +311,85 @@ fn an_append_with_a_policy_replays_from_its_tape() {
     assert!(matches!(done.outcome, Outcome::Returned(_)), "{done:?}");
     assert_eq!(replay.divergence(), None);
     assert!(sent.lock().unwrap().is_empty(), "the tape answers");
+}
+
+struct Sink;
+
+impl TapeSink for Sink {
+    fn append(&self, _: &str) -> Result<(), TapeError> {
+        Ok(())
+    }
+}
+
+struct Unused;
+
+impl Resolver for Unused {}
+
+/// A caught refusal of a section policy is on the tape, so it replays and resumes.
+#[test]
+fn a_caught_policy_refusal_replays_and_resumes() {
+    let source = SOURCE.replace(
+        "context.append_task(conv, task)\n",
+        "try { context.append_task(conv, task) } catch e { log.info(\"refused\") }\n",
+    );
+    assert_ne!(source, SOURCE);
+    let p = ratio::interp::prepare(&program(&source)).unwrap();
+    let (h, _) = host(&p, blocks());
+    h.refuse_context_policy();
+    let tape = Arc::new(TapeHost::record(
+        h.clone(),
+        RecordOptions::new([7; 32]).expect("a key"),
+    ));
+    let done =
+        block_on(evaluation(&p, &h, tape.clone(), None).with_tape(tape.clone() as Arc<dyn Tape>));
+    assert!(matches!(done.outcome, Outcome::Returned(_)), "{done:?}");
+
+    for offers in [false, true] {
+        let (h, sent) = host(&p, blocks());
+        if !offers {
+            h.refuse_context_policy();
+        }
+        let replay = Arc::new(
+            TapeHost::replay(h.clone(), &tape.tape(), ReplayOptions::default())
+                .expect("a recording"),
+        );
+        let done =
+            block_on(evaluation(&p, &h, replay.clone(), None).with_tape(replay as Arc<dyn Tape>));
+        assert!(matches!(done.outcome, Outcome::Returned(_)), "{done:?}");
+        assert!(sent.lock().unwrap().is_empty());
+
+        let text = tape.tape();
+        let prefix = text
+            .lines()
+            .take_while(|line| !line.starts_with("{\"end\":"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let (h, sent) = host(&p, blocks());
+        if !offers {
+            h.refuse_context_policy();
+        }
+        let resume = Arc::new(
+            TapeHost::resume(
+                h.clone(),
+                &prefix,
+                ResumeOptions {
+                    redaction_key: [7; 32],
+                    mode: RecordMode::Default,
+                    since_start: std::time::Duration::ZERO,
+                    limit: None,
+                    permute: None,
+                },
+                Arc::new(Sink),
+                Arc::new(Unused),
+            )
+            .expect("a prefix"),
+        );
+        let done = block_on(
+            evaluation(&p, &h, resume.clone(), None)
+                .with_tape(Arc::clone(&resume) as Arc<dyn Tape>),
+        );
+        assert!(matches!(done.outcome, Outcome::Returned(_)), "{done:?}");
+        assert_eq!(resume.divergence(), None);
+        assert!(sent.lock().unwrap().is_empty());
+    }
 }

@@ -61,6 +61,7 @@ use std::time::{Duration, Instant};
 
 pub use crate::ratio_tools::RatioTool;
 pub(crate) use guard::Refused;
+pub(crate) use guard::unoffered;
 pub use guard::{Guard, SinkRule, operation_rule, sink_rule};
 pub(crate) use guard::{in_branch as guard_in_branch, is_script as guard_is_script};
 pub use interface::Host;
@@ -83,7 +84,7 @@ use crate::value::Value;
 /// A host asserts the version it was written for at compile time:
 ///
 /// ```
-/// const _: () = assert!(ratio_eval::host::HOST_API_VERSION == 12);
+/// const _: () = assert!(ratio_eval::host::HOST_API_VERSION == 13);
 /// ```
 ///
 /// Version 2 (stage 11b) adds [`Host::wall_clock`] and [`WallClock`], and to what an evaluation
@@ -177,7 +178,12 @@ use crate::value::Value;
 /// ([`ModelRequest::loop_watch`]), the signal a reply carries ([`ModelResponse::loop_signal`]) and
 /// the card's [`Card::reasoning_stream`](crate::frame::Card::reasoning_stream). The reasoning
 /// text does not cross the boundary. A request without a watch is the request it was.
-pub const HOST_API_VERSION: u32 = 12;
+///
+/// Version 13 adds the task scopes and culling of `context.scope_open`, `context.scope_close`,
+/// `context.recall`, `context.cull_candidates` and `context.cull`, asked only of a host that
+/// answers [`Host::offers_scoped_context`], and lets a tape store the image
+/// `tools.browser_screenshot` answers with ([`Value::host_image`]). Every earlier tape replays.
+pub const HOST_API_VERSION: u32 = 13;
 
 /// The longest a `drain`-class tool may declare it runs once started (chapter 10, host
 /// contract): the drain fence waits for no call longer than this.

@@ -11,6 +11,7 @@
 mod build;
 mod error;
 mod fast;
+mod host_packages;
 mod inplace;
 mod items;
 mod kinds;
@@ -23,6 +24,7 @@ mod slots;
 pub use build::prepare;
 pub use error::PrepareError;
 pub(crate) use fast::FastOp;
+pub use host_packages::{DeclareError, MAX_DECLARED_BYTES, MAX_DECLARED_PACKAGES};
 pub(crate) use inplace::{InPlace, InPlaceOp};
 pub(crate) use items::PItemKind;
 pub(crate) use nodes::{

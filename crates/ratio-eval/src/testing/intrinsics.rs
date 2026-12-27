@@ -301,6 +301,10 @@ impl Host for TestingHost {
         self.inner.offers_typed_agent_reports()
     }
 
+    fn offers_scoped_context(&self) -> bool {
+        self.inner.offers_scoped_context()
+    }
+
     fn offers_context_policy(&self) -> bool {
         self.inner.offers_context_policy()
     }

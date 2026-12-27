@@ -730,6 +730,7 @@ taint/err-not-schemaable.ratio main.ratio C0038 28:3 `generate_as`'s type argume
 taint/err-not-schemaable.ratio main.ratio C0038 34:12 a `format` section's type must be schema-able, and `TrustedPrompt` is not: it is a prompt
 taint/err-not-schemaable.ratio main.ratio C0038 39:3 `decode`'s type argument `T` must be schema-able, and `Image` is not: it is an image
 taint/err-pattern-word-boundary.ratio main.ratio C0038 7:3 `@pattern` is not a valid regular expression: `\b` is not an escape both dialects read
+taint/err-recall-untrusted.ratio main.ratio C0035 8:9 expected `Str`, found `Untrusted<Str>`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
 taint/err-secret-generic-values.ratio main.ratio C0037 27:39 a generic function that may reach a secrecy sink cannot be instantiated at a type holding a secret: its body cannot see the label (`declassify` asks the user)
 taint/err-secret-generic-values.ratio main.ratio C0037 32:33 a secret cannot be passed for the generic parameter `f` of a function that may reach a secrecy sink (a model, a tool, the network, a command, a write, delegation): it could send the secret on (`declassify` asks the user)
 taint/err-secret-generic-values.ratio main.ratio C0037 32:39 a secret cannot be passed for the generic parameter `a` of a function that may reach a secrecy sink (a model, a tool, the network, a command, a write, delegation): it could send the secret on (`declassify` asks the user)

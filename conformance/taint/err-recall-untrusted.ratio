@@ -1,0 +1,9 @@
+// expect: check-error C0035 at 8:9
+
+// Recalled scope material is data: it cannot be passed where trusted text is wanted.
+
+fn wants(note: Str) -> Str { note }
+
+fn recalled() -> Str {
+  wants(context.recall(id: "1"))
+}

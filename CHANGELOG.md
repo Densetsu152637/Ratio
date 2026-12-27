@@ -3,6 +3,90 @@
 Notable changes to the `ratio-lang` crates. Each slice's details are in `spec/README.md`
 (the draft notes) and the crates' READMEs.
 
+## 0.12.0
+
+Spec draft 0.56. `HOST_API_VERSION` goes from 12 to 13; `TAPE_VERSION` 10 and `IR_VERSION` 2 are
+unchanged. This minor release includes a source change for hosts and changes stored hashes.
+
+### For users
+
+- A program can load a harness by name at run time, from the packages the host declared for it.
+  Trust never rises through that load: the loaded package keeps the trust rules of imports, and
+  results of an agent-written package stay untrusted.
+- A host can hand images to a program as untrusted values, within the image limits.
+- Five built-ins read and recall the conversation's context where the host offers them. On a host
+  that does not offer them, each raises `Unsupported`.
+- Host API 13. A host that still asserts 12 does not compile against 0.12.0.
+- Every program's closure hash changes in 0.12.0. A tape recorded by 0.11.0 under a tuned overlay
+  names the old base closure hash, which the 0.12.0 program no longer has, so re-record it with
+  0.12.0.
+
+### What you must do
+
+- **Host API version 13.** Change a compile-time assertion on `ratio::HOST_API_VERSION` to 13. A
+  host that wraps another forwards `Host::offers_scoped_context`.
+- **Accept stored hashes again.** Closure, program and scorer hashes of 0.11.0 no longer match,
+  because the built-in tables and the prelude changed (`context` gains five built-ins), for every
+  program, including one that uses none of them. IR hashes do not change for that reason.
+  Re-evaluate and re-accept every stored approval: otherwise a tuned overlay is not installed
+  (`OverlayMismatch`), a candidate patch is `StaleBase`, and a pinned authored candidate is not
+  admitted (`WrongCandidate`). Evaluation reports from 0.11.0 do not compare with new ones.
+- **Re-record tapes that pin a hash.** A tape recorded under a tuned overlay by an earlier version
+  names the old base closure hash, which the program no longer has.
+
+### Added
+
+- `context.scope_open`, `context.scope_close`, `context.recall`, `context.cull_candidates` and
+  `context.cull`, with the `CullCandidate` record. A host opts in with
+  `Host::offers_scoped_context`; on any other host each raises `Unsupported` and the host is not
+  asked. Recalled text is `Untrusted<Str>`.
+- `Value::host_image` builds the image a host answers `tools.browser_screenshot` with, within the
+  limits of every image. A tape stores that answer, bytes included, and replays it. Other answers
+  holding an image still cannot be recorded.
+- `meta.harness` loads harnesses of packages the host declares when it prepares a turn
+  (`prepare_with_host_packages`, at most 16 packages and 256 KiB of source). The host answers a
+  record `{ package, harness }`; a tape records it with the closure hash, and a recorded answer
+  without one is refused. A load follows
+  the trust rules of imports for the calling package (`std` packages may load any declared one,
+  and `user` packages also a declared authored one, whose results stay untrusted and which the host
+  must run in the contained tier; any other load of what the caller may not import is `Denied`),
+  and a labelled host answer is refused. A package written
+  during a turn is available from the next one.
+
+## 0.11.0
+
+Spec draft 0.55, `HOST_API_VERSION` 12, `TAPE_VERSION` 10 and `IR_VERSION` 2 are unchanged.
+This minor release includes a source change for test programs and changes stored hashes.
+
+### What you must do
+
+- **Accept stored hashes again.** Closure, program and scorer hashes of 0.10.0 no longer match,
+  because the prelude changed; IR hashes do not change for that reason. Re-evaluate and re-accept
+  every stored approval: otherwise a tuned overlay is not installed (`OverlayMismatch`), a
+  candidate patch is `StaleBase`, and a pinned authored candidate is not admitted
+  (`WrongCandidate`). Evaluation reports from 0.10.0 do not compare with new ones.
+- **Treat recorded agent call text as untrusted.** `AgentCall.group` and `AgentCall.label` are
+  `Untrusted<Str>?`, and `AgentCall.feedback` is `[Untrusted<Str>]`. A test that passes one to a
+  `Str` parameter needs an audited `trust`. Comparisons still work directly.
+
+### Security
+
+- **Breaking for test programs:** `eval.agent_calls()` now exposes `AgentCall.group` and
+  `AgentCall.label` as optional untrusted text and `AgentCall.feedback` as a list of
+  untrusted text. Repair feedback can quote an agent's report. Comparisons still work
+  directly. Passing these values to a trusted text parameter requires an audited `trust`.
+
+### Added
+
+- The opt-in `std:deliberation` package for answer recommendations from host-verified evidence.
+- An offline, test-only reference ledger and replay fixtures for protecting required work during
+  optional admission. It changes no public API.
+
+### Fixed
+
+- The width-two single-flight golden test uses controlled sleep completions and keeps its exact
+  peak heap check.
+
 ## 0.10.0
 
 Spec draft 0.55. `HOST_API_VERSION` goes from 9 to 12; `TAPE_VERSION` stays 10 and `IR_VERSION` 2.

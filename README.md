@@ -23,9 +23,9 @@ harness answer(question: Str) -> Str {
 
 ## Status
 
-Specification draft 0.55. Stages 1 to 12, C, L and 23 of the
+Specification draft 0.56. Stages 1 to 12, C, L and 23 of the
 [implementation plan](spec/10-implementation.md), slices T and E and Ratio's part of stage 21 are
-built; [spec/README.md](spec/README.md) says what they cover. `HOST_API_VERSION` is 12,
+built; [spec/README.md](spec/README.md) says what they cover. `HOST_API_VERSION` is 13,
 `TAPE_VERSION` 10 and `IR_VERSION` 2.
 Ratio is a language in its own right: this repository holds its specification,
 its implementation, its conformance suite and its releases. Imperium is a host: it depends on a
@@ -106,7 +106,7 @@ the names, is deferred until the user's account is set up for it.
 
 ```toml
 [dependencies]
-ratio-lang = { git = "https://github.com/Densetsu152637/Ratio", tag = "v0.10.0" }
+ratio-lang = { git = "https://github.com/Densetsu152637/Ratio", tag = "v0.12.0" }
 ```
 
 ```rust

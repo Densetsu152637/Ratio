@@ -65,7 +65,9 @@ pub use ratio_ir::{IR_VERSION, LowerError, lower, lower_tests};
 /// Stage 6: the core interpreter (the prepared form, values with secrecy labels, the
 /// evaluator of the pure language).
 mod slot_admission;
-pub use slot_admission::{AuthoredSlot, SlotAdmissionError, prepare_with_authored_slot};
+pub use slot_admission::{
+    AuthoredSlot, SlotAdmissionError, prepare_with_authored_slot, prepare_with_host_packages,
+};
 
 pub use ratio_eval as interp;
 pub use ratio_eval::{
@@ -88,12 +90,13 @@ pub use ratio_eval::context_policy;
 /// Stage 11a: the host boundary. [`Host`] is the trait a host implements;
 /// [`host::Guard`] is the sink guard every evaluation wraps it in; [`host::HOST_API_VERSION`]
 /// changes whenever the trait or a type crossing it changes (assert it at compile time:
-/// `const _: () = assert!(ratio::HOST_API_VERSION == 12);`; version 5 carries a model's tool
+/// `const _: () = assert!(ratio::HOST_API_VERSION == 13);`; version 5 carries a model's tool
 /// calls and typed tool results, version 7 Ratio tools, version 8 the `commitments` operations,
 /// version 9 opt-in typed agent reports, ordered image attachments, and dedicated host operations and evidence checks
 /// for commitment refinement, version 10 the report of a compactor's model calls
 /// (`EffectCtx::compactor`), version 11 an entry's section policy ([`context_policy`]), and
-/// version 12 the loop watch ([`host::LoopDetector`])).
+/// version 12 the loop watch ([`host::LoopDetector`]), and version 13 task scopes and culling
+/// ([`host::Host::offers_scoped_context`]) and stored screenshot answers).
 pub use ratio_eval::host;
 pub use ratio_eval::host::{HOST_API_VERSION, Host};
 /// Stage 11a: the host contract suite, for a host in another crate (feature `host-tests`).
@@ -292,7 +295,7 @@ pub use ratio_eval::args::{ArgumentsError, decode_arguments, offerable};
 /// The specification and the implementation live in the same repository, so they move together:
 /// a language change edits `spec/` and the code in one pull request. A test checks that this
 /// constant matches the version line of `spec/README.md`.
-pub const SPEC_DRAFT: &str = "0.55";
+pub const SPEC_DRAFT: &str = "0.56";
 
 /// The implementation stage reached (chapter 10's table): Ratio's part of stage 23 (built-in
 /// packages), on stages 1 to 12, C and Ratio's part of 21 (stages 13 to 20 and 22 are

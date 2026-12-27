@@ -433,6 +433,7 @@ pub struct ScriptedHost {
     no_typed_agent_reports: AtomicBool,
     /// Plays a host that assembles no section policy (`HOST_API_VERSION` 11).
     no_context_policy: AtomicBool,
+    no_scoped_context: AtomicBool,
 }
 
 /// The scripted wall clock's first reading: 2026-01-01T00:00:00Z.
@@ -455,6 +456,11 @@ impl ScriptedHost {
     /// Refuses programs that use typed subagent reports.
     pub fn refuse_typed_agent_reports(&self) {
         self.no_typed_agent_reports.store(true, Ordering::SeqCst);
+    }
+
+    /// Makes [`Host::offers_scoped_context`] answer `false`: a host without scopes or culling.
+    pub fn refuse_scoped_context(&self) {
+        self.no_scoped_context.store(true, Ordering::SeqCst);
     }
 
     /// Refuses an append that carries a section policy.
@@ -492,6 +498,7 @@ impl ScriptedHost {
             no_ratio_tools: AtomicBool::new(false),
             no_typed_agent_reports: AtomicBool::new(false),
             no_context_policy: AtomicBool::new(false),
+            no_scoped_context: AtomicBool::new(false),
         }
     }
 
@@ -1934,6 +1941,10 @@ impl Host for ScriptedHost {
 
     fn offers_typed_agent_reports(&self) -> bool {
         !self.no_typed_agent_reports.load(Ordering::SeqCst)
+    }
+
+    fn offers_scoped_context(&self) -> bool {
+        !self.no_scoped_context.load(Ordering::SeqCst)
     }
 
     fn offers_context_policy(&self) -> bool {

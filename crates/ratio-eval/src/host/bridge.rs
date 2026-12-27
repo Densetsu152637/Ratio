@@ -427,6 +427,8 @@ fn operation_class(builtin: &str) -> ToolClass {
         | "session.rewind_files"
         | "session.branch"
         | "session.start"
+        | "context.scope_close"
+        | "context.cull"
         | "context.compact" => ToolClass::drain(OPERATION_DRAIN),
         _ => ToolClass::abort(false),
     }
@@ -884,6 +886,9 @@ mod tests {
         }
         assert_eq!(operation_class(BEGIN).class, CancelClass::Abort);
         assert_eq!(operation_class(COMMIT).class, CancelClass::Drain);
+        // A drained answer is taped unchecked, so a `meta.harness` one, which is taped with
+        // its closure hash, may not be drained.
+        assert_eq!(operation_class("meta.harness").class, CancelClass::Abort);
     }
 
     #[test]
