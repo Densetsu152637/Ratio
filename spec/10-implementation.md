@@ -247,6 +247,18 @@ by its canonical text, including ordered image metadata when present.
 Host API version 9 adds ordered image attachments and opt-in typed agent reports. The tape
 format stays at version 10.
 
+### Scopes, culling and screenshot answers (host API version 13)
+
+A host that keeps task scopes answers `offers_scoped_context` with `true` and is then asked for
+`context.scope_open`, `scope_close`, `recall`, `cull_candidates` and `cull` through `operate`.
+The default is `false`, and each of those built-ins is then `Unsupported` before the host is asked,
+so a host of an earlier version refuses them. `Value::host_image` builds the image a host answers
+`tools.browser_screenshot` with; a tape stores that answer (chapter 05, "On the tape").
+
+A host also answers `meta.harness` through `operate` with a record `{ package, harness }`: a package
+it declared when it prepared the turn and one of its public harnesses, without labels (chapter 06,
+`meta`, *Declared packages*).
+
 ### Image model operations (host API version 9)
 
 An image-capable host opts in for a resolved model through `supports_images(frame, model)`.

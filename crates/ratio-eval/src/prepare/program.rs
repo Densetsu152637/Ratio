@@ -42,6 +42,8 @@ pub struct Prepared {
     pub(crate) tools: std::collections::BTreeMap<Arc<str>, crate::ratio_tools::PTool>,
     /// The authored packages of the program, by name (from their source, chapter 07).
     pub(crate) authored: std::collections::HashSet<Arc<str>>,
+    /// The packages the host declared for `meta.harness`.
+    pub(super) declared: std::collections::BTreeMap<Arc<str>, super::host_packages::Declared>,
     /// Every harness declared `@task`, as its frames' origin names it: `(package, key)`.
     pub(crate) task_entries: std::collections::HashSet<(Arc<str>, Arc<str>)>,
     /// The prelude enums and layouts the interpreter builds values of.

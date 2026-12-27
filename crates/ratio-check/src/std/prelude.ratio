@@ -340,6 +340,8 @@ enum PendingKind { steering, background_notice }
 type Pending = { kind: PendingKind, text: Untrusted<Str> }
 type Compaction = { tokens_before: Int, tokens_after: Int, summarised: Int, model: Str }
 type PinInfo = { reason: Untrusted<Str>, messages: Int, tokens: Int }
+// `context.cull_candidates`: what the host's classification says could be culled, as data.
+type CullCandidate = { id: Str, class: Str, signal: Str, tokens: Int }
 // Breakdown: provisional.
 type BreakdownCategory = { name: Str, tokens: Int }
 type Breakdown = { categories: [BreakdownCategory], tokens: Int, window?: Int, method: CountMethod }

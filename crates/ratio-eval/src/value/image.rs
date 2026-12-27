@@ -129,6 +129,17 @@ impl Value {
         }))))
     }
 
+    /// Builds an image for a host's answer (`tools.browser_screenshot`), with the limits of
+    /// [`Value::image`] and no run heap to charge: like any value a host builds, it is not
+    /// counted against the run's heap. A program treats it as untrusted (every `Image` is).
+    ///
+    /// # Errors
+    ///
+    /// As [`Value::image`].
+    pub fn host_image(mime: &str, width: u32, height: u32, bytes: Vec<u8>) -> Result<Value, Fault> {
+        Value::image(&Heap::unmetered(), mime, width, height, bytes)
+    }
+
     pub(crate) fn from_image(image: Image) -> Value {
         plain(Repr::Image(image))
     }

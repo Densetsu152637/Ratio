@@ -11,7 +11,9 @@
 //! and reading one needs that program ([`encode_in`], [`decode_in`]); without it a variant is
 //! refused, so a digest (which never has the program) is that of earlier versions. Other kinds
 //! (functions, maps) never come from a host and are not written. Image arguments contribute
-//! only their content identifiers and metadata to digests. Images cannot be stored as answers.
+//! only their content identifiers and metadata to digests. The one image a tape stores is a
+//! `tools.browser_screenshot` answer (`["img",mime,width,height,base64]`, see [`encode_answer`]):
+//! any other answer holding an image, such as a `session.turn()` attachment, cannot be recorded.
 
 use std::sync::Arc;
 
@@ -103,6 +105,37 @@ pub(crate) fn encode_in(v: &Value, labels: bool, program: Option<&Prepared>) -> 
         tag("L", [J::Int(i64::from(v.labels.bits())), inner])
     } else {
         inner
+    })
+}
+
+/// Encodes a host's answer to `builtin`: as [`encode_in`] with labels, except that the image
+/// `tools.browser_screenshot` answers with is stored with its bytes, so a replay can give it back.
+pub(crate) fn encode_answer(
+    builtin: &str,
+    v: &Value,
+    program: Option<&Prepared>,
+) -> Result<J, String> {
+    let Some(image) = v
+        .as_image()
+        .filter(|_| builtin == "tools.browser_screenshot")
+    else {
+        return encode_in(v, true, program);
+    };
+    let mut bytes = String::new();
+    crate::builtins::codec::write_base64(image.bytes(), &mut bytes);
+    let inner = tag(
+        "img",
+        [
+            J::Str(image.mime().to_owned()),
+            J::Int(i64::from(image.width())),
+            J::Int(i64::from(image.height())),
+            J::Str(bytes),
+        ],
+    );
+    Ok(if v.labels.is_empty() {
+        inner
+    } else {
+        tag("L", [J::Int(i64::from(v.labels.bits())), inner])
     })
 }
 
@@ -273,6 +306,19 @@ impl Node<'_> {
                 let v = self.decode(self.arg(2)?)?;
                 let own = v.labels | Labels::from_bits(b);
                 v.with_labels(own)
+            }
+            // Checked again as a host's own image is (size, dimensions, signature).
+            "img" => {
+                let (J::Str(mime), J::Int(w), J::Int(h), J::Str(data)) =
+                    (self.arg(1)?, self.arg(2)?, self.arg(3)?, self.arg(4)?)
+                else {
+                    return Err(bad());
+                };
+                let mut bytes = Vec::new();
+                crate::builtins::codec::b64_decode(data.as_bytes(), &mut bytes).ok_or_else(bad)?;
+                let w = u32::try_from(*w).map_err(|_| bad())?;
+                let h = u32::try_from(*h).map_err(|_| bad())?;
+                Value::host_image(mime, w, h, bytes).map_err(|f| fault(&f))?
             }
             "u" => Value::unit(),
             "n" => Value::none(),

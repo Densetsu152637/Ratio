@@ -57,7 +57,8 @@ files; matching file-tool paths against these folders is an Imperium change, sta
 ### Decision R12: no `eval`, and a separate path for model-written harnesses
 
 A running Ratio program never evaluates generated text: there is no `eval`, no `compile`, no
-`load_source`, and `meta.harness` loads only registered packages by name. Models may nevertheless
+`load_source`, and `meta.harness` loads only packages the host declared when the turn was
+prepared (chapter 06, `meta`, *Declared packages*). Models may nevertheless
 **write harnesses**, including for their own use, through a separate path that turns text into a
 package the same way a person's file becomes one: stored, checked, pinned by hash, journalled,
 and run under bounds the model cannot lift.
@@ -134,8 +135,10 @@ description)` (a Ratio program with `meta.author`). The engine:
    <STDLIB_VERSION>`, `builtins <digest of the checker's built-in tables and prelude>`,
    `authored-rules <version>`, `framing <digest of the framing rules>`, `root "<package>"`, then
    `package "<name>" "<meta version>" <IR hash>` for every package of the closure, sorted by
-   name. A package `meta.harness` loads at run time is outside the closure: the engine decides
-   that target's tier by its own closure hash, and it never inherits its caller's approval;
+   name. A package the host declares for `meta.harness` is linked into the prepared program but
+   is outside its caller's closure: the engine decides that target's tier by its own closure
+   hash, and it never inherits its caller's approval. It is checked when the turn is prepared, so
+   a version written during a turn can be loaded from the next one;
 4. journals `harness_authored` (`name`, `version`, `closure_hash`, the agent that wrote it, the
    source of every package in the closure, the diagnostics, and the diffs from the previous
    version), with `untrusted: true` on every source field, and shows it in the clients' authored
@@ -203,7 +206,8 @@ whatever the checker saw:
   refused. The engine's own record of the frame drops them too.
 
 **Running.** An authored harness runs as a frame, from Ratio with
-`meta.harness::<H>("authored:session/vote")` or from a model with the model-facing tool
+`meta.harness` (from a `std` or `user` package or the same authored area, chapter 06, `meta`; the
+host must run it in the contained tier) or from a model with the model-facing tool
 `run_harness(name, arguments)`. It runs in one of two tiers:
 
 | Tier | Authority | Approval |

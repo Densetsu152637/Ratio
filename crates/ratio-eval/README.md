@@ -555,7 +555,7 @@ call. Cancelling a wait releases no additional embedding reservations.
 
 ## The host, the scheduler and the tape (stage 11a)
 
-**The `Host` trait** ([`src/host/`](src/host/mod.rs), `HOST_API_VERSION` 12; 12 adds the loop watch (`LoopDetector`, `loop_watch`, `loop_signal`, `Card::reasoning_stream`), version 10 reports a compactor's model calls and 11 adds an entry's section policy (the `policy` argument of `context.append_turn` and `context.append_task`, `Host::offers_context_policy`; read and assembled by [`src/context_policy.rs`](src/context_policy.rs), tested in `ratio-lang`'s `tests/context_policy.rs`); 9, which adds ordered image attachments, opt-in typed agent reports via `Host::offers_typed_agent_reports` (WF-R/REPORT) and default-deny dedicated refinement operations and read-only evidence hooks (R-HL/S9); 8, R-HL/S8, which carries the `commitments` operations (`OpFamily::Commitments`, `Scope::commitments`; the interpreter's half and the reference store are in [`src/commitments/`](src/commitments/mod.rs), tested in `tests/commitments.rs`); 7, R-HL/S1, which carries Ratio tools (`ChatRequest::ratio_tools`, `Host::offers_ratio_tools`, a dispatch's `answered` results; the offering and routing are in [`src/ratio_tools.rs`](src/ratio_tools.rs), tested in `tests/ratio_tools.rs`); 6, R-TC, which carries the hard thinking cap (`ModelRequest::thinking_cap`, `Card::thinking_cap`); 5, R-HOST5, which carries a model's tool calls (`ModelResponse::tool_calls`, `Finish::ToolCalls`), the tools a `model.chat` offers (`ChatRequest::tools`) and typed tool results (`ToolResult` with its `CallOutcome`, in [`src/host/tools.rs`](src/host/tools.rs)) paired with their calls by id, tested in `tests/tool_calls.rs`; 4, slice D, which adds the card's decoding capabilities, `require_schema`, the reported mechanism and a typed `count_tokens`, and sends every prompt rendered; 3, stage 12, sent model requests rendered and added streaming) is everything outside
+**The `Host` trait** ([`src/host/`](src/host/mod.rs), `HOST_API_VERSION` 13; 13 adds the scoped-context built-ins of a host that answers `offers_scoped_context`, tested in `tests/scoped_context.rs`, and stored screenshot answers (`Value::host_image`, `tests/host_image.rs`); 12 adds the loop watch (`LoopDetector`, `loop_watch`, `loop_signal`, `Card::reasoning_stream`), version 10 reports a compactor's model calls and 11 adds an entry's section policy (the `policy` argument of `context.append_turn` and `context.append_task`, `Host::offers_context_policy`; read and assembled by [`src/context_policy.rs`](src/context_policy.rs), tested in `ratio-lang`'s `tests/context_policy.rs`); 9, which adds ordered image attachments, opt-in typed agent reports via `Host::offers_typed_agent_reports` (WF-R/REPORT) and default-deny dedicated refinement operations and read-only evidence hooks (R-HL/S9); 8, R-HL/S8, which carries the `commitments` operations (`OpFamily::Commitments`, `Scope::commitments`; the interpreter's half and the reference store are in [`src/commitments/`](src/commitments/mod.rs), tested in `tests/commitments.rs`); 7, R-HL/S1, which carries Ratio tools (`ChatRequest::ratio_tools`, `Host::offers_ratio_tools`, a dispatch's `answered` results; the offering and routing are in [`src/ratio_tools.rs`](src/ratio_tools.rs), tested in `tests/ratio_tools.rs`); 6, R-TC, which carries the hard thinking cap (`ModelRequest::thinking_cap`, `Card::thinking_cap`); 5, R-HOST5, which carries a model's tool calls (`ModelResponse::tool_calls`, `Finish::ToolCalls`), the tools a `model.chat` offers (`ChatRequest::tools`) and typed tool results (`ToolResult` with its `CallOutcome`, in [`src/host/tools.rs`](src/host/tools.rs)) paired with their calls by id, tested in `tests/tool_calls.rs`; 4, slice D, which adds the card's decoding capabilities, `require_schema`, the reported mechanism and a typed `count_tokens`, and sends every prompt rendered; 3, stage 12, sent model requests rendered and added streaming) is everything outside
 the interpreter: model calls (`generate`, `embed`, `count_tokens`, `resolve_model`), tool calls
 (`call_tool`, `tool_class`, `is_secret_path`, `source_labels`), conversations (`conversation`,
 `conversation_digest`, `conversation_labels`, `chat`), frames (`open_frame`, `close_frame`), the engine's operations
@@ -566,6 +566,24 @@ future: the trait is object-safe (`Arc<dyn Host>`), the futures borrow nothing (
 keeps many in flight next to the machines; a host may spawn them on its runtime), and no runtime
 or `async_trait` is needed. Every asynchronous call gets an `EffectCtx`: the effect key
 (`frame path / branch path / e<node>#<occurrence>`), a cancellation token and the deadline.
+
+**`meta.harness`.** Nothing is loaded at run time. The host declares the packages it may name
+when it prepares the turn (`ratio::prepare_with_host_packages`, or
+`Prepared::declare_harness_packages` on a program that already holds them): at most
+`MAX_DECLARED_PACKAGES`, and `prepare_with_host_packages` also limits their source to
+`MAX_DECLARED_BYTES`. Through `operate` the host then answers each call with a record
+`{ package, harness }`, a declared package by its source-qualified name and a public harness of
+it. The interpreter checks the harness against the call's type and builds the harness value, so a
+host never builds one. A tape records the answer with the package's closure hash, and a replay or
+resume refuses an answer whose hash differs or is missing (chapter 06, `meta`, *Declared
+packages*).
+
+Trust follows source at the call: a user, project, plugin or authored package loads only its own
+package and what it may import, else `Denied`, except that a user package may also load a declared
+authored one; a `std` package loads any declared one. An authored or project harness stays untrusted
+whoever loads it. A labelled host answer is refused. **The host must run an authored harness loaded this way in the contained
+tier** (chapter 07): the interpreter only attenuates it from the caller's frame, so the host
+refuses or limits its frame in `open_frame`.
 
 Version 8 carries the `commitments` operations (`OpFamily::Commitments`, `Scope::commitments`).
 The interpreter and reference store are in [`src/commitments/`](src/commitments/mod.rs), tested

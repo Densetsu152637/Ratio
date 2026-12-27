@@ -105,6 +105,21 @@ impl Scheduler {
         if &*req.builtin == "meta.setting" && !self.setting_request(id, &mut req) {
             return;
         }
+        // `@one_of(id, path, query)`, repeated for arguments that are given but `none`.
+        if &*req.builtin == "context.recall"
+            && req
+                .args
+                .iter()
+                .take(3)
+                .all(|a| a.as_ref().is_none_or(Value::is_none))
+        {
+            let e = HostError::Invalid {
+                message: "`context.recall` needs one of `id`, `path` or `query`".to_owned(),
+            };
+            let e = self.rt(id, e, req.loc);
+            self.resume(id, Err(e));
+            return;
+        }
         if req.builtin.starts_with("commitments.")
             && !refinement::is_operation(&req.builtin)
             && !self.commitments_request(id, &mut req)
@@ -212,30 +227,46 @@ impl Scheduler {
     }
 
     /// Adds an entry's section policy to an append (chapter 04, "Section policies"): a request
-    /// without a policy goes on unchanged, and a host that assembles none is never sent one, so
-    /// a policy is not silently ignored. Returns whether the request goes on to the host.
+    /// without a policy goes on unchanged. The host guard refuses one for a host that assembles
+    /// none, so a policy is not silently ignored. Returns whether the request goes on to the host.
     fn policy_request(&mut self, id: TaskId, req: &mut EffectRequest) -> bool {
         let Some(sections) = req.frame.settings.sections.clone() else {
             return true;
         };
         let loc = req.loc;
-        let refused = if !self.replaying() && !self.host.offers_context_policy() {
-            Some(HostError::unsupported(
-                "this host assembles no section policy (`context { … }`)",
-            ))
-        } else {
-            let caps = req.frame.scope.commitments.clone();
-            let prepared = self.machine_of(id).prepared();
+        let caps = req.frame.scope.commitments.clone();
+        let prepared = self.machine_of(id).prepared();
+        let Err(refused) =
             crate::context_policy::prepare(prepared, &caps, &sections, &mut req.args)
-                .err()
-                .map(crate::commitments::Refused::into_host_error)
-        };
-        let Some(refused) = refused else {
+        else {
             return true;
         };
+        let refused = refused.into_host_error();
         let e = self.rt(id, refused, loc);
         self.resume(id, Err(e));
         false
+    }
+
+    /// A host's answer as it is taped and used, live or from a tape: what the engine checks
+    /// before either. `live`: the answer is not one read from a tape. `Err`: the evaluation may
+    /// not continue past it.
+    pub(super) fn checked_answer(
+        &self,
+        id: TaskId,
+        req: &EffectRequest,
+        answer: Result<Value, HostError>,
+        live: bool,
+    ) -> Result<Result<Value, HostError>, String> {
+        match &*req.builtin {
+            "meta.setting" => Ok(Self::bounded_setting(answer)),
+            "meta.harness" => self.machine_of(id).prepared().harness_answer(
+                req.loc.module,
+                req.site.1,
+                answer,
+                live,
+            ),
+            _ => Ok(answer),
+        }
     }
 
     /// A host's answer to `meta.setting`, bounded (chapter 06): `none` or text of at most

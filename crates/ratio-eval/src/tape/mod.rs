@@ -2641,6 +2641,16 @@ impl TapeHost {
         }
         let decoded = self.entry_body(l, e, &key, lenient)?;
         match decoded {
+            // A recorded load without the closure hash it was checked against would accept a
+            // package that has changed since.
+            Ok(Ok(v)) if builtin == "meta.harness" && v.field("closure").is_none() => {
+                self.diverge(format!(
+                    "the `meta.harness` answer at `{key}` names no closure hash"
+                ));
+                Some(Err(HostError::Invalid {
+                    message: "replay diverged".to_owned(),
+                }))
+            }
             // Replay keeps the recorded labels and adds the source rules' (never removes).
             Ok(Ok(v)) => {
                 let own = v.labels() | extra;
@@ -2783,6 +2793,19 @@ fn image_host_required() -> HostError {
     HostError::Unsupported {
         message: "the host does not support image input for this model".to_owned(),
     }
+}
+
+/// Passes `op` to `host`, unless `host` does not offer it.
+fn offered(
+    host: &Arc<dyn Host>,
+    frame: FrameCtx,
+    cx: EffectCtx,
+    op: Operation,
+) -> HostFuture<Result<Value, HostError>> {
+    if let Some(e) = crate::host::unoffered(&**host, &op) {
+        return Box::pin(async { Err(e) });
+    }
+    Arc::clone(host).operate(frame, cx, op)
 }
 
 impl Host for TapeHost {
@@ -2984,8 +3007,12 @@ impl Host for TapeHost {
         self.metadata_host().offers_typed_agent_reports()
     }
 
+    fn offers_scoped_context(&self) -> bool {
+        self.loaded().is_some() || self.metadata_host().offers_scoped_context()
+    }
+
     fn offers_context_policy(&self) -> bool {
-        self.metadata_host().offers_context_policy()
+        self.loaded().is_some() || self.metadata_host().offers_context_policy()
     }
 
     fn offers_ratio_tools(&self) -> bool {
@@ -3145,7 +3172,7 @@ impl Host for TapeHost {
                     && &*op.builtin != "agents.reports_available"
                     && !portable_plain =>
                 {
-                    Arc::clone(&self.inner).operate(frame, cx, op)
+                    offered(&self.inner, frame, cx, op)
                 }
                 None => self.required_answer_missing(&cx.key, &op.builtin),
             };
@@ -3166,7 +3193,7 @@ impl Host for TapeHost {
                 ))
             });
         }
-        Arc::clone(self.resolved_host()).operate(frame, cx, op)
+        offered(self.resolved_host(), frame, cx, op)
     }
 
     fn operate_refinement(
@@ -3976,7 +4003,7 @@ impl Tape for TapeHost {
                 // An answer that cannot be written fails the turn: an entry left out would
                 // only be found missing by a replay.
                 let program = self.program_of();
-                let j = codec::encode_in(v, true, program.as_deref()).map_err(|m| {
+                let j = codec::encode_answer(&builtin, v, program.as_deref()).map_err(|m| {
                     format!("the answer to `{builtin}` at `{key}` cannot be recorded: {m}")
                 })?;
                 let labelled = crate::sink::check(v).is_err();
