@@ -3,6 +3,9 @@ name: CI
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited, labeled, unlabeled]
+    # A node pull request into a release train starts nothing; the train's own pull request runs the
+    # full suite. `edited` starts CI when a pull request is retargeted out of release/**.
+    branches-ignore: ['release/**']
   merge_group:
     types: [checks_requested]
   push:
