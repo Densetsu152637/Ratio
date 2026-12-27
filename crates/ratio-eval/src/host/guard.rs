@@ -18,6 +18,8 @@
 
 mod dispatch;
 
+pub(crate) use dispatch::unoffered;
+
 use std::sync::Arc;
 
 use super::{

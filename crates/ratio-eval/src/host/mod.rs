@@ -61,6 +61,7 @@ use std::time::{Duration, Instant};
 
 pub use crate::ratio_tools::RatioTool;
 pub(crate) use guard::Refused;
+pub(crate) use guard::unoffered;
 pub use guard::{Guard, SinkRule, operation_rule, sink_rule};
 pub(crate) use guard::{in_branch as guard_in_branch, is_script as guard_is_script};
 pub use interface::Host;

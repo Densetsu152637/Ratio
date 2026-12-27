@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use ratio::frame::Scope;
+use ratio::interp::Labels;
 use ratio::interp::host::Host;
 use ratio::interp::scripted::ScriptedHost;
 use ratio::interp::tape::{
@@ -10,7 +11,7 @@ use ratio::interp::tape::{
     TapeSink,
 };
 use ratio::interp::{self, CancelToken, Limits, Outcome, Prepared, Value};
-use ratio::names::{Area, Limits as LoadLimits, Loader, PackageName};
+use ratio::names::{Area, Limits as LoadLimits, Loader, PackageName, PluginName};
 use ratio::{
     Loaded, MemoryRegistry, PackageId, QualifiedName, RelPath, SlotAdmissionError, Source,
     prepare_with_host_packages,
@@ -31,6 +32,13 @@ fn ask_trusted() -> Str {
 }
 "#;
 
+const CALLER: &str = r#"
+fn ask() -> Untrusted<Str> {
+  let h = meta.harness::<harness(Untrusted<Str>) -> Untrusted<Str>>("chosen")
+  h("in")
+}
+"#;
+
 const CANDIDATE: &str = r#"
 pub harness candidate(input: Untrusted<Str>) -> Untrusted<Str> { "ran:{input}" }
 harness hidden(input: Untrusted<Str>) -> Untrusted<Str> { input }
@@ -41,21 +49,28 @@ pub harness candidate(input: Untrusted<Str>) -> Str { "plain" }
 "#;
 
 fn load(source: Source, name: &str, text: &str) -> Loaded {
+    let is_std = source == Source::Std;
+    let qualified = match &source {
+        Source::Authored(_) => format!("authored:session/{name}"),
+        Source::Plugin(plugin) => format!("plugin:{plugin}/{name}"),
+        other => format!("{other}:{name}"),
+    };
     let mut registry = MemoryRegistry::new();
-    let id = PackageId::new(source.clone(), PackageName::parse(name).unwrap());
+    let id = PackageId::new(source, PackageName::parse(name).unwrap());
     let path = RelPath::parse("main.ratio").unwrap();
     registry.set_entry(&id, path.clone());
     registry.add_file(&id, path, text.as_bytes().to_vec());
-    let builtin = MemoryRegistry::new();
-    let qualified = match source {
-        Source::Authored(_) => format!("authored:session/{name}"),
-        other => format!("{other}:{name}"),
-    };
-    Loader::new(&registry, &builtin).load(&QualifiedName::parse(&qualified).unwrap())
+    let empty = MemoryRegistry::new();
+    let name = QualifiedName::parse(&qualified).unwrap();
+    // The loader reads `std` packages from its built-in registry.
+    if is_std {
+        return Loader::new(&empty, &registry).load(&name);
+    }
+    Loader::new(&registry, &empty).load(&name)
 }
 
 fn prepare(packages: &[&Loaded]) -> Result<Arc<Prepared>, SlotAdmissionError> {
-    let user = load(Source::User, "app", USER);
+    let user = load(Source::Std, "app", USER);
     prepare_with_host_packages(&user, packages, LoadLimits::default())
 }
 
@@ -314,4 +329,67 @@ fn a_recorded_answer_without_its_closure_hash_is_refused() {
         let out = resume(p, &without, None);
         assert!(refused(out.as_deref()), "resume: {out:?}");
     }
+}
+
+/// A caller of `source` loading `target` of `target_source` with `meta.harness`.
+fn load_across(source: Source, target_source: Source, target: &str) -> (Arc<Prepared>, String) {
+    let caller = load(source, "app", CALLER);
+    let package = load(target_source, "candidate", CANDIDATE);
+    let p =
+        prepare_with_host_packages(&caller, &[&package], LoadLimits::default()).expect("prepares");
+    let out = run(
+        &p,
+        "ask",
+        &host(&p, Some(choice(target, "candidate"))),
+        None,
+    );
+    (p, out)
+}
+
+#[test]
+fn meta_harness_follows_the_import_rule_of_the_calling_package() {
+    let plugin = Source::Plugin(PluginName::parse("acme").unwrap());
+    let refused_loads = [
+        (SESSION, Source::User, "user:candidate"),
+        (Source::Project, Source::User, "user:candidate"),
+        (plugin, Source::User, "user:candidate"),
+        (Source::User, SESSION, CHOSEN),
+    ];
+    for (caller, target_source, target) in refused_loads {
+        let (_, out) = load_across(caller.clone(), target_source, target);
+        assert!(
+            out.starts_with("raise Denied"),
+            "{caller} -> {target}: {out}"
+        );
+    }
+    let (_, out) = load_across(SESSION, SESSION, CHOSEN);
+    assert_eq!(out, "\"ran:in\"");
+}
+
+#[test]
+fn a_replay_and_a_resume_refuse_a_load_the_caller_may_not_make() {
+    let (allowed, _) = load_across(Source::User, Source::User, "user:candidate");
+    let live = host(&allowed, Some(choice("user:candidate", "candidate")));
+    let tape = Arc::new(TapeHost::record(
+        Arc::clone(&live) as Arc<dyn Host>,
+        RecordOptions::new([7; 32]).expect("a key"),
+    ));
+    assert_eq!(run(&allowed, "ask", &live, Some(&tape)), "\"ran:in\"");
+    // The same tape against the same call site in a project package.
+    let (denied, _) = load_across(Source::Project, Source::User, "user:candidate");
+    for out in [
+        replay(&denied, &tape.tape()),
+        resume(&denied, &tape.tape(), None),
+    ] {
+        assert!(refused(out.as_deref()), "{out:?}");
+        assert_ne!(out.as_deref(), Some("\"ran:in\""));
+    }
+}
+
+#[test]
+fn a_labelled_answer_is_refused() {
+    let p = program();
+    let labelled = choice(CHOSEN, "candidate").with_labels(Labels::source(0));
+    let out = run(&p, "ask", &host(&p, Some(labelled)), None);
+    assert!(out.starts_with("raise Invalid"), "{out}");
 }

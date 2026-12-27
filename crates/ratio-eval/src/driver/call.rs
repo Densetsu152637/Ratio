@@ -105,18 +105,6 @@ impl Scheduler {
         if &*req.builtin == "meta.setting" && !self.setting_request(id, &mut req) {
             return;
         }
-        if is_scoped_context(&req.builtin)
-            && !self.replaying()
-            && !self.host.offers_scoped_context()
-        {
-            let e = HostError::unsupported(format!(
-                "this host keeps no task scopes, so it has no `{}`",
-                req.builtin
-            ));
-            let e = self.rt(id, e, req.loc);
-            self.resume(id, Err(e));
-            return;
-        }
         // `@one_of(id, path, query)`, repeated for arguments that are given but `none`.
         if &*req.builtin == "context.recall"
             && req
@@ -239,27 +227,21 @@ impl Scheduler {
     }
 
     /// Adds an entry's section policy to an append (chapter 04, "Section policies"): a request
-    /// without a policy goes on unchanged, and a host that assembles none is never sent one, so
-    /// a policy is not silently ignored. Returns whether the request goes on to the host.
+    /// without a policy goes on unchanged. The host guard refuses one for a host that assembles
+    /// none, so a policy is not silently ignored. Returns whether the request goes on to the host.
     fn policy_request(&mut self, id: TaskId, req: &mut EffectRequest) -> bool {
         let Some(sections) = req.frame.settings.sections.clone() else {
             return true;
         };
         let loc = req.loc;
-        let refused = if !self.replaying() && !self.host.offers_context_policy() {
-            Some(HostError::unsupported(
-                "this host assembles no section policy (`context { … }`)",
-            ))
-        } else {
-            let caps = req.frame.scope.commitments.clone();
-            let prepared = self.machine_of(id).prepared();
+        let caps = req.frame.scope.commitments.clone();
+        let prepared = self.machine_of(id).prepared();
+        let Err(refused) =
             crate::context_policy::prepare(prepared, &caps, &sections, &mut req.args)
-                .err()
-                .map(crate::commitments::Refused::into_host_error)
-        };
-        let Some(refused) = refused else {
+        else {
             return true;
         };
+        let refused = refused.into_host_error();
         let e = self.rt(id, refused, loc);
         self.resume(id, Err(e));
         false
@@ -995,16 +977,4 @@ impl Scheduler {
         self.check_image_binding(frame, &call)?;
         Ok(call)
     }
-}
-
-/// The built-ins only a host that answers [`Host::offers_scoped_context`] is asked for.
-fn is_scoped_context(builtin: &str) -> bool {
-    matches!(
-        builtin,
-        "context.scope_open"
-            | "context.scope_close"
-            | "context.recall"
-            | "context.cull_candidates"
-            | "context.cull"
-    )
 }

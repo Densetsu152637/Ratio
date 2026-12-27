@@ -5,11 +5,12 @@
 use std::sync::Arc;
 
 use ratio_ir as ir;
+use ratio_names::{Lookup, QualifiedName, Source};
 
 use super::items::PItemKind;
 use super::nodes::{FuncKind, PKind};
 use super::program::Prepared;
-use crate::host::HostError;
+use crate::host::{DeniedBy, HostError};
 use crate::value::Value;
 
 /// The most packages a host may declare for one prepared program.
@@ -69,6 +70,27 @@ impl Prepared {
         })
     }
 
+    /// Trust follows source (chapter 03) for the package holding the call: its own package,
+    /// what it may import, or, for a `std` package, any declared one. A caller or target
+    /// whose source cannot be read is refused.
+    fn may_load(&self, module: u32, package: &str) -> bool {
+        let source = |name: &str| match QualifiedName::parse(name).map(|n| n.lookup) {
+            Ok(Lookup::In(source)) => Some(source),
+            _ => None,
+        };
+        let Some((caller, _)) = self.modules.get(module as usize) else {
+            return false;
+        };
+        if &**caller == package {
+            return true;
+        }
+        match (source(caller), source(package)) {
+            (Some(Source::Std), _) => true,
+            (Some(from), Some(to)) => from.may_import(&to),
+            _ => false,
+        }
+    }
+
     /// The public harness `harness` of the declared package `package`.
     fn declared_harness(&self, package: &str, harness: &str) -> Result<u32, HostError> {
         let mut found = self.by_package.iter().filter(|((p, _, n), i)| {
@@ -115,6 +137,12 @@ impl Prepared {
             }
             Err(e) => return Ok(Err(e)),
         };
+        // No host label may be dropped on the way to the harness value, so none is accepted.
+        if !(v.labels() | v.summary()).is_empty() {
+            return Ok(Err(HostError::Invalid {
+                message: "a host answered `meta.harness` with a labelled value".to_owned(),
+            }));
+        }
         let text = |name: &str| v.field(name).and_then(|x| x.as_text().map(str::to_owned));
         let (Some(package), Some(harness)) = (text("package"), text("harness")) else {
             return Ok(Err(HostError::Invalid {
@@ -134,6 +162,12 @@ impl Prepared {
             return Err(format!(
                 "the closure hash of `{package}` differs from the one recorded"
             ));
+        }
+        if !self.may_load(module, &package) {
+            return Ok(Err(HostError::Denied {
+                by: DeniedBy::Rule,
+                message: format!("trust rules: `{package}` may not be loaded here"),
+            }));
         }
         let item = match self.declared_harness(&package, &harness) {
             Ok(i) => i,
@@ -169,7 +203,7 @@ impl Prepared {
             &text("package").unwrap_or_default(),
             &text("harness").unwrap_or_default(),
         )?;
-        Ok(Value::item(item).with_labels(v.labels()))
+        Ok(Value::item(item))
     }
 
     fn signature_fits(&self, module: u32, site: u32, item: u32, untrusted: bool) -> bool {

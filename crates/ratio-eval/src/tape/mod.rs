@@ -2795,6 +2795,19 @@ fn image_host_required() -> HostError {
     }
 }
 
+/// Passes `op` to `host`, unless `host` does not offer it.
+fn offered(
+    host: &Arc<dyn Host>,
+    frame: FrameCtx,
+    cx: EffectCtx,
+    op: Operation,
+) -> HostFuture<Result<Value, HostError>> {
+    if let Some(e) = crate::host::unoffered(&**host, &op) {
+        return Box::pin(async { Err(e) });
+    }
+    Arc::clone(host).operate(frame, cx, op)
+}
+
 impl Host for TapeHost {
     fn supports_images(&self, frame: &FrameCtx, model: &ModelRef) -> bool {
         self.replaying() || self.resolved_host().supports_images(frame, model)
@@ -2995,11 +3008,11 @@ impl Host for TapeHost {
     }
 
     fn offers_scoped_context(&self) -> bool {
-        self.metadata_host().offers_scoped_context()
+        self.loaded().is_some() || self.metadata_host().offers_scoped_context()
     }
 
     fn offers_context_policy(&self) -> bool {
-        self.metadata_host().offers_context_policy()
+        self.loaded().is_some() || self.metadata_host().offers_context_policy()
     }
 
     fn offers_ratio_tools(&self) -> bool {
@@ -3159,7 +3172,7 @@ impl Host for TapeHost {
                     && &*op.builtin != "agents.reports_available"
                     && !portable_plain =>
                 {
-                    Arc::clone(&self.inner).operate(frame, cx, op)
+                    offered(&self.inner, frame, cx, op)
                 }
                 None => self.required_answer_missing(&cx.key, &op.builtin),
             };
@@ -3180,7 +3193,7 @@ impl Host for TapeHost {
                 ))
             });
         }
-        Arc::clone(self.resolved_host()).operate(frame, cx, op)
+        offered(self.resolved_host(), frame, cx, op)
     }
 
     fn operate_refinement(

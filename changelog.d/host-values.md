@@ -24,5 +24,8 @@
 - `meta.harness` loads harnesses of packages the host declares when it prepares a turn
   (`prepare_with_host_packages`, at most 16 packages and 256 KiB of source). The host answers a
   record `{ package, harness }`; a tape records it with the closure hash, and a recorded answer
-  without one is refused. A package written
+  without one is refused. A load follows
+  the trust rules of imports for the calling package (`std` packages may load any declared one;
+  user, project, plugin and authored packages get `Denied` for what they may not import), and a
+  labelled host answer is refused. A package written
   during a turn is available from the next one.

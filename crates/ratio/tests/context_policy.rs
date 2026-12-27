@@ -309,3 +309,38 @@ fn an_append_with_a_policy_replays_from_its_tape() {
     assert_eq!(replay.divergence(), None);
     assert!(sent.lock().unwrap().is_empty(), "the tape answers");
 }
+
+/// A caught refusal of a section policy is on the tape, so it replays.
+#[test]
+fn a_caught_policy_refusal_replays() {
+    let source = SOURCE.replace(
+        "context.append_task(conv, task)\n",
+        "try { context.append_task(conv, task) } catch e { log.info(\"refused\") }\n",
+    );
+    assert_ne!(source, SOURCE);
+    let p = ratio::interp::prepare(&program(&source)).unwrap();
+    let (h, _) = host(&p, blocks());
+    h.refuse_context_policy();
+    let tape = Arc::new(TapeHost::record(
+        h.clone(),
+        RecordOptions::new([7; 32]).expect("a key"),
+    ));
+    let done =
+        block_on(evaluation(&p, &h, tape.clone(), None).with_tape(tape.clone() as Arc<dyn Tape>));
+    assert!(matches!(done.outcome, Outcome::Returned(_)), "{done:?}");
+
+    for offers in [false, true] {
+        let (h, sent) = host(&p, blocks());
+        if !offers {
+            h.refuse_context_policy();
+        }
+        let replay = Arc::new(
+            TapeHost::replay(h.clone(), &tape.tape(), ReplayOptions::default())
+                .expect("a recording"),
+        );
+        let done =
+            block_on(evaluation(&p, &h, replay.clone(), None).with_tape(replay as Arc<dyn Tape>));
+        assert!(matches!(done.outcome, Outcome::Returned(_)), "{done:?}");
+        assert!(sent.lock().unwrap().is_empty());
+    }
+}

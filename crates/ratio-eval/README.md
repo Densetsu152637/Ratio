@@ -578,6 +578,12 @@ host never builds one. A tape records the answer with the package's closure hash
 resume refuses an answer whose hash differs or is missing (chapter 06, `meta`, *Declared
 packages*).
 
+Trust follows source at the call: a user, project, plugin or authored package loads only its own
+package and what it may import, else `Denied`; a `std` package loads any declared one. A labelled
+host answer is refused. **The host must run an authored harness loaded this way in the contained
+tier** (chapter 07): the interpreter only attenuates it from the caller's frame, so the host
+refuses or limits its frame in `open_frame`.
+
 Version 8 carries the `commitments` operations (`OpFamily::Commitments`, `Scope::commitments`).
 The interpreter and reference store are in [`src/commitments/`](src/commitments/mod.rs), tested
 in `tests/commitments.rs`. Version 7 carries Ratio tools (`ChatRequest::ratio_tools`,

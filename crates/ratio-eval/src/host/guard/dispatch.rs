@@ -1,5 +1,6 @@
 //! Routes checked requests to the wrapped host.
 
+use crate::context_policy::ContextPolicy;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -59,6 +60,27 @@ fn only_tool_calls(
             other => other,
         }
     })
+}
+
+/// The refusal of an operation `host` does not offer: a task-scope or culling built-in, or an
+/// append carrying a section policy.
+pub(crate) fn unoffered(host: &dyn Host, op: &Operation) -> Option<HostError> {
+    let scoped = matches!(
+        &*op.builtin,
+        "context.scope_open"
+            | "context.scope_close"
+            | "context.recall"
+            | "context.cull_candidates"
+            | "context.cull"
+    );
+    if scoped && !host.offers_scoped_context() {
+        return Some(HostError::unsupported(format!(
+            "this host keeps no task scopes, so it has no `{}`",
+            op.builtin
+        )));
+    }
+    (ContextPolicy::from_operation(op).is_some() && !host.offers_context_policy())
+        .then(|| HostError::unsupported("this host assembles no section policy (`context { … }`)"))
 }
 
 impl Host for Guard {
@@ -363,6 +385,10 @@ impl Host for Guard {
             return refused(e);
         }
         if let Err(e) = Guard::check_operation(&mut op) {
+            return refused(e);
+        }
+        // Refused here, not before the host call, so the tape records it like any answer.
+        if let Some(e) = unoffered(&*self.inner, &op) {
             return refused(e);
         }
         // What the person is shown (`session.ask`'s questions) shows no secret to the host.

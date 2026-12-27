@@ -7,6 +7,10 @@ use std::sync::Arc;
 use ratio_eval::frame::Scope;
 use ratio_eval::host::Host;
 use ratio_eval::scripted::ScriptedHost;
+use ratio_eval::tape::{
+    RecordMode, RecordOptions, ReplayOptions, Resolver, ResumeOptions, Tape, TapeError, TapeHost,
+    TapeSink,
+};
 use ratio_eval::{CancelToken, Limits, Outcome, Value};
 
 const SRC: &str = r#"
@@ -22,6 +26,9 @@ fn close() -> () { context.scope_close("1") }
 fn recall() -> Untrusted<Str> { context.recall(path: "src/lib.rs") }
 fn candidates() -> Int { list.len(context.cull_candidates()) }
 fn cull() -> Int { context.cull(["m1"]) }
+fn fallback() -> Str {
+  try { context.scope_open("t") } catch e { "fallback" }
+}
 fn bare() -> Untrusted<Str> {
   let id: Str? = none
   context.recall(id: id)
@@ -103,4 +110,92 @@ fn recall_needs_one_of_id_path_or_query() {
     host.op("context.recall", Ok(Value::text("stored")));
     let out = run("bare", &host);
     assert!(out.starts_with("raise Invalid"), "{out}");
+}
+
+struct Sink;
+
+impl TapeSink for Sink {
+    fn append(&self, _: &str) -> Result<(), TapeError> {
+        Ok(())
+    }
+}
+
+struct Unused;
+
+impl Resolver for Unused {}
+
+/// Runs `fallback` with `tape` around `host`.
+fn run_taped(host: &Arc<ScriptedHost>, tape: Arc<TapeHost>) -> String {
+    let p = support::prepared(SRC);
+    let entry = p.find("main.ratio", "fallback").expect("an entry");
+    let eval = ratio_eval::evaluate_with(
+        Arc::clone(&p),
+        entry,
+        Vec::new(),
+        Limits::default(),
+        CancelToken::new(),
+        &host.session(),
+        Arc::clone(&tape) as Arc<dyn Host>,
+    )
+    .expect("starts")
+    .with_tape(tape as Arc<dyn Tape>);
+    match &ratio_eval::block_on(eval).outcome {
+        Outcome::Returned(v) => ratio_eval::to_json_text(&p, v),
+        Outcome::Raised(e) => format!("raise {} {}", e.kind(&p), e.message().unwrap_or_default()),
+    }
+}
+
+/// A caught refusal is on the tape: it replays on a host with or without scopes, and resumes.
+#[test]
+fn a_caught_refusal_replays_and_resumes() {
+    let host = |scopes: bool| {
+        let p = support::prepared(SRC);
+        let host = Arc::new(ScriptedHost::new("turn", Scope::session()));
+        host.load(&p);
+        if !scopes {
+            host.refuse_scoped_context();
+        }
+        host
+    };
+    let live = host(false);
+    let tape = Arc::new(TapeHost::record(
+        Arc::clone(&live) as Arc<dyn Host>,
+        RecordOptions::new([7; 32]).expect("a key"),
+    ));
+    assert_eq!(run_taped(&live, Arc::clone(&tape)), "\"fallback\"");
+    let text = tape.tape();
+    for scopes in [false, true] {
+        let other = host(scopes);
+        let replay = TapeHost::replay(
+            Arc::clone(&other) as Arc<dyn Host>,
+            &text,
+            ReplayOptions::default(),
+        )
+        .expect("a recording");
+        assert_eq!(run_taped(&other, Arc::new(replay)), "\"fallback\"");
+        assert!(other.ops_seen().is_empty());
+
+        let prefix = text
+            .lines()
+            .take_while(|line| !line.starts_with("{\"end\":"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let other = host(scopes);
+        let resume = TapeHost::resume(
+            Arc::clone(&other) as Arc<dyn Host>,
+            &prefix,
+            ResumeOptions {
+                redaction_key: [7; 32],
+                mode: RecordMode::Default,
+                since_start: std::time::Duration::ZERO,
+                limit: None,
+                permute: None,
+            },
+            Arc::new(Sink),
+            Arc::new(Unused),
+        )
+        .expect("a prefix");
+        assert_eq!(run_taped(&other, Arc::new(resume)), "\"fallback\"");
+        assert!(other.ops_seen().is_empty());
+    }
 }

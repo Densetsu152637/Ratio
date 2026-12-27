@@ -255,6 +255,10 @@ The default is `false`, and each of those built-ins is then `Unsupported` before
 so a host of an earlier version refuses them. `Value::host_image` builds the image a host answers
 `tools.browser_screenshot` with; a tape stores that answer (chapter 05, "On the tape").
 
+A host also answers `meta.harness` through `operate` with a record `{ package, harness }`: a package
+it declared when it prepared the turn and one of its public harnesses, without labels (chapter 06,
+`meta`, *Declared packages*).
+
 ### Image model operations (host API version 9)
 
 An image-capable host opts in for a resolved model through `supports_images(frame, model)`.
