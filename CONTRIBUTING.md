@@ -32,20 +32,14 @@ CI (`.github/workflows/ci.yml`) runs on pull requests, merge groups, nightly and
 | `docs` | markdownlint over every Markdown file (`.markdownlint-cli2.jsonc`), and `scripts/ci/check-links.py` for relative links and heading anchors |
 | `license` | `scripts/ci/check-license.py`: `LICENSE` is the AGPL + No AI License and every crate inherits `LicenseRef-AGPL-3.0-No-AI` |
 | `workflows` | actionlint (the image pinned by digest), and the runner-routing guard with its tests |
-| `quick` | For pull requests into a `release/*` branch: the checks of `rust` on hosted Linux, for the affected packages; `quick (windows)` repeats them on Windows when platform code changed |
-| `CI gate` | Requires the checks selected for this run. A pull request into a release branch must pass `quick` (and `quick (windows)` when selected), docs, license and workflow checks. A full-suite run must pass every OS leg, conformance and MSRV as well as the always-run checks |
+| `CI gate` | Requires the checks selected for this run. A full-suite run must pass every OS leg, conformance and MSRV as well as the always-run checks |
 
 ### Release-train CI
 
-Every pull request into a `release/*` branch runs `quick` on hosted Linux alongside docs,
-license and workflow checks, whatever it changes: security paths and labels, version and changelog
-metadata and CI configuration too. `quick` runs `scripts/check-rust.sh` for the changed packages
-and their dependents (`scripts/ci/affected.py`; a change it cannot place runs every package), or
-format and clippy only when no Rust is affected. A change to platform code also runs `quick (windows)`;
-`PLATFORM_FILES` in `scripts/ci/train-scope.py` lists those files. No macOS job runs. The
-`full-ci` label asks for the full suite. `train/*` targets run full CI. The `changes` job prints the
-chosen scope and uses the PR base commit's copy of `scripts/ci/train-scope.py`, with full CI when
-that policy cannot be read.
+A pull request into a `release/*` branch starts no hosted CI; the release train's own pull request
+into `main` or `experimental` runs the full suite, and so is the gate for every change on the train.
+`train/*` targets run full CI. The `changes` job prints the chosen scope and uses the PR base
+commit's copy of `scripts/ci/train-scope.py`, with full CI when that policy cannot be read.
 
 Name the next train for its target version, such as `release/0.8.1`, and create it from a commit
 that includes the CI policy. The train's aggregate PR runs the full workspace suite on Linux,

@@ -46,6 +46,16 @@ class TrainScopeTests(unittest.TestCase):
                 self.assertEqual(self.route(head=head), "quick")
         self.assertEqual(self.route(base="release/0.8.1"), "quick")
 
+    def test_workflow_triggers(self):
+        workflow = Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml"
+        text = workflow.read_text(encoding="utf-8")
+        block = re.search(r"^  pull_request:\n((?:    .*\n)+)", text, re.MULTILINE).group(1)
+        self.assertIn("    branches-ignore: ['release/**']\n", block)
+        types = re.search(r"types: \[(.*)\]", block).group(1).split(", ")
+        self.assertLessEqual({"opened", "synchronize", "reopened", "edited"}, set(types))
+        push = re.search(r"^  push:\n((?:    .*\n)+)", text, re.MULTILINE).group(1)
+        self.assertIn("    branches: ['train/**']\n", push)
+
     def test_table(self):
         """Changed paths to jobs: quick is Linux, quick-windows adds Windows, full adds macOS."""
         table = (
