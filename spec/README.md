@@ -1,12 +1,14 @@
 # The Ratio specification
 
-Version: draft 0.55 (2026-12-23). Status: design; stages 1 to 10, 11a, 11b and 12 of the
+Version: draft 0.56 (2026-12-27). Status: design; stages 1 to 10, 11a, 11b and 12 of the
 implementation (the token reader, the parser, modules and names, the type checker, schemas and
 taint, the IR and core interpreter, the `text` and `re` built-ins with the offload pool, the
 `json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, the host, the tape and the scheduler, `control`, `rand`, `time` and `state`, and prompt rendering with `model` and `think`) and stage C (the checker's signatures for every built-in
 and `ratio check`) are built in this repository, as are stage L (`ratio lint`), slices T and E
 (`ratio test` and `ratio eval`), stage 23 (the built-in packages) and Ratio's part of stage 21
 (authored harnesses). This draft lists 537 built-ins.
+
+**Changes in draft 0.56.** Host API version 13 adds three things. The scoped context: `context.scope_open`, `context.scope_close`, `context.recall`, `context.cull_candidates` and `context.cull` (chapter 06, `context`), offered by a host through `Host::offers_scoped_context`; recalled text is `Untrusted<Str>`, and on any other host each raises `Unsupported` without asking the host. `Value::host_image`, the image a host answers `tools.browser_screenshot` with, within the image limits; a tape keeps its bytes. And `meta.harness` loads of the packages a host declares when it prepares a turn (`prepare_with_host_packages`, chapter 06, `meta`), whose results stay untrusted under the trust rules of imports. Every closure hash changes, because the built-in table and the prelude changed, for every program; IR hashes do not. `TAPE_VERSION` 10 and `IR_VERSION` 2 are unchanged.
 
 **Changes in draft 0.55.** The loop watch (chapter 05): `model.generate_watched`, `C0071` and
 host API version 12. Loops without a step cap, unfinished tasks and section policies
