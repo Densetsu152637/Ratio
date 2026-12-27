@@ -486,3 +486,37 @@ fn a_labelled_answer_is_refused() {
     let out = run(&p, "ask", &host(&p, Some(labelled)), None);
     assert!(out.starts_with("raise Invalid"), "{out}");
 }
+
+const FALLBACK: &str = r#"
+fn ask() -> Untrusted<Str> {
+  try {
+    let h = meta.harness::<harness(Untrusted<Str>) -> Untrusted<Str>>("chosen")
+    h("in")
+  } catch e {
+    "fallback"
+  }
+}
+"#;
+
+#[test]
+fn a_recorded_load_of_a_package_no_longer_declared_is_not_caught() {
+    let user = load(Source::User, "app", FALLBACK);
+    let package = load(SESSION, "candidate", CANDIDATE);
+    let p =
+        prepare_with_host_packages(&user, &[&package], LoadLimits::default()).expect("prepares");
+    let text = record(&p);
+    // The prefix of a process that stopped right after the accepted answer.
+    let hex = ratio::checker::hex(&p.closure_hash(CHOSEN).expect("a hash"));
+    let answer = text
+        .lines()
+        .position(|line| line.contains(&hex) && line.contains("\"closure\""))
+        .expect("the answer line");
+    let prefix = text.lines().take(answer + 1).collect::<Vec<_>>().join("\n");
+
+    let without = prepare_with_host_packages(&user, &[], LoadLimits::default()).expect("prepares");
+    for out in [replay(&without, &text), resume(&without, &prefix, None)] {
+        let out = out.expect("the tape loads");
+        assert!(out.starts_with("raise "), "{out}");
+        assert!(out.contains("not declared in this program"), "{out}");
+    }
+}

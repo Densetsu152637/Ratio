@@ -125,7 +125,8 @@ impl Prepared {
     /// `NotFound` given the next-turn note; a taped error is returned as recorded, so the
     /// program sees the message it saw before.
     ///
-    /// The outer error is a changed closure hash, which the evaluation may not continue past.
+    /// The outer error is a recorded load whose package is no longer declared or has another
+    /// closure hash, which the evaluation may not continue past.
     pub(crate) fn harness_answer(
         &self,
         module: u32,
@@ -157,6 +158,12 @@ impl Prepared {
             }));
         };
         let Some(declared) = self.declared.get(package.as_str()) else {
+            // Only an accepted load is taped with a closure hash: it must still be declared.
+            if !live && v.field("closure").is_some() {
+                return Err(format!(
+                    "the recorded package `{package}` is not declared in this program"
+                ));
+            }
             return Ok(Err(HostError::NotFound {
                 message: format!(
                     "`{package}` was not declared when this turn was prepared; {NEXT_TURN}"
