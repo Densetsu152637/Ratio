@@ -119,6 +119,8 @@ fn item_name(kind: &ItemKind) -> Option<&Ident> {
         ItemKind::Enum(decl) => Some(&decl.name),
         ItemKind::Const(decl) => Some(&decl.name),
         ItemKind::Fn(decl) => Some(&decl.name),
+        ItemKind::Protocol(d) => Some(&d.name),
+        ItemKind::Slot(d) => Some(&d.name),
         ItemKind::Harness(decl) => Some(&decl.name),
         ItemKind::Prompt(decl) => Some(&decl.name),
         ItemKind::Import(_) | ItemKind::State(_) | ItemKind::Test(_) | ItemKind::Obligation(_) => {

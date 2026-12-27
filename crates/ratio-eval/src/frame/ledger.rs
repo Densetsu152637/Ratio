@@ -21,6 +21,8 @@
 //! [`Ledgers::register_waker`] wakes an async waiter, as soon as any release moves the epoch,
 //! so no release between the admission and the wait is lost. A hosted model without prices is
 //! refused under any cost cap on the path; a `local` model, or a price of 0, counts as priced.
+//! An embedding accounts for its batches together. Provisional holds count against room but
+//! cannot make the embedding wait on itself. Only a fully admitted batch takes reservations.
 //!
 //! **Completion and overshoot.** [`Ledgers::complete`] debits the actual charge on the whole
 //! path, even beyond what was reserved, and returns the overshoot: a provider that reports
@@ -40,6 +42,11 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::task::Waker;
 
 use super::scope::{BudgetKind, Caps};
+
+mod admission;
+mod floor;
+
+pub(crate) use floor::FloorBlocked;
 
 /// A frame's ledger node: its slot and the slot's generation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -144,6 +151,10 @@ impl Structured {
 /// What an admission reads from a model's card, with the decoding capabilities a structured
 /// request is checked against (slice D).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent capabilities of one backend"
+)]
 pub struct Card {
     /// The most output tokens the model gives.
     pub max_output: Option<u64>,
@@ -161,6 +172,9 @@ pub struct Card {
     /// Whether the backend can enforce a hard cap on reasoning tokens
     /// (`thinking.budget_tokens`, `HOST_API_VERSION` 6). `false`: the cap is advisory there.
     pub thinking_cap: bool,
+    /// Whether the backend streams a model's reasoning, so the host can watch it for loops
+    /// (`HOST_API_VERSION` 12). `false`: a watched call is `Unsupported`, before it is sent.
+    pub reasoning_stream: bool,
 }
 
 /// The default reply floor (`ratio.limits.min_reply_tokens`, chapter 07).
@@ -232,6 +246,7 @@ struct Node {
     held: u32,
     /// Open or not yet freed children.
     children: u32,
+    agents_left: Option<u64>,
     running: u32,
     open: bool,
 }
@@ -268,24 +283,6 @@ pub struct Ledgers(Arc<Shared>);
 
 /// Tree ids, so a reservation is never given back to another tree.
 static TREES: AtomicU64 = AtomicU64::new(1);
-
-/// Units per million, for prices.
-const MILLION: u128 = 1_000_000;
-
-/// The cost of `tokens` at `price` per million, rounded up.
-fn cost_of(tokens: u64, price: u64) -> u64 {
-    let c = (u128::from(tokens) * u128::from(price)).div_ceil(MILLION);
-    u64::try_from(c).unwrap_or(u64::MAX)
-}
-
-/// The most tokens `budget` pays for at `price` per million (`None`: unbounded).
-fn tokens_for(budget: u64, price: u64) -> Option<u64> {
-    if price == 0 {
-        return None;
-    }
-    let t = u128::from(budget) * MILLION / u128::from(price);
-    Some(u64::try_from(t).unwrap_or(u64::MAX))
-}
 
 fn min_opt(a: Option<u64>, b: Option<u64>) -> Option<u64> {
     super::scope::min_cap(a, b)
@@ -443,6 +440,7 @@ fn fresh(parent: Option<u32>, caps: Caps, width: u32) -> Node {
         reserved: Amounts::default(),
         held: 0,
         children: 0,
+        agents_left: None,
         running: 0,
         open: true,
     }
@@ -596,193 +594,6 @@ impl Ledgers {
             t.wakers.push(waker.clone());
         }
         true
-    }
-
-    /// Admits a tool call: one `tool_calls` on every ledger of the path.
-    ///
-    /// # Errors
-    ///
-    /// `tool_calls` when a ledger on the path has none left (or the frame is closed).
-    pub fn admit_tool(&self, node: NodeId) -> Result<Reservation, Refused> {
-        let mut t = self.tree();
-        let refuse = |n: NodeId| Refused {
-            which: BudgetKind::ToolCalls,
-            node: n,
-        };
-        let path = t.open_path(node).ok_or(refuse(node))?;
-        if let Some(i) = t.short_of_one(&path, BudgetKind::ToolCalls) {
-            return Err(refuse(t.id(i)));
-        }
-        let held = Amounts {
-            tool_calls: 1,
-            ..Amounts::default()
-        };
-        Ok(t.reserve(self.0.id, path, held, None))
-    }
-
-    /// Admits a model call by reservation (see the module documentation).
-    #[must_use]
-    pub fn admit_model(&self, node: NodeId, call: &ModelCall) -> Admission {
-        let mut t = self.tree();
-        match t.model_decision(node, call) {
-            Ok((path, held, effective)) => {
-                Admission::Admitted(t.reserve(self.0.id, path, held, effective))
-            }
-            Err(a) => a,
-        }
-    }
-
-    /// Admits a model call on `node`, a cascade's `budget` node under `outer` (its frame's),
-    /// against `node` and its ancestors as [`Ledgers::admit_model`] does; but when `node`
-    /// itself would refuse, a refusal by `outer` or an ancestor is reported instead, so a call
-    /// both would refuse is the frame's refusal. Under one lock.
-    #[must_use]
-    pub fn admit_model_within(&self, node: NodeId, outer: NodeId, call: &ModelCall) -> Admission {
-        let mut t = self.tree();
-        match t.model_decision(node, call) {
-            Ok((path, held, effective)) => {
-                Admission::Admitted(t.reserve(self.0.id, path, held, effective))
-            }
-            Err(Admission::Refused(r)) if r.node == node => match t.model_decision(outer, call) {
-                Err(Admission::Refused(o)) => Admission::Refused(o),
-                _ => Admission::Refused(r),
-            },
-            Err(a) => a,
-        }
-    }
-}
-
-/// What a path leaves for a call's output: the room every ledger covers after the input, the
-/// first ledger that cannot cover the input itself, and the ledger that binds the room.
-struct Room {
-    out: Option<u64>,
-    short: Option<(BudgetKind, u32)>,
-    binding: Option<(BudgetKind, u32)>,
-}
-
-impl Tree {
-    /// The prices `call` is charged at; a hosted model without prices is refused under any cost
-    /// cap on the path.
-    fn prices_for(&self, path: &[u32], call: &ModelCall) -> Result<Prices, Admission> {
-        let prices = if call.card.local {
-            Some(Prices::default())
-        } else {
-            call.card.prices
-        };
-        if let Some(p) = prices {
-            return Ok(p);
-        }
-        match path.iter().find(|&&i| self.node(i).caps.cost.is_some()) {
-            Some(&i) => Err(Admission::Refused(Refused {
-                which: BudgetKind::Cost,
-                node: self.id(i),
-            })),
-            None => Ok(Prices::default()),
-        }
-    }
-
-    fn room_along(&self, path: &[u32], input: u64, in_cost: u64, out_price: u64) -> Room {
-        let mut r = Room {
-            out: None,
-            short: None,
-            binding: None,
-        };
-        for &i in path {
-            if let Some(avail) = self.avail(i, BudgetKind::Tokens) {
-                match avail.checked_sub(input) {
-                    Some(out) => r.bind(out, BudgetKind::Tokens, i),
-                    None => {
-                        r.short.get_or_insert((BudgetKind::Tokens, i));
-                    }
-                }
-            }
-            if let Some(avail) = self.avail(i, BudgetKind::Cost) {
-                match avail.checked_sub(in_cost) {
-                    Some(left) => {
-                        if let Some(out) = tokens_for(left, out_price) {
-                            r.bind(out, BudgetKind::Cost, i);
-                        }
-                    }
-                    None => {
-                        r.short.get_or_insert((BudgetKind::Cost, i));
-                    }
-                }
-            }
-        }
-        r
-    }
-}
-
-impl Room {
-    fn bind(&mut self, out: u64, kind: BudgetKind, i: u32) {
-        if self.out.is_none_or(|r| out < r) {
-            self.out = Some(out);
-            self.binding = Some((kind, i));
-        }
-    }
-}
-
-impl Tree {
-    /// What admitting `call` on `node` would do: the path, the amounts to hold and the
-    /// effective `max_tokens`, or the wait or refusal (see the module documentation).
-    fn model_decision(
-        &self,
-        node: NodeId,
-        call: &ModelCall,
-    ) -> Result<(Vec<u32>, Amounts, Option<u64>), Admission> {
-        let t = self;
-        let Some(path) = t.open_path(node) else {
-            return Err(Admission::Refused(Refused {
-                which: BudgetKind::ModelCalls,
-                node,
-            }));
-        };
-        let prices = t.prices_for(&path, call)?;
-        if let Some(i) = t.short_of_one(&path, BudgetKind::ModelCalls) {
-            return Err(Admission::Refused(Refused {
-                which: BudgetKind::ModelCalls,
-                node: t.id(i),
-            }));
-        }
-        let in_cost = cost_of(call.input, prices.input);
-        let Room {
-            out: room,
-            short,
-            binding,
-        } = t.room_along(&path, call.input, in_cost, prices.output);
-        let model_max = call
-            .card
-            .max_output
-            .or_else(|| call.card.window.map(|w| w.saturating_sub(call.input)));
-        let effective = min_opt(min_opt(call.max_tokens, model_max), room);
-        let floor = call
-            .min_reply
-            .min(call.max_tokens.unwrap_or(u64::MAX))
-            .min(model_max.unwrap_or(u64::MAX))
-            .max(1);
-        let below = effective.is_some_and(|e| e < floor);
-        if short.is_some() || below {
-            // Only a release on the ledger that binds can make room there.
-            let (which, i) = short
-                .or(binding)
-                .unwrap_or((BudgetKind::Tokens, node.index));
-            let at = t.id(i);
-            if t.node(i).held > 0 {
-                return Err(Admission::Wait {
-                    epoch: t.releases,
-                    node: at,
-                });
-            }
-            return Err(Admission::Refused(Refused { which, node: at }));
-        }
-        let out = effective.unwrap_or(0);
-        let held = Amounts {
-            tokens: call.input.saturating_add(out),
-            cost: in_cost.saturating_add(cost_of(out, prices.output)),
-            model_calls: 1,
-            ..Amounts::default()
-        };
-        Ok((path, held, effective))
     }
 }
 

@@ -34,7 +34,7 @@ import yaml
 
 OWNER_PR = ("github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == "
             "github.repository && github.event.pull_request.user.login == 'Densetsu152637'")
-# Opt-in, unlike Imperium-AI's `!= 'off'` kill switch: no runner is registered for this repository
+# Opt-in, unlike Imperium-App's `!= 'off'` kill switch: no runner is registered for this repository
 # by default, and a job routed to a label nothing serves would queue forever. Deleting the
 # variable (or setting it to anything but `on`) sends every job back to the hosted runners.
 SWITCH = "vars.IMPERIUM_LOCAL_RUNNERS == 'on'"

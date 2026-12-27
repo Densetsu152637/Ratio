@@ -57,7 +57,8 @@ files; matching file-tool paths against these folders is an Imperium change, sta
 ### Decision R12: no `eval`, and a separate path for model-written harnesses
 
 A running Ratio program never evaluates generated text: there is no `eval`, no `compile`, no
-`load_source`, and `meta.harness` loads only registered packages by name. Models may nevertheless
+`load_source`, and `meta.harness` loads only packages the host declared when the turn was
+prepared (chapter 06, `meta`, *Declared packages*). Models may nevertheless
 **write harnesses**, including for their own use, through a separate path that turns text into a
 package the same way a person's file becomes one: stored, checked, pinned by hash, journalled,
 and run under bounds the model cannot lift.
@@ -134,8 +135,10 @@ description)` (a Ratio program with `meta.author`). The engine:
    <STDLIB_VERSION>`, `builtins <digest of the checker's built-in tables and prelude>`,
    `authored-rules <version>`, `framing <digest of the framing rules>`, `root "<package>"`, then
    `package "<name>" "<meta version>" <IR hash>` for every package of the closure, sorted by
-   name. A package `meta.harness` loads at run time is outside the closure: the engine decides
-   that target's tier by its own closure hash, and it never inherits its caller's approval;
+   name. A package the host declares for `meta.harness` is linked into the prepared program but
+   is outside its caller's closure: the engine decides that target's tier by its own closure
+   hash, and it never inherits its caller's approval. It is checked when the turn is prepared, so
+   a version written during a turn can be loaded from the next one;
 4. journals `harness_authored` (`name`, `version`, `closure_hash`, the agent that wrote it, the
    source of every package in the closure, the diagnostics, and the diffs from the previous
    version), with `untrusted: true` on every source field, and shows it in the clients' authored
@@ -203,7 +206,8 @@ whatever the checker saw:
   refused. The engine's own record of the frame drops them too.
 
 **Running.** An authored harness runs as a frame, from Ratio with
-`meta.harness::<H>("authored:session/vote")` or from a model with the model-facing tool
+`meta.harness` (from a `std` or `user` package or the same authored area, chapter 06, `meta`; the
+host must run it in the contained tier) or from a model with the model-facing tool
 `run_harness(name, arguments)`. It runs in one of two tiers:
 
 | Tier | Authority | Approval |
@@ -293,8 +297,10 @@ and items that opt out of its check with `@exempt`. A **site** is a name or call
 a built-in of one of its kinds; to a built-in that runs a tool a model chooses
 (`tools.dispatch`, `tools.dispatch_all`, `tools.call_tool`, `model.loop`), since the model may
 choose one of the kinds; to a declaration of another package that may make one of the kinds or run
-any tool; or a call of a harness value. A declaration of the obligation's own package is checked
-in its own body, so calling it is no site.
+any tool; or a call of a harness value. A harness value that flows where a function type is
+expected (`harness <: fn`, chapter 04) is then called as a function value, so the flow itself (the
+operand bound, passed or returned at the function type) is a site. A declaration of the
+obligation's own package is checked in its own body, so calling it is no site.
 
 **Dominance (`C0062`).** Every site is dominated by a **gate**: a call of the check with exactly
 the pinned arguments (each argument's root name a `let`-bound local or a parameter, never a `var`),
@@ -374,7 +380,7 @@ calls `tools.refuse` or holds a watched effect. The lint uses control dependence
 (taint tracks no implicit flow, *Taint*), reuses the guarded-effect lint's derived bit, and warns
 where a gate is decided by a constant (literals, `const` items, locals bound to constants, through
 records, lists, pure built-ins and operators), by a closure that captures a constant, or by a model
-call (the prompt text is the check; the author covers its effects with an effect-kind obligation).
+or agent result (the author covers its effects with an effect-kind obligation).
 A gate that calls an obligation's own check is not reported. `@allow(obligation_guard)` on the item
 silences it.
 
@@ -391,6 +397,27 @@ out, an opt-out, a watched effect no obligation names). A promotion diff shows c
 
 The rules hold for every source. They add no trust or declassify site, widen no authority and
 evaluate nothing: an obligation only refuses programs.
+
+### Workflow authority
+
+A workflow runs inside its caller's frame. The optional `RunOpts` fields `tools` (`ToolSet`),
+`permissions` (`PermissionRequest`) and `sees` (`Sees`) pass directly to the run's `with`
+block. Omitted fields inherit the caller's authority. A request for an unavailable required
+tool, a cloud model under a local-only caller or an unavailable `sees` capability raises
+`Denied { by: attenuation }`.
+
+The caller limits the run's budget and width. Direct agent starts count against the run's
+cap and each enclosing cap. The run receives the intersection of the requested and inherited
+folders. A plan-mode frame cannot start an agent with write access.
+
+The host must enforce the effective tools, rules, mode, folders, location and visibility when
+starting an agent and collecting its report. Ratio refuses secret-labelled briefs before
+dispatch. Reports remain untrusted after schema validation. A decision based on an agent's
+report can trigger `C0063`.
+
+Bind the `task` argument in the obligation for `agents.merge`. The workflow example uses
+`critic_converged(task, verdicts)` to require at least one verdict and ensure that every
+verdict names that task and records a pass.
 
 ## Permissions
 

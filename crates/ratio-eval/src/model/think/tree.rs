@@ -194,6 +194,13 @@ impl Task for Tree {
             Resume::Charged => {
                 return Err(bad(cx, "tree search resumed out of order", Labels::NONE));
             }
+            Resume::RefinementBegan(_) => {
+                return Err(bad(
+                    cx,
+                    "a refinement begin resumed an unrelated task",
+                    Labels::NONE,
+                ));
+            }
         };
         match std::mem::replace(&mut self.st, TreeSt::Expand) {
             TreeSt::Goal(i) => {

@@ -1,0 +1,4 @@
+// expect: parse-error P0001 at 4:23
+
+// An effect class clause names its class.
+fn restate() effects: { 1 }

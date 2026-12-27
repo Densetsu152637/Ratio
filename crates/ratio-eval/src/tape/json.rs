@@ -106,9 +106,19 @@ fn quote(s: &str, out: &mut String) {
 
 /// Parses one line. `Err` with a description for anything malformed or over a bound.
 pub(crate) fn parse(text: &str) -> Result<J, String> {
+    parse_mode(text, false)
+}
+
+/// Strict JSON for an integer-only wire schema, including standard Unicode escapes.
+pub(crate) fn parse_strict(text: &str) -> Result<J, String> {
+    parse_mode(text, true)
+}
+
+fn parse_mode(text: &str, strict: bool) -> Result<J, String> {
     let mut p = Parser {
         b: text.as_bytes(),
         i: 0,
+        strict,
     };
     let v = p.value(0)?;
     p.ws();
@@ -121,6 +131,7 @@ pub(crate) fn parse(text: &str) -> Result<J, String> {
 struct Parser<'a> {
     b: &'a [u8],
     i: usize,
+    strict: bool,
 }
 
 impl Parser<'_> {
@@ -221,7 +232,7 @@ impl Parser<'_> {
                 return Err("a number too long".to_owned());
             }
         }
-        if self.i == digits {
+        if self.i == digits || (self.strict && self.i - digits > 1 && self.b[digits] == b'0') {
             return Err(format!("a malformed number at byte {start}"));
         }
         std::str::from_utf8(&self.b[start..self.i])
@@ -229,6 +240,38 @@ impl Parser<'_> {
             .and_then(|s| s.parse::<i64>().ok())
             .map(J::Int)
             .ok_or_else(|| format!("a number out of range at byte {start}"))
+    }
+
+    fn unicode_escape(&mut self) -> Result<char, &'static str> {
+        let hi = self.hex_quad()?;
+        let code = if self.strict && (0xD800..0xDC00).contains(&hi) {
+            if self.b.get(self.i..self.i + 2) != Some(b"\\u") {
+                return Err("a lone surrogate in a \\u escape");
+            }
+            self.i += 2;
+            let lo = self.hex_quad()?;
+            if !(0xDC00..0xE000).contains(&lo) {
+                return Err("a lone surrogate in a \\u escape");
+            }
+            0x10000 + ((hi - 0xD800) << 10) + (lo - 0xDC00)
+        } else {
+            hi
+        };
+        char::from_u32(code).ok_or("a surrogate in a \\u escape")
+    }
+
+    fn hex_quad(&mut self) -> Result<u32, &'static str> {
+        let bytes = self
+            .b
+            .get(self.i..self.i + 4)
+            .ok_or("a malformed \\u escape")?;
+        if self.strict && !bytes.iter().all(u8::is_ascii_hexdigit) {
+            return Err("a malformed \\u escape");
+        }
+        let hex = std::str::from_utf8(bytes).map_err(|_| "a malformed \\u escape")?;
+        let code = u32::from_str_radix(hex, 16).map_err(|_| "a malformed \\u escape")?;
+        self.i += 4;
+        Ok(code)
     }
 
     fn string(&mut self) -> Result<String, String> {
@@ -258,16 +301,7 @@ impl Parser<'_> {
                         b't' => '\t',
                         b'b' => '\u{8}',
                         b'f' => '\u{c}',
-                        b'u' => {
-                            let h = self
-                                .b
-                                .get(self.i..self.i + 4)
-                                .and_then(|h| std::str::from_utf8(h).ok())
-                                .and_then(|h| u32::from_str_radix(h, 16).ok())
-                                .ok_or("a malformed \\u escape")?;
-                            self.i += 4;
-                            char::from_u32(h).ok_or("a surrogate in a \\u escape")?
-                        }
+                        b'u' => self.unicode_escape()?,
                         _ => return Err("an unknown escape".to_owned()),
                     });
                 }

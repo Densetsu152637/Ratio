@@ -17,11 +17,13 @@ pub mod closure;
 mod ir;
 mod lower;
 pub mod prompts;
+mod source;
 mod stack;
 pub mod texts;
 
 pub use ir::*;
 pub use lower::{FRAME_ENUMS, LowerError, RUNTIME_ENUMS, lower, lower_tests};
+pub use source::SourceModule;
 
 /// The version of the canonical IR serialisation, the IR hash and the effect keys (chapter 10,
 /// "Versions"). Hashes from another version are not comparable. The prepared form is not

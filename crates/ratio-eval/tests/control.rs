@@ -16,7 +16,10 @@ use ratio_eval::control::SessionStore;
 use ratio_eval::frame::{Card, Location, Scope};
 use ratio_eval::host::{Host, ModelCard, ToolClass};
 use ratio_eval::scripted::{Behaviour, ScriptedHost};
-use ratio_eval::tape::{RecordOptions, ReplayOptions, Tape, TapeHost};
+use ratio_eval::tape::{
+    RecordMode, RecordOptions, ReplayOptions, Resolver, ResumeOptions, Tape, TapeError, TapeHost,
+    TapeSink,
+};
 use ratio_eval::{CancelToken, Finished, Labels, Limits, Outcome, Prepared, Value};
 
 fn local_model(h: &ScriptedHost) {
@@ -1094,6 +1097,7 @@ fn jittery(h: &ScriptedHost) {
 fn cancelled_producers_and_waiters_replay_under_any_order() {
     let p = support::prepared(CANCELLED_PRODUCERS);
     let mut promoted_or_left = 0;
+    let mut resumed_waiter = false;
     for jitter in 1..=40u64 {
         let (f, text, rec) = record(&p, "main", jittery, jitter * 7919);
         assert!(
@@ -1103,6 +1107,17 @@ fn cancelled_producers_and_waiters_replay_under_any_order() {
         );
         promoted_or_left +=
             usize::from(text.contains("cache_promote") || text.contains("cache_leave"));
+        if !resumed_waiter {
+            let lines: Vec<_> = text.lines().collect();
+            let cancellation = lines.windows(2).position(|pair| {
+                pair[0].contains(r#""ev":"cancel""#) && pair[1].contains(r#""ev":"cache_leave""#)
+            });
+            if let Some(index) = cancellation {
+                let prefix = lines[..index + 2].join("\n");
+                assert_waiter_cut_resumes(&p, &prefix);
+                resumed_waiter = true;
+            }
+        }
         for permute in [jitter, jitter + 50] {
             let (tx, rx) = std::sync::mpsc::channel();
             let (p2, text2) = (Arc::clone(&p), text.clone());
@@ -1126,6 +1141,53 @@ fn cancelled_producers_and_waiters_replay_under_any_order() {
     assert!(
         promoted_or_left > 0,
         "some order promotes a waiter or cancels one"
+    );
+    assert!(resumed_waiter, "a recorded waiter cancellation was resumed");
+}
+
+struct CacheResumeSink;
+
+impl TapeSink for CacheResumeSink {
+    fn append(&self, _: &str) -> Result<(), TapeError> {
+        Ok(())
+    }
+}
+
+struct CacheResumeResolver;
+
+impl Resolver for CacheResumeResolver {}
+
+fn assert_waiter_cut_resumes(program: &Arc<Prepared>, prefix: &str) {
+    let inner = host(jittery, 0);
+    inner.load(program);
+    let tape = Arc::new(
+        TapeHost::resume(
+            Arc::clone(&inner) as Arc<dyn Host>,
+            prefix,
+            ResumeOptions {
+                redaction_key: [7; 32],
+                mode: RecordMode::Default,
+                since_start: Duration::ZERO,
+                limit: None,
+                permute: None,
+            },
+            Arc::new(CacheResumeSink),
+            Arc::new(CacheResumeResolver),
+        )
+        .expect("the cut after the waiter leaves is a valid prefix"),
+    );
+    let eval = start(
+        program,
+        "main",
+        Arc::clone(&tape) as Arc<dyn Host>,
+        &inner.session(),
+    )
+    .with_tape(Arc::clone(&tape) as Arc<dyn Tape>);
+    let finished = support::with_timeout(move || ratio_eval::block_on(eval));
+    assert!(
+        tape.live(),
+        "the waiter cancellation prevented the resume switch: {}\n{prefix}",
+        shown(program, &finished)
     );
 }
 

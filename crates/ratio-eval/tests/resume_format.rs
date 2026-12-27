@@ -10,6 +10,8 @@
     reason = "tapes and hosts named briefly"
 )]
 
+#[path = "resume_format/streaming.rs"]
+mod streaming;
 mod support;
 
 use std::sync::Arc;

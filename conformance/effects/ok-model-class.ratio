@@ -1,0 +1,46 @@
+// expect: check-ok
+
+// The effect class `model` (chapter 03, "Effect classes"; R-RT/EFFECT): a `fn` and harnesses
+// declared `effects: model` whose bodies make only model calls, directly, in closures, through
+// helpers with no class and through other harnesses, are accepted. A body of the class needs
+// no frame of its own; a model-only thought adds one (`tools: []`, plan mode, a fresh context).
+
+type Answer = { value: Int }
+
+/// A pure helper: it needs no class.
+fn framed(q: Untrusted<Str>) -> Prompt {
+  prompt { data q as "question" }
+}
+
+/// A helper with no class that only calls a model: within the class where it is used.
+fn restate(q: Untrusted<Str>) -> Untrusted<Str> {
+  model.generate(framed(q))
+}
+
+/// Only `think.*` and `model.*`.
+fn solve(q: Untrusted<Str>) -> Untrusted<Str> effects: model {
+  let principle = think.step_back(q)
+  let s = think.steps::<Answer>(framed(q), ["Read", "Solve"], visible: false)
+  let samples = think.self_consistency(3, || restate(q), key: |a| a)
+  let again = retry(|| model.generate(framed(principle)), attempts: 2)
+  "{s.answer.value} {samples.winner} {again}"
+}
+
+/// A model-only thought: the frame and the class.
+harness thought(q: Untrusted<Str>) -> Untrusted<Str>
+  effects: model
+  with { tools: [], permissions: { mode: plan }, context: fresh }
+{
+  let c = think.critique(solve(q), "Correct and complete.")
+  think.revise(solve(q), c)
+}
+
+/// A harness of the class may call another.
+harness outer(q: Untrusted<Str>) -> Untrusted<Str> effects: model {
+  thought(q)
+}
+
+/// A body with no class is unchanged: it may still make any effect, and use a thought.
+harness caller(q: Untrusted<Str>) -> () {
+  session.stream(outer(q))
+}

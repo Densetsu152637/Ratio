@@ -79,8 +79,8 @@ harness helper(n: Int) -> Int {
 
 /// The IR hash of `PROGRAM` at `IR_VERSION` 2. It must be the same on every platform; it
 /// changes only when the canonical form does (which bumps `IR_VERSION`) or the program does,
-/// the prelude types it uses included (stage 21 made `Error.site`'s names untrusted).
-const SNAPSHOT: &str = "34607e0f17f27a69eb7ba40ce8b90cea7936e2b393fd952b1ceaa31d3dd02270";
+/// the prelude types it uses included (`BudgetKind` gains `agents` for workflow limits).
+const SNAPSHOT: &str = "43082186a439efb2346eba0c088d07abba9ff3c4c4008412e33269d72436ce82";
 
 #[test]
 fn the_hash_is_stable_across_platforms() {
@@ -211,7 +211,7 @@ fn every_expression_has_a_distinct_site() {
             }
             ratio_ir::ItemKind::Harness { func, .. } => walk(&func.body, &mut ids, &mut effects),
             ratio_ir::ItemKind::Const { value, .. } => walk(value, &mut ids, &mut effects),
-            ratio_ir::ItemKind::State { .. } => {}
+            ratio_ir::ItemKind::State { .. } | ratio_ir::ItemKind::Slot { .. } => {}
         }
     }
     let mut sorted = ids.clone();

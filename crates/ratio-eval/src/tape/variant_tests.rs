@@ -9,6 +9,7 @@ use ratio_names::{Loader, MemoryRegistry, PackageId, PackageName, QualifiedName,
 use super::codec::{decode, decode_in, encode, encode_in, holds_variant, unlabelled};
 use super::{RecordOptions, Tape, TapeHost};
 use crate::frame::{FrameCtx, FrameKind, FrameOrigin, Ledgers, Scope, Settings};
+use crate::heap::Heap;
 use crate::host::Host;
 use crate::labels::Labels;
 use crate::machine::EffectRequest;
@@ -158,4 +159,60 @@ fn an_answer_the_recording_cannot_write_is_an_error() {
     tape.answered(&req, &answer).expect("written");
     let text = tape.tape();
     assert!(text.contains(r#"["e","PendingKind","steering"]"#), "{text}");
+}
+
+#[test]
+fn session_turn_images_and_paths_are_never_recorded() {
+    let inner = Arc::new(ScriptedHost::new("turn", Scope::session()));
+    let tape = TapeHost::record(
+        inner as Arc<dyn Host>,
+        RecordOptions::new([7; 32]).expect("a key"),
+    );
+    let frame = root();
+    tape.turn_start([1; 32], &frame);
+    let mut req = EffectRequest {
+        builtin: Arc::from("session.turn"),
+        args: Vec::new(),
+        site: ([0; 32], 1),
+        loc: ratio_ir::Loc::default(),
+        frame,
+        branch: String::new(),
+        occurrence: 0,
+        in_defer: false,
+        model: None,
+        ratio_tools: Vec::new(),
+    };
+    let image = Value::image(
+        &Heap::unmetered(),
+        "image/png",
+        1,
+        1,
+        b"\x89PNG\r\n\x1a\nimage-payload".to_vec(),
+    )
+    .unwrap();
+    let attachment = Value::record(vec![
+        ("image", image),
+        ("path", Value::text("/fixtures/private-image.png")),
+    ])
+    .unwrap();
+    let answer = Ok(Value::record(vec![
+        ("attachments", Value::list(vec![attachment]).unwrap()),
+        ("message", Value::text("look at the attachment")),
+    ])
+    .unwrap());
+
+    let scope = Arc::make_mut(&mut req.frame.scope);
+    scope.sees = scope.sees.with(crate::frame::SeesItem::Attachments);
+    let err = tape.answered(&req, &answer).unwrap_err();
+    assert!(err.contains("image values must be supplied again"), "{err}");
+    assert!(!tape.tape().contains(r#""e":"#));
+
+    let scope = Arc::make_mut(&mut req.frame.scope);
+    scope.sees = scope.sees.without(crate::frame::SeesItem::Attachments);
+    tape.answered(&req, &answer).expect("scrubbed answer");
+    let text = tape.tape();
+    assert!(text.contains(r#""attachments":["l",[]]"#), "{text}");
+    assert!(text.contains("look at the attachment"));
+    assert!(!text.contains("private-image.png"));
+    assert!(!text.contains("image-payload"));
 }

@@ -1,0 +1,51 @@
+// expect: check-error C0070 at 15:48
+// expect: check-error C0070 at 19:46
+// expect: check-error C0070 at 24:75
+// expect: check-error C0070 at 29:71
+// expect: check-error C0070 at 34:69
+// expect: check-error C0070 at 39:104
+// expect: check-error C0070 at 45:87
+// expect: check-error C0070 at 50:10
+
+// The rules of a section policy (chapter 04, "Section policies").
+
+const SHORT: [ContextPart] = [manifest, turn]
+
+// Only an entry assembles a message.
+harness helper() -> Int with { context: main } context { manifest; turn } { 1 }
+
+// Only on the main conversation.
+@task
+pub harness fresh(task: TaskInput) -> Report context { manifest; turn } {
+  { text: task.title, ok: true }
+}
+
+@task
+pub harness no_manifest(task: TaskInput) -> Report with { context: main } context { memories; turn } {
+  { text: task.title, ok: true }
+}
+
+@task
+pub harness no_turn(task: TaskInput) -> Report with { context: main } context { manifest; pins } {
+  { text: task.title, ok: true }
+}
+
+@task
+pub harness twice(task: TaskInput) -> Report with { context: main } context { manifest; pins; pins; turn } {
+  { text: task.title, ok: true }
+}
+
+@task
+pub harness negative(task: TaskInput) -> Report with { context: main } context { manifest; memories <= -1; turn } {
+  { text: task.title, ok: true }
+}
+
+// An order is each of the policy's sections once: it cannot drop one.
+@task
+pub harness dropped(task: TaskInput) -> Report with { context: main } context { order SHORT; manifest; pins; turn } {
+  { text: task.title, ok: true }
+}
+
+fn in_a_block() -> Int {
+  with { sections: { parts: [ContextPart.manifest, ContextPart.turn] } } { 1 }
+}

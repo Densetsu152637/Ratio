@@ -1,0 +1,19 @@
+// expect: value [true, false, true, false, true, false, false, true]
+
+// `think.loop_guard(n, k)` is a function `(delta, so_far) -> Bool` for `model.stream`'s `until`:
+// it holds when the last `n` whitespace-delimited words of `so_far` occur `k` times among the
+// text's windows of `n` consecutive words (the trailing window counts; windows may overlap).
+// Fewer than `n` words never holds. The detector is defined in chapter 06, `think`.
+fn main() -> [Bool] {
+  let g = think.loop_guard(3, 3)
+  [
+    g("", "a b c a b c a b c"),                    // a looping text: three occurrences
+    g("", "a b c a b c d"),                        // not looping: the trailing "b c d" is once
+    think.loop_guard(3, 2)("", "a b c a b c"),     // k at its boundary: exactly k
+    think.loop_guard(3, 4)("", "a b c a b c a b c"), // k one past
+    think.loop_guard(1, 3)("", "x x x"),           // n at its boundary: single words
+    think.loop_guard(4, 1)("", "a b c"),           // fewer words than n
+    think.loop_guard(2, 2)("", "a b  c d e f"),    // no repeat
+    think.loop_guard(2, 2)("", "a\n\tb  a b ")     // any whitespace separates words
+  ]
+}

@@ -1,0 +1,6 @@
+// expect: parse-ok
+
+/// Provides the number of examples to select.
+pub fn example_count() -> Int {
+  3
+}

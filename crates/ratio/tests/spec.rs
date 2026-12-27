@@ -276,6 +276,12 @@ fn builtins_txt_is_generated_from_chapter_06() {
     let checked_in = fs::read_to_string(&path)
         .expect("conformance/builtins.txt")
         .replace("\r\n", "\n");
+    if checked_in != generated
+        && let Some(dir) = std::env::var_os("RATIO_SNAPSHOT_DIR").filter(|dir| !dir.is_empty())
+        && let Err(error) = fs::write(Path::new(&dir).join("builtins.txt"), &generated)
+    {
+        eprintln!("could not save built-in inventory candidate: {error}");
+    }
     assert!(
         checked_in == generated,
         "conformance/builtins.txt differs from chapter 06; regenerate it with \

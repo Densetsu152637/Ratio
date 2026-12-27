@@ -12,7 +12,9 @@ use super::reason::{
     counterexample_job, critique_job, decompose_job, hypothesize_job, plan_job, reflect_job,
     replan_job, rubric_job, steps_job, verify_job,
 };
+use super::refinement::refinement_job;
 use super::request::text_job;
+use super::watched::watched_job;
 use crate::error::RtError;
 use crate::heap::Heap;
 use crate::model::ask::{Ctx, Job};
@@ -26,7 +28,9 @@ pub(crate) fn job_for(c: &Ctx, heap: &Heap) -> Result<Option<Box<dyn Job>>, RtEr
     let job: Box<dyn Job> = match &*c.builtin {
         "model.generate" => generate_job(c)?,
         "model.generate_as" => generate_as_job(c, heap)?,
+        "model.generate_refined" => refinement_job(c)?,
         "model.generate_rated" => rated_job(c, heap, None)?,
+        "model.generate_watched" => watched_job(c, heap)?,
         "model.complete" => complete_job(c)?,
         "model.logprobs" => logprobs_job(c)?,
         "model.generate_n" => generate_n_job(c, heap)?,

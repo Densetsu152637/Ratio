@@ -13,6 +13,10 @@
 //! // expect: check-warning C0031 at 4:7            (a warning)
 //! ```
 //!
+//! `conformance/effects/` holds the effect class `model` (R-RT/EFFECT, chapter 03 "Effect
+//! classes"): one rejected program per excluded built-in, the reach of the rule, and the R-T5
+//! case `T1-thought-output-is-model-derived`.
+//!
 //! `conformance/authored/` (stage 21) holds packages of the same shapes loaded as
 //! `authored:session/app`, so the authored rules apply. A folder there may also hold `std/<name>/`
 //! and `authored/<name>/` folders: packages of the built-in source and of the same authored area
@@ -211,6 +215,7 @@ fn the_type_taint_and_authored_corpora_check_as_expected() {
         ("taint", Source::User),
         ("tools", Source::User),
         ("obligations", Source::User),
+        ("effects", Source::User),
         ("dialect", Source::User),
         ("authored", Source::Authored(Area::Session)),
     ] {

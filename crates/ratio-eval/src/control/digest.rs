@@ -123,7 +123,7 @@ impl Form<'_> {
                 };
                 self.push(&format!("#{n}"))
             }
-            // Functions, handles, prompts and the rest have no digest: not schema-able.
+            // Images (opaque attachments), functions, handles and prompts have no schema digest.
             _ => None,
         }
     }

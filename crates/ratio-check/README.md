@@ -256,8 +256,8 @@ schema-able, a `Secret`, or holding trusted text; a `Prompt` counts as trusted t
 **Open item: prompts drop the static label.** A statically secret value in a prompt section
 (`prompt p(x: Secret<Str>) { data x }`, then `model.generate(p(t))`) checks clean: prompts keep
 labels at run time instead (a stage 5 design point), and the refusal of a labelled prompt sent
-to a hosted model is the host's sink guard, which stages 11a and 12 build. Until then nothing
-refuses it.
+to a hosted model is the host's sink guard, which refuses it at run time unless the request is
+bound to a local model.
 
 What stage 6 must carry at run time: the trust sites (kind, reason, site) to emit `ratio_trust`
 events with the value's digest; secrecy labels on every value, since the checker's static
@@ -362,8 +362,7 @@ come from stage 10's frames block (below). How the attributes were decided:
   would be an option of a one-element tuple); a closure where an optional function is expected
   is shaped by it.
 
-**Scope cut**: `math` to `codec` are completed by stage 9; `tests/signatures.rs` lists them
-as pending and checks everything else against
+`tests/signatures.rs` checks every signature against
 `conformance/builtins.txt` (every built-in present, with chapter 06's parameter names, order
 and defaults). A standard name the table lacks is reported with its own code, `C0034` ("no
 signature yet"), so it is never confused with a name that does not exist (`C0001`).
@@ -462,13 +461,30 @@ refuses nesting beyond 12.
 | `C0045` | `meta.harness::<H>` with a trusted result where the load may be authored or the caller is authored (stage 21) |
 | `C0046` | `system_append` outside a harness's declared configuration that sets `context: main` (written as the variant), or beside `system` there (stage 12 erratum; chapter 04, `context: main`; a proposed erratum adds it to chapter 10's table) |
 | `C0047` | A `..` spread in a configuration record (declared `with`, call override, `with` block) or in a record literal built as a `ToolSet`: its fields would not reach the frame, so it is refused rather than dropped; the interpreter raises `Invalid` for either in IR that skipped the checker (stage 12 erratum; chapter 04, "The configuration record"; a proposed erratum adds it to chapter 10's table) |
+| `C0048` | `e?` where `e` is not a `Result` (on an option: `x ?? d` or `x.ok_or(err)?`; chapter 03, "Errors") |
+| `C0049` | A chain block's bind whose source is not a `Result` or an option, or not of the first bind's kind; a chain block without a final value |
+| `C0050` | A value of a chain block's kind dropped in it, or a `Result` chain's final value that is itself a `Result` |
+| `C0051` | Warning: `x<-y` (a comparison) in a block nested in a `do` block, where it cannot bind |
+| `C0052` | `list.comprehend` named in source (what comprehensions lower to), `model.prioritize_inline` named in source (no built-in: the unmarked include a section's `priority` clause lowers to), or `maybe.unwrap_or` used other than called |
 | `C0053` | Warning: a trust site (`trust`, `as_task`, `declassify`) whose only guards are model-derived conditions, such as a model's confidence (lint `model_guard`; slice R; a proposed erratum adds it to chapter 10's table) |
 | `C0054` | A `Quote` where nothing can check one: in `json.decode`, a package's `state`, an entry's parameters or result, a `cached`, `memo` or `once` value, or spread with `..` (slice G1) |
 | `C0056` | A `Verified` where nothing can check one: spread with `..`, a package's `state`, an entry's parameters or result, or a `cached`, `memo` or `once` value, also through a generic function (slice X) |
 | `C0057` | A `Computed` where nothing can check one: in `json.decode`, a model reply's type, a package's `state`, an entry's parameters or result, a `cached`, `memo` or `once` value, or spread with `..`, also through a generic function (slice F) |
+| `C0058` | A value a model or another agent stated (chapter 03, *Stated values*) as an input of a formal evaluation: an operand of `formal.eval` or `think.formalise`, the haystack of a `Quote` operand, an element of `consts`, the `object` of `formal.eval`, or `via`; a commitment key target (`commitments.propose`'s `target`, `commitments.read`'s `keys`), through `trust` too; an argument for a parameter that reaches one; a function with such a parameter named as a value |
 | `C0059` | A `priority` clause on a section that is never trimmed, or an integer literal priority (or a negated one) outside 1 to 9 (slice S; the number is provisional until it merges) |
-| `C0055` | A `Quote` in the result type of `model.chat_as` or `think.steps`, which have no evidence to check it against (slice G1) |
+| `C0055` | A `Quote` in the result type of `model.chat_as`, or of a `think.steps` that writes `lower: single` or is named as a function value: no evidence to check it against (slice G1) |
+| `C0060` | A `tool` declaration a model cannot be offered (chapter 06, `tools`, *Ratio tools*): not `pub`, an entry (`@turn`, `@task`), a parameter whose type holds trusted text, a `Secret` or a `Quote` or has no JSON form, a result with no JSON form or holding a `Secret`, a name (`ratio__<package>__<tool>`) over 64 bytes, a name another tool of the program has, a tool with an engine tool's name, a `tool` item named anywhere but an element of the list written as a `model.chat`'s or `model.loop`'s `tools`, or the bare name of a tool that a module of the import closure declares and that is not in scope |
+| `C0061` | A malformed obligation or obligation attribute (chapter 07, *Obligations and invariants*): an unknown effect kind, a check that is no `Bool` `fn` or `harness` of the module, pinned arguments that are not positional names, field paths of one or literals, or whose count differs from the check's parameters, `dominates` naming no `@invariant` function, `pub` or attributes on the obligation, an `@invariant` that is not on a `fn` or `harness` or takes arguments, an `@exempt` that names no obligation's check |
+| `C0062` | An effect site of an obligation's kinds that no gate of its check dominates (chapter 07), or a check written inside a `try` body |
+| `C0063` | Warning, in a package with an obligation or an invariant: a gate (a `return`, `raise`, `break` or `continue`, a `tools.refuse`, a watched effect) decided by a constant, by a closure that captures one, or by a model call (lint `obligation_guard`) |
+| `C0064` | A `canary` in a `meta` header that is not a plain, non-empty string (chapter 07); later also a package with an evolvable knob or a slot and no canary |
 | `C0065` | A built-in outside the Lite table in a file with `dialect: lite`, or a `dialect` value that is neither `lite` nor `full` (R-HL/S10A, chapter 02, *Dialects*) |
+| `C0066` | An effect class other than `model` (`effects: x`), or a `fn` or harness declared `effects: model` whose body makes an effect outside the class (chapter 03, *Effect classes*): directly, in a closure it writes, through a function, prompt or harness it uses, by calling a harness value, or by taking a parameter whose type holds a function or a harness |
+| `C0067` | A duplicate tune name, an invalid tune range or default, or an evolvable tune in a protected dependency path |
+| `C0068` | An invalid delegation slot or protocol contract |
+| `C0069` | A `model.loop` whose `max_steps` is `none`, or may be, with neither a `guard` nor a `budget` of `tokens`, `cost`, `wall`, `model_calls` or `tool_calls` on a frame written around it (chapter 06, `model`) |
+| `C0070` | A section policy (`context { … }`, the configuration field `sections`) that is not a `@turn` or `@task` entry's own with `context: main`, leaves out `manifest` or `turn`, names a section twice, caps the memories below 0, or takes an order that is not its own sections (chapter 04, *Section policies*) |
+| `C0071` | The `nudge` of `model.generate_watched` that is not a string literal without interpolation or a `const`, or the built-in named as a value (chapter 05, *The loop watch*) |
 
 ## Tests
 
@@ -479,8 +495,7 @@ refuses nesting beyond 12.
   file, each folder a package whose `main.ratio` imports the others by path. The entry's header
   says `check-ok`, or lists `check-error CODE at LINE:COL [in FILE]` and `check-warning …`
   lines, all of the checker's diagnostics in any order. Every code has a file.
-- `tests/signatures.rs`: the table against `conformance/builtins.txt`, by module, with the
-  modules stage 9 adds listed as pending.
+- `tests/signatures.rs`: the table against `conformance/builtins.txt`, by module.
 - `tests/attributes.rs`: `@pure` exactly where the Needs column says `pure` (or a callback
   combinator's `as f`), `@tool(...)` exactly its `tool:` names (`mcp__*` for the MCP rows),
   every parameter type as chapter 06 writes it but for a listed set of documented differences,

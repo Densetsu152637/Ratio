@@ -292,8 +292,10 @@ fn arguments_that_do_not_fit_are_a_failed_result_and_nothing_runs() {
     }
 }
 
+/// A call to a tool the request did not offer (a Ratio tool the loop's `tools` does not name)
+/// is refused with the reply: it reaches neither the router nor the engine.
 #[test]
-fn a_tool_the_chat_did_not_offer_goes_to_the_engine() {
+fn a_tool_the_chat_did_not_offer_is_refused() {
     let p = support::prepared(SRC);
     let calls = vec![call("c1", "ratio__app__lookup", r#"{"word":"w"}"#)];
     let h = host(
@@ -301,11 +303,12 @@ fn a_tool_the_chat_did_not_offer_goes_to_the_engine() {
         vec![ran(&calls)],
     );
     let got = shown(&p, &run(&p, "engine_only", &h));
-    assert!(got.contains(r#""steps":2"#), "{got}");
+    assert!(
+        got.starts_with("raise ModelFailed") && got.contains("offers only some tools"),
+        "{got}"
+    );
     assert_eq!(h.chats()[0].ratio_tools, []);
-    let d = dispatches(&h);
-    assert_eq!(d.len(), 1);
-    assert!(d[0].1.is_empty(), "nothing routed: {d:?}");
+    assert!(dispatches(&h).is_empty(), "nothing dispatched");
 }
 
 #[test]

@@ -1,6 +1,6 @@
-//! One shared walk over the syntax tree. A node kind the walk does not know (a later slice's)
-//! falls into a wildcard arm and is visited without its children, so new syntax can never make
-//! a pass panic; the node-kind coverage test of stage L's last node makes it handle them.
+//! One shared walk over the syntax tree. An expression or pattern kind without a child handler
+//! still reaches its visitor hook. Prompt section dispatch is exhaustive so new section kinds
+//! require an explicit traversal decision.
 
 use ratio_syntax::ast::{
     Arg, Arm, Block, Catch, CompClauseKind, Condition, Else, Expr, ExprKind, FieldInit, Item,
@@ -32,7 +32,7 @@ pub trait Visit {
     fn pattern(&mut self, _pattern: &Pattern) {}
     /// On a type.
     fn ty(&mut self, _ty: &Type) {}
-    /// On a function, harness, prompt or function-expression parameter.
+    /// On a function, harness, protocol method, prompt or function-expression parameter.
     fn param(&mut self, _param: &Param) {}
     /// On a field of a record literal or configuration.
     fn field_init(&mut self, _field: &FieldInit) {}
@@ -68,7 +68,12 @@ pub fn walk_item<V: Visit + ?Sized>(v: &mut V, item: &Item) {
     match &item.kind {
         // An obligation's arguments are pinned shapes, read at each check site, not
         // expressions of the module's scope (R-HL/R6).
-        ItemKind::Import(_) | ItemKind::Obligation(_) => {}
+        // A slot has only identifier references, with no expression or type children.
+        ItemKind::Import(_) | ItemKind::Obligation(_) | ItemKind::Slot(_) => {}
+        ItemKind::Protocol(p) => {
+            walk_params(v, &p.params, 0);
+            walk_type(v, &p.ret);
+        }
         ItemKind::Type(t) => walk_type(v, &t.ty),
         ItemKind::Enum(e) => {
             for variant in &e.variants {
@@ -440,8 +445,13 @@ fn walk_prompt<V: Visit + ?Sized>(v: &mut V, body: &PromptBody, d: usize) {
     }
 }
 
-fn walk_section<V: Visit + ?Sized>(v: &mut V, s: &Section, d: usize) {
-    match &s.kind {
+fn walk_section<V: Visit + ?Sized>(v: &mut V, section: &Section, d: usize) {
+    let Section {
+        kind,
+        priority,
+        span: _,
+    } = section;
+    match kind {
         SectionKind::System(e)
         | SectionKind::Instruct(e)
         | SectionKind::Task(e)
@@ -481,7 +491,7 @@ fn walk_section<V: Visit + ?Sized>(v: &mut V, s: &Section, d: usize) {
             walk_args(v, args, d);
         }
     }
-    if let Some(p) = &s.priority {
-        walk_expr(v, &p.value, d);
+    if let Some(priority) = priority {
+        walk_expr(v, &priority.value, d);
     }
 }

@@ -1,0 +1,19 @@
+// expect: check-ok
+
+// A `think.steps` whose answer holds a `Quote` lowers as `two_call`, written or not
+// (chapter 05, "Reason free, constrain late").
+
+type Finding = { note: Str, quote: Quote }
+
+fn written(p: Prompt) -> Stepped<Finding> {
+  think.steps::<Finding>(p, ["one"], lower: two_call)
+}
+
+fn omitted(p: Prompt) -> Stepped<Finding> {
+  think.steps::<Finding>(p, ["one"])
+}
+
+// A type without a `Quote` takes either lowering.
+fn either(p: Prompt) -> (Stepped<Int>, Stepped<Int>) {
+  (think.steps::<Int>(p, ["one"], lower: single), think.steps::<Int>(p, ["one"], lower: two_call))
+}

@@ -1,0 +1,16 @@
+// expect: check-error C0066 at 10:3
+// expect: check-error C0066 at 15:3
+
+// The effect class `model` refuses writes of package state (chapter 03, "Effect classes"):
+// a model-only frame's `tools: []` does not stop them.
+
+state: { seen: Int } = { seen: 0 }
+
+fn count(q: Untrusted<Str>) -> Untrusted<Str> effects: model {
+  state.set({ seen: 1 })
+  model.generate(prompt { data q as "question" })
+}
+
+harness bump() -> Int effects: model {
+  state.update(|s| { seen: s.seen + 1 }).seen
+}

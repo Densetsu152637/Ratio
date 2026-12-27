@@ -109,6 +109,13 @@ impl Task for Until {
             Resume::Value(v) => v,
             Resume::Raised(e) => return Err(e),
             Resume::Charged => return Err(bad(cx, "until resumed out of order", Labels::NONE)),
+            Resume::RefinementBegan(_) => {
+                return Err(bad(
+                    cx,
+                    "a refinement begin resumed an unrelated task",
+                    Labels::NONE,
+                ));
+            }
         };
         match self.st {
             0 => {

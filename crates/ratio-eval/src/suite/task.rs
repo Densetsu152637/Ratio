@@ -72,6 +72,17 @@ pub(super) fn run_task(
     };
     let (inner, notes) = run.inner_host(scope, seed, origin)?;
     let tape = run.tape_host(inner)?;
+    // A replay answers from the tape without calling the host under it, so the run's notes
+    // (`eval.score` and the like) are taken above the tape, from the calls the program makes.
+    let (entry_host, notes): Inner = if let RunHost::Replay(_) = host {
+        let recorder = Arc::new(NoteHost::new(Arc::clone(&tape) as Arc<dyn Host>));
+        (
+            Arc::clone(&recorder) as Arc<dyn Host>,
+            Box::new(move || recorder.notes()),
+        )
+    } else {
+        (Arc::clone(&tape) as Arc<dyn Host>, notes)
+    };
     let limits = Limits {
         steps: suite.steps.unwrap_or(Limits::default().steps),
         ..Limits::default()
@@ -84,7 +95,7 @@ pub(super) fn run_task(
         limits,
         CancelToken::new(),
         &session,
-        Arc::clone(&tape) as Arc<dyn Host>,
+        entry_host,
     )
     .map_err(|e| format!("the entry could not start: {e:?}"))?
     .with_tape(Arc::clone(&tape) as Arc<dyn Tape>);

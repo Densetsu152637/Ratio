@@ -1,0 +1,12 @@
+meta { version: "1.0.0", canary: "suite" }
+
+tune(evolvable) STEPS: Int in 4..=60 = 12
+
+@invariant
+fn preserved() -> Int { 7 }
+
+harness worker() -> Int with { budget: { tokens: 80 } } {
+  STEPS
+}
+
+fn work() -> Str { "published" }

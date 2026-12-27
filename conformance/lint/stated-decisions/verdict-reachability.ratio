@@ -1,0 +1,29 @@
+// expect: lint W0101 at 12:3
+// expect: lint W0101 at 18:3
+// expect: lint W0201 at 25:19
+// expect: lint W0201 at 27:17
+// only: W0101 W0201
+
+type Review = { pass: Bool }
+
+fn dead_tail(p: Prompt) -> { ok: Bool } {
+  let reply = model.generate_as::<Review>(p)
+  return { ok: true }
+  { ok: reply.pass }
+}
+
+fn dead_return(p: Prompt) -> { ok: Bool } {
+  let reply = model.generate_as::<Review>(p)
+  return { ok: true }
+  return { ok: reply.pass }
+}
+
+fn loop_choice(p: Prompt) -> { ok: Bool } {
+  let reply = model.generate_as::<Review>(p)
+  loop {
+    if reply.pass {
+      break { ok: true }
+    }
+    break { ok: false }
+  }
+}

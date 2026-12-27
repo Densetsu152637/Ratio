@@ -37,6 +37,123 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
+#[test]
+fn diff_compares_checked_packages_and_labels_untrusted_text() {
+    let dir = scratch("diff-versions");
+    let before = dir.join("app.ratio");
+    let after_dir = dir.join("after");
+    fs::create_dir(&after_dir).unwrap();
+    let after = after_dir.join("app.ratio");
+    let source = r#"
+prompt rules() {
+    instruct "Before."
+}
+"#;
+    fs::write(&before, source).unwrap();
+    fs::write(&after, source.replace("Before.", "After.")).unwrap();
+    let args = ["diff", before.to_str().unwrap(), after.to_str().unwrap()];
+    let output = ratio(&args);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let report = stdout(&output);
+    assert!(report.starts_with(
+        r#"{"groups":[{"kind":"instruction_text","flagged":true,"removed":[{"untrusted":true,"text":"#
+    ));
+    assert!(report.contains("Before."));
+    assert!(report.contains("After."));
+    assert!(report.contains(r#""empty":false,"protected_regions_touched":false"#));
+    fs::write(&after, format!("\n{source}\n")).unwrap();
+    let output = ratio(&args);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(stdout(&output).contains(r#""empty":true"#));
+}
+
+#[test]
+fn diff_reports_effective_values_of_a_pinned_overlay() {
+    let source = r#"
+meta { canary: "suite" }
+tune(evolvable) STYLE: Str in ["brief", "full"] = "brief"
+prompt request() {
+    instruct "Summarize the input."
+    data STYLE as "style"
+}
+"#;
+    let dir = scratch("diff-pinned-overlay");
+    let base = dir.join("app.ratio");
+    let overlay = dir.join("overlay.json");
+    fs::write(&base, source).unwrap();
+
+    let entry = ratio::RelPath::parse("app.ratio").unwrap();
+    let package = ratio::PackageId::new(
+        ratio::Source::User,
+        ratio::names::PackageName::parse("app").unwrap(),
+    );
+    let mut registry = ratio::MemoryRegistry::new();
+    registry.set_entry(&package, entry.clone());
+    registry.add_file(&package, entry, source.as_bytes().to_vec());
+    let std = ratio::StdRegistry::embedded();
+    let name = ratio::QualifiedName::parse("user:app").unwrap();
+    let loaded = ratio::Loader::new(&registry, &std).load(&name);
+    let program = ratio::lower(&loaded, &ratio::check(&loaded)).unwrap();
+    let closure = program
+        .packages
+        .iter()
+        .find(|package| package.name == "user:app")
+        .unwrap()
+        .closure_hash_hex();
+    fs::write(
+        &overlay,
+        format!(
+            r#"{{"package":"user:app","base_closure_hash":"{closure}","values":{{"STYLE":"full"}}}}"#,
+        ),
+    )
+    .unwrap();
+
+    let output = ratio(&[
+        "diff",
+        base.to_str().unwrap(),
+        "--overlay",
+        overlay.to_str().unwrap(),
+    ]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let report = stdout(&output);
+    assert_eq!(report.lines().count(), 1);
+    assert!(report.contains(concat!(
+        r#""kind":"prompts","flagged":false,"removed":[{"untrusted":true,"text":"STYLE = \"brief\""}],"#,
+        r#""added":[{"untrusted":true,"text":"STYLE = \"full\""}]"#,
+    )));
+    assert!(report.contains(concat!(
+        r#""tuning":[{"name":{"untrusted":true,"text":"STYLE"},"#,
+        r#""before":{"untrusted":true,"text":"\"brief\""},"#,
+        r#""after":{"untrusted":true,"text":"\"full\""}}],"uncovered":[],"lite_removed":[],"empty":false,"protected_regions_touched":false"#,
+    )));
+}
+
+#[test]
+fn diff_refuses_invalid_overlay_without_a_report() {
+    let dir = scratch("diff-overlay");
+    let base = dir.join("app.ratio");
+    let overlay = dir.join("overlay.json");
+    fs::write(&base, "fn f() -> Int { 1 }").unwrap();
+    fs::write(
+        &overlay,
+        r#"{"package":"user:app","base_closure_hash":"stale","values":{}}"#,
+    )
+    .unwrap();
+    let output = ratio(&[
+        "diff",
+        base.to_str().unwrap(),
+        "--overlay",
+        overlay.to_str().unwrap(),
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(stdout(&output), "");
+    assert!(
+        stderr(&output).contains("ClosureMismatch"),
+        "{}",
+        stderr(&output)
+    );
+}
+
 /// One diagnostic of `--json` output.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Diag {
@@ -400,27 +517,11 @@ fn a_file_over_the_size_limit_is_refused_without_reading_it() {
 /// code, why)`, numbered by their order in `spec/09-examples.md`. Draft 0.18 fixed the errata
 /// this list held (a shadowed parameter, two untrusted texts in `eval` records) and marked the
 /// two loops whose effects are meant to be the model's decision `@allow(model_guard)`, so the
-/// examples now check clean but for stage 9's built-ins.
+/// examples now check clean.
 const EXAMPLE_FINDINGS: &[(usize, u32, &str, &str)] = &[];
 
-/// Whether a diagnostic of an example comes from a built-in a later stage adds (stage 9's
-/// `math` to `codec`): a missing signature, a missing list method, or a closure whose parameter
-/// type would have come from one.
-fn pending(d: &Diag, list_methods: &BTreeSet<String>) -> bool {
-    const LATER: &[&str] = &[
-        "math", "hash", "diff", "template", "vec", "path", "url", "codec",
-    ];
-    match d.code.as_str() {
-        "C0034" => LATER.iter().any(|m| d.message.contains(&format!("`{m}."))),
-        "C0005" => list_methods
-            .iter()
-            .any(|m| d.message.ends_with(&format!("has no method `{m}`"))),
-        _ => false,
-    }
-}
-
 #[test]
-fn the_examples_of_chapter_09_check_but_for_later_stages_and_listed_errata() {
+fn the_examples_of_chapter_09_check_but_for_listed_errata() {
     let chapter = fs::read_to_string(repo().join("spec/09-examples.md")).unwrap();
     let dir = scratch("examples");
     let mut blocks = Vec::new();
@@ -448,19 +549,6 @@ fn the_examples_of_chapter_09_check_but_for_later_stages_and_listed_errata() {
     }
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let run = ratio(&args);
-    // The `list` built-ins whose signatures stage 8 adds (methods on lists resolve to them).
-    let signed: BTreeSet<String> = ratio::checker::builtin_rules()
-        .into_iter()
-        .map(|b| b.name)
-        .collect();
-    let list_methods: BTreeSet<String> =
-        fs::read_to_string(repo().join("conformance/builtins.txt"))
-            .unwrap()
-            .lines()
-            .filter_map(|l| l.split('\t').next())
-            .filter(|n| n.starts_with("list.") && !signed.contains(*n))
-            .map(|n| n.trim_start_matches("list.").to_owned())
-            .collect();
     let all = diags(&run);
     let number = |d: &Diag| -> usize {
         let name = Path::new(&d.file)
@@ -470,22 +558,10 @@ fn the_examples_of_chapter_09_check_but_for_later_stages_and_listed_errata() {
             .into_owned();
         name.trim_start_matches("example-").parse().unwrap()
     };
-    let waiting: BTreeSet<usize> = all
-        .iter()
-        .filter(|d| pending(d, &list_methods))
-        .map(number)
-        .collect();
     let mut unexplained = Vec::new();
     let mut listed: BTreeSet<(usize, u32, &str)> = BTreeSet::new();
     for d in &all {
         let example = number(d);
-        if pending(d, &list_methods) {
-            continue;
-        }
-        // A closure whose parameter type a pending built-in would have given.
-        if d.code == "C0014" && waiting.contains(&example) {
-            continue;
-        }
         match EXAMPLE_FINDINGS
             .iter()
             .find(|(e, line, code, _)| *e == example && *line == d.line && *code == d.code)
@@ -1082,7 +1158,7 @@ fn read_expected(path: &str) -> String {
 }
 
 #[test]
-fn scored_suites_give_their_expected_reports() {
+fn a_self_scored_suite_gives_its_expected_report() {
     // `--host scripted` is the default, spelled out.
     let own = format!("{SUITES}/own-scores/evals");
     let report = eval_json(&["--host", "scripted", &format!("{own}/suite.json")]);
@@ -1093,6 +1169,10 @@ fn scored_suites_give_their_expected_reports() {
     assert!(report.contains("\"reply\":\"[secret: ") && !report.contains("hush"));
     let human = ratio(&["eval", "--no-wall", &format!("{own}/suite.json")]);
     assert!(stdout(&human).contains("the run's own `eval.score`s, not an independent scorer"));
+}
+
+#[test]
+fn a_judged_suite_reports_scoring_spend_separately() {
     // A scorer that calls `model.judge`: its spend is reported apart from the runs'.
     let judged = format!("{SUITES}/judged/evals");
     let harness = format!("{SUITES}/harness");
@@ -1102,14 +1182,24 @@ fn scored_suites_give_their_expected_reports() {
         report.contains("\"cost\":0,\"model_calls\":1")
             && report.contains("\"scoring\":{\"model_calls\":1,\"tokens\":40,\"cost\":400}")
     );
+}
+
+#[test]
+fn a_labelled_reply_never_reaches_the_scorer() {
     // A labelled reply never reaches the scorer, and the report never holds the secret.
     let secret = format!("{SUITES}/secret");
+    let harness = format!("{SUITES}/harness");
     let report = eval_json(&["--harness", &harness, &format!("{secret}/suite.json")]);
     assert_eq!(report, read_expected(&format!("{secret}/expected.json")));
     assert!(report.contains("Denied { by: sees }") && !report.contains("hunter2"));
+}
+
+#[test]
+fn a_scorer_receives_the_error_kind_and_payload() {
     // A scorer is given the kind a raised run failed with, payload included: the judge's usage
     // differs by what the scorer saw (`Denied { by: rule }`, another kind, no error).
     let kinds = format!("{SUITES}/error-kinds/evals");
+    let harness = format!("{SUITES}/harness");
     let report = eval_json(&["--harness", &harness, &format!("{kinds}/suite.json")]);
     assert_eq!(report, read_expected(&format!("{kinds}/expected.json")));
     for tokens in ["112", "223", "334"] {
@@ -1120,26 +1210,39 @@ fn scored_suites_give_their_expected_reports() {
             "{tokens}: {report}"
         );
     }
+}
+
+fn assert_bad_scorer_report(name: &str, what: &str) {
     // A score outside 0..1, or NaN, makes the run an error.
-    for (name, what) in [
-        ("high", "the scorer gave 1.5, outside 0..1"),
-        ("low", "the scorer gave -0.25, outside 0..1"),
-        ("nan", "the scorer gave NaN, outside 0..1"),
-    ] {
-        let report = eval_json(&[
-            "--harness",
-            &harness,
-            &format!("{SUITES}/bad-scorer/{name}.json"),
-        ]);
-        assert_eq!(
-            report,
-            read_expected(&format!("{SUITES}/bad-scorer/{name}.expected.json"))
-        );
-        assert!(
-            report.contains(what) && report.contains("\"score\":null"),
-            "{name}"
-        );
-    }
+    let harness = format!("{SUITES}/harness");
+    let report = eval_json(&[
+        "--harness",
+        &harness,
+        &format!("{SUITES}/bad-scorer/{name}.json"),
+    ]);
+    assert_eq!(
+        report,
+        read_expected(&format!("{SUITES}/bad-scorer/{name}.expected.json"))
+    );
+    assert!(
+        report.contains(what) && report.contains("\"score\":null"),
+        "{name}"
+    );
+}
+
+#[test]
+fn a_scorer_cannot_return_a_score_above_one() {
+    assert_bad_scorer_report("high", "the scorer gave 1.5, outside 0..1");
+}
+
+#[test]
+fn a_scorer_cannot_return_a_score_below_zero() {
+    assert_bad_scorer_report("low", "the scorer gave -0.25, outside 0..1");
+}
+
+#[test]
+fn a_scorer_cannot_return_nan() {
+    assert_bad_scorer_report("nan", "the scorer gave NaN, outside 0..1");
 }
 
 #[test]

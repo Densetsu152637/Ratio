@@ -1,0 +1,24 @@
+// expect: lint W0201 at 12:18
+// expect: lint W0201 at 14:9
+// expect: lint W0201 at 20:11
+// expect: lint W0201 at 22:11
+// only: W0201
+
+type Review = { pass: Bool }
+
+fn loop_verdict(p: Prompt) -> { ok: Bool } {
+  let reply = model.generate_as::<Review>(p)
+  while reply.pass {
+    return { ok: true }
+  }
+  { ok: false }
+}
+
+fn outcome_verdict(p: Prompt) -> { ok: Bool } {
+  try {
+    let _ = model.generate_as::<Review>(p)
+    { ok: true }
+  } catch _error {
+    { ok: false }
+  }
+}

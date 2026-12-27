@@ -150,6 +150,15 @@ fn lowering_is_unchanged_on_every_conformance_program() {
     let want = fs::read_to_string(&snapshot)
         .unwrap_or_default()
         .replace("\r\n", "\n");
+    if want != text
+        && let Some(dir) = std::env::var_os("RATIO_SNAPSHOT_DIR").filter(|dir| !dir.is_empty())
+    {
+        let candidate = Path::new(&dir).join("lowering_snapshot.txt");
+        if let Err(err) = fs::write(candidate, &text) {
+            eprintln!("could not save lowering snapshot candidate: {err}");
+        }
+        panic!("the lowering snapshot differs from the checked-in baseline");
+    }
     assert!(
         want == text,
         "the lowering output changed (see the diff of the snapshot)"

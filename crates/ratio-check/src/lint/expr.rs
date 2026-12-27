@@ -8,7 +8,7 @@ use crate::check::Checker;
 use crate::stated::{Dep, Flow, STATED_EFFECTS};
 use crate::tables::{Key, Res};
 
-use super::{St, block_diverges, diverges, span_key};
+use super::{Guard, St, block_diverges, diverges, span_key};
 
 impl Checker<'_> {
     /// The derived and stated flow of one expression, by kind: the larger forms are walked by
@@ -21,13 +21,13 @@ impl Checker<'_> {
             ExprKind::Comprehension { element, clauses } => {
                 self.lint_comprehension(st, element, clauses)
             }
-            ExprKind::Propagate(x) => self.ex_propagate(st, x),
+            ExprKind::Propagate(x) => self.ex_propagate(st, x, e.span),
             ExprKind::Implicit { hole, body } => self.ex_implicit(st, e, *hole, body),
             ExprKind::Placeholder | ExprKind::Name(_) => self.name_flow(st, e, true),
             ExprKind::Paren(x) => self.ex(st, x),
             ExprKind::Raise(x) => self.ex_raise(st, x),
-            ExprKind::Return(x) => self.ex_return(st, x.as_deref()),
-            ExprKind::Break(x) => self.ex_break(st, x.as_deref()),
+            ExprKind::Return(x) => self.ex_return(st, e.span, x.as_deref()),
+            ExprKind::Break(x) => self.ex_break(st, e.span, x.as_deref()),
             // Every part is walked (for its effects), so no short circuit.
             ExprKind::Tuple(xs) => self.siblings(st, xs.iter()),
             ExprKind::Par(xs) | ExprKind::Race(xs) => self.ex_all(st, xs.iter()),
@@ -66,7 +66,7 @@ impl Checker<'_> {
             } => self.ex_for(st, pattern, iter, body),
             ExprKind::While { cond, body } => self.ex_while(st, cond, body),
             ExprKind::Repeat { count, body } => self.ex_repeat(st, count, body),
-            ExprKind::Try { body, catch } => self.ex_try(st, body, catch),
+            ExprKind::Try { body, catch } => self.ex_try(st, e.span, body, catch),
             ExprKind::WithTimeout {
                 duration,
                 body,
@@ -117,12 +117,13 @@ impl Checker<'_> {
     }
 
     /// `return x`: the value counts into the function's returned flow, under the guards.
-    fn ex_return(&self, st: &mut St<'_>, x: Option<&Expr>) -> Flow {
+    fn ex_return(&self, st: &mut St<'_>, span: Span, x: Option<&Expr>) -> Flow {
         let d = match x {
             Some(x) => self.ex(st, x),
             None => Flow::CLEAN,
         };
         let by = st.sguard();
+        st.record_selection(span, by);
         if let Some(top) = st.returned.last_mut() {
             top.d |= d.d;
             top.s |= d.s | by;
@@ -131,12 +132,13 @@ impl Checker<'_> {
         d
     }
     /// `break x`: the value counts into the loop's break flow, under the guards.
-    fn ex_break(&self, st: &mut St<'_>, x: Option<&Expr>) -> Flow {
+    fn ex_break(&self, st: &mut St<'_>, span: Span, x: Option<&Expr>) -> Flow {
         let d = match x {
             Some(x) => self.ex(st, x),
             None => Flow::CLEAN,
         };
         let by = st.sguard();
+        st.record_selection(span, by);
         if let Some(top) = st.breaks.last_mut() {
             *top |= Flow {
                 d: false,
@@ -166,7 +168,7 @@ impl Checker<'_> {
             }
             BinaryOp::And | BinaryOp::Or | BinaryOp::Coalesce => {
                 let (gd, gm, gf) = self.cond(st, lhs);
-                let r = Self::guarded(st, (gd, gm), |st| {
+                let r = Self::guarded(st, Guard::when((gd, gm), lhs.span), |st| {
                     Self::sguarded(st, gf.choice(), |st| self.ex(st, rhs))
                 });
                 Flow {
@@ -190,7 +192,7 @@ impl Checker<'_> {
             _ => return Flow::ALL,
         };
         let (gd, gm, gf) = self.cond(st, x);
-        let r = Self::guarded(st, (gd, gm), |st| {
+        let r = Self::guarded(st, Guard::when((gd, gm), x.span), |st| {
             Self::sguarded(st, gf.choice(), |st| self.ex(st, d))
         });
         Flow {
@@ -208,10 +210,10 @@ impl Checker<'_> {
         then: &ast::Block,
         else_: Option<&Else>,
     ) -> Flow {
-        let (gd, gm, by) = match cond {
+        let (guard, by) = match cond {
             Condition::Expr(c) => {
                 let (gd, gm, gf) = self.cond(st, c);
-                (gd, gm, gf.choice())
+                (Guard::when((gd, gm), c.span), gf.choice())
             }
             Condition::Let { pattern, value } => {
                 let f = self.ex(st, value);
@@ -222,7 +224,7 @@ impl Checker<'_> {
                     by
                 };
                 Self::bind(st, pattern.span, f.chosen(bind));
-                (f.d, f.d, by)
+                (Guard::when((f.d, f.d), value.span), by)
             }
         };
         // A branch that returns or raises gives no value: the other is no choice.
@@ -232,7 +234,7 @@ impl Checker<'_> {
             Some(Else::If(x)) => (block_diverges(then), diverges(x)),
             None => (false, false),
         };
-        let inner = Self::guarded(st, (gd, gm), |st| {
+        let inner = Self::guarded(st, guard, |st| {
             Self::sguarded(st, by, |st| {
                 let a = gives(self.lint_block(st, then), then_div);
                 let b = match else_ {
@@ -249,26 +251,26 @@ impl Checker<'_> {
             inner.chosen(by)
         };
         Flow {
-            d: inner.d || gd,
+            d: inner.d || guard.derived,
             ..chosen
         }
     }
     /// `while` and `while let`: the condition guards the body.
     fn ex_while(&self, st: &mut St<'_>, cond: &Condition, body: &ast::Block) -> Flow {
-        let (gd, gm, by) = match cond {
+        let (guard, by) = match cond {
             Condition::Expr(c) => {
                 let (gd, gm, gf) = self.cond(st, c);
-                (gd, gm, gf.choice())
+                (Guard::when((gd, gm), c.span), gf.choice())
             }
             Condition::Let { pattern, value } => {
                 let f = self.ex(st, value);
                 let by = self.choice_of(st, value, f);
                 Self::bind(st, pattern.span, f.chosen(by));
-                (f.d, f.d, by)
+                (Guard::when((f.d, f.d), value.span), by)
             }
         };
         st.breaks.push(Flow::CLEAN);
-        Self::guarded(st, (gd, gm), |st| {
+        Self::guarded(st, guard, |st| {
             Self::sguarded(st, by, |st| self.lint_block(st, body))
         });
         st.breaks.pop();
@@ -276,7 +278,7 @@ impl Checker<'_> {
     }
     /// `try` and its `catch`: whether the body raised is the choice between the body's value and
     /// the catch's.
-    fn ex_try(&self, st: &mut St<'_>, body: &ast::Block, catch: &Catch) -> Flow {
+    fn ex_try(&self, st: &mut St<'_>, span: Span, body: &ast::Block, catch: &Catch) -> Flow {
         st.raised.push(Dep::NONE);
         st.acc.push(Effects::NONE);
         let d = self.lint_block(st, body);
@@ -299,12 +301,18 @@ impl Checker<'_> {
         // A caught error comes from an effect: what it says is derived, and stated.
         let (c, catch_gives) = match catch {
             Catch::Arms(arms) => (
-                self.arms(st, Flow::stated(true), (by, by), arms),
+                self.arms(st, (Flow::stated(true), None), (by, by), arms),
                 arms.iter().any(|a| !diverges(&a.body)),
             ),
             Catch::Bind { name, body } => {
                 Self::bind(st, name.span, Flow::stated(true));
-                let b = Self::guarded(st, (true, true), |st| {
+                let guard = Guard {
+                    derived: true,
+                    model_only: true,
+                    subject: None,
+                    condition: None,
+                };
+                let b = Self::guarded(st, guard, |st| {
                     Self::sguarded(st, by, |st| self.lint_block(st, body))
                 });
                 if block_diverges(body) {
@@ -323,6 +331,7 @@ impl Checker<'_> {
         } else {
             Dep::NONE
         };
+        st.record_selection(span, choice);
         Flow {
             d: d.d || c.d,
             s: d.s | c.s | choice,
@@ -343,9 +352,9 @@ impl Checker<'_> {
             Self::bind(st, p.pattern.span, Flow { d: true, ..f });
         }
         self.closure_body(st, e, |this, st| {
-            let outer = std::mem::take(&mut st.propagated);
+            let local = st.begin_propagation();
             let gives = this.ex(st, body);
-            st.propagated = outer;
+            st.discard_propagation(local);
             gives
         });
         Flow::CLEAN
@@ -363,10 +372,10 @@ impl Checker<'_> {
     }
 
     /// `x?`: a derived error may leave the function, which is a choice on what it was given.
-    fn ex_propagate(&self, st: &mut St<'_>, x: &Expr) -> Flow {
+    fn ex_propagate(&self, st: &mut St<'_>, x: &Expr, span: Span) -> Flow {
         let d = self.ex(st, x);
         if d.d {
-            st.propagated = true;
+            st.note_propagation(span);
         }
         let by = d.choice() | st.sguard();
         if let Some(top) = st.raised.last_mut() {
@@ -380,9 +389,9 @@ impl Checker<'_> {
         let p = Self::cb_param(st, e, 0);
         Self::bind(st, hole, Flow { d: true, ..p });
         self.closure_body(st, e, |this, st| {
-            let outer = std::mem::take(&mut st.propagated);
+            let local = st.begin_propagation();
             let gives = this.ex(st, body);
-            st.propagated = outer;
+            st.discard_propagation(local);
             gives
         });
         Flow::CLEAN
@@ -423,7 +432,7 @@ impl Checker<'_> {
         } else {
             choice
         };
-        self.arms(st, s, (choice, bind), arms)
+        self.arms(st, (s, Some(scrutinee.span)), (choice, bind), arms)
     }
 
     /// `for`: the pattern takes the iterated flow, and the body is guarded by it.
@@ -464,6 +473,7 @@ impl Checker<'_> {
         params: &[ast::Param],
         body: &ast::Block,
     ) -> Flow {
+        let propagation = st.begin_propagation();
         for p in params {
             if let Some(d) = &p.default {
                 self.ex(st, d);
@@ -476,6 +486,7 @@ impl Checker<'_> {
             }
         }
         self.closure_body(st, e, |this, st| this.lint_block(st, body));
+        st.discard_propagation(propagation);
         Flow::CLEAN
     }
 
@@ -504,6 +515,10 @@ impl Checker<'_> {
         e: &Expr,
         walk: impl FnOnce(&Self, &mut St<'_>) -> Flow,
     ) {
+        if st.collect {
+            let choice = st.sguard();
+            st.gate_definition_choices.insert(span_key(e), choice);
+        }
         st.acc.push(Effects::NONE);
         st.returned.push(Flow::CLEAN);
         st.raised.push(Dep::NONE);

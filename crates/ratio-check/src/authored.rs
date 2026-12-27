@@ -28,7 +28,7 @@ use ratio_syntax::ast::{self, ItemKind};
 use crate::analysis::Results;
 use crate::check::Checker;
 use crate::diag::Code;
-use crate::tables::Origin;
+use crate::tables::{Key, Origin, Res};
 use crate::types::Ty;
 
 /// Whether `name`, the literal name of a `meta.harness` call, may load an authored package:
@@ -180,7 +180,9 @@ impl Checker<'_> {
                 ast::FieldInit::Field { name, value } if name.name == "context" => (
                     value.span,
                     match &value.kind {
-                        ast::ExprKind::Name(n) => matches!(n.name.as_str(), "fresh" | "fork"),
+                        ast::ExprKind::Name(_) => {
+                            self.resolves_to_context(m, value.span, &["fresh", "fork"])
+                        }
                         ast::ExprKind::Lit(ast::Lit::None) => true,
                         _ => false,
                     },
@@ -201,6 +203,21 @@ impl Checker<'_> {
                 );
             }
         }
+    }
+
+    /// Whether the name at `span` in module `m` resolved to one of the `ContextMode` variants
+    /// `names`: the resolution decides, never the spelling, so a constant or local that shares a
+    /// variant's name does not pass.
+    fn resolves_to_context(&mut self, m: ModuleId, span: Span, names: &[&str]) -> bool {
+        let Some(&Res::Variant(e, i)) = self.table_of(m).res.get(&Key::from(span)) else {
+            return false;
+        };
+        let want = self.known_type("ContextMode");
+        let want = self.types.resolve(want);
+        self.types.as_enum(want) == Some(e)
+            && names
+                .iter()
+                .any(|n| self.types.enum_def(e).variant(n) == Some(i))
     }
 
     /// `C0043` and `C0044` on the harnesses of authored module `m`.
@@ -249,7 +266,17 @@ impl Checker<'_> {
                 continue;
             };
             for (p, t) in decl.params.iter().zip(params.iter()) {
-                if self.types.holds_trusted_text(*t) {
+                if self.types.holds_locked(*t) {
+                    self.report(
+                        Origin::Module(m),
+                        Code::NotRunnableByModels,
+                        p.span,
+                        format!(
+                            "`{}` is not runnable by models: its parameter `{}` holds a `Locked`, which only commitment-checked refinement returns",
+                            decl.name.name, p.name.name
+                        ),
+                    );
+                } else if self.types.holds_trusted_text(*t) {
                     let shown = self.types.display(*t);
                     self.report(
                         Origin::Module(m),

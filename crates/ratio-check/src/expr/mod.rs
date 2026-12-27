@@ -40,6 +40,19 @@ impl Checker<'_> {
         got
     }
 
+    /// [`crate::types::Types::join`] of `x` and `y` at `span`. A join that takes a harness value to a
+    /// function type (`harness <: fn`) is a flow of the harness into a plain function value, so
+    /// it is noted like `mismatch_at` notes one (`C0062`).
+    pub(crate) fn join_at(&mut self, b: &Body, span: Span, x: TypeId, y: TypeId) -> Option<TypeId> {
+        let erased_before = std::mem::take(&mut self.types.erased_harness);
+        let joined = self.types.join(&mut self.memo, x, y);
+        let erased = std::mem::replace(&mut self.types.erased_harness, erased_before);
+        if joined.is_some() && erased {
+            self.harness_erased(b, span);
+        }
+        joined
+    }
+
     /// Reports `got` where `want` was expected, unless `got` is a subtype of it.
     pub(crate) fn mismatch(&mut self, b: &Body, span: Span, got: TypeId, want: TypeId) -> bool {
         self.mismatch_at(b, span, got, want, None)
@@ -57,7 +70,13 @@ impl Checker<'_> {
         want: TypeId,
         position: Option<&str>,
     ) -> bool {
-        if self.types.subtype(&mut self.memo, got, want) {
+        let erased_before = std::mem::take(&mut self.types.erased_harness);
+        let fits = self.types.subtype(&mut self.memo, got, want);
+        let erased = std::mem::replace(&mut self.types.erased_harness, erased_before);
+        if fits {
+            if erased {
+                self.harness_erased(b, span);
+            }
             return true;
         }
         let want = self.types.resolve(want);
@@ -189,7 +208,11 @@ impl Checker<'_> {
         let got = self.record_lit(b, config, Some(want), Code::RecordFields);
         self.mismatch(b, config.span, got, want);
         self.config_rules(b, config, false);
-        self.block(b, body, expected)
+        let outer = b.capped;
+        b.capped |= crate::body::caps_a_loop(config);
+        let ty = self.block(b, body, expected);
+        b.capped = outer;
+        ty
     }
 
     /// `continue`: refused outside a loop, and where a sugar's body has become a closure.

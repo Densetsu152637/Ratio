@@ -138,14 +138,18 @@ pub harness turn(turn: Turn) -> Reply
 }
 
 /// A subagent: one call per turn of its task (the brief, then any follow-up).
-@task
+/// `ok` says that the loop ended before its step cap; it is no verdict on the work, so the model's
+/// replies may decide it.
+@task @allow(model_stated_gate)
 pub harness task(task: TaskInput) -> Report
   with { context: main }
 {
   let conv = context.main()
   context.append_task(conv, task)
   let r = run(conv, session.info().max_steps)
-  { text: r.text, ok: not (r.stopped is max_steps) }
+  // The dispatcher resumes an unfinished task; its conversation is kept.
+  let unfinished = r.stopped is max_steps
+  { text: r.text, ok: not unfinished, unfinished: unfinished }
 }
 
 type LoopEnd = { text: Untrusted<Str>, stopped: LoopStop }

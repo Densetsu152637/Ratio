@@ -11,11 +11,44 @@
 //! Model-written text never appears in an error's own words: the parameter names are the
 //! harness's, and each violation names a JSON pointer, whose segments are shortened and
 //! escaped (`json.decode`'s rules), and which a host still shows as untrusted.
+//!
+//! A host can already supply a `Turn` containing opaque image values. Argument admission
+//! controls when the entry receives those attachments.
+
+use std::sync::Arc;
 
 use crate::heap::Heap;
 use crate::labels::Labels;
-use crate::prepare::{Entry, Prepared};
+use crate::prepare::{Entry, PItemKind, Prepared};
 use crate::value::{Fault, Json, Repr, Value};
+
+/// Whether this prepared function is an actual `@turn` entry.
+pub(crate) fn is_turn_entry(p: &Prepared, func: u32) -> bool {
+    p.signatures.iter().any(|(&item, sig)| {
+        sig.entry.as_deref() == Some("turn")
+            && matches!(p.items.get(item as usize).map(|it| &it.kind),
+                Some(PItemKind::Func(candidate)) if *candidate == func)
+    })
+}
+
+/// A copy of the host's turn with an empty attachments list, if it needs changing.
+/// Preserve the original labels and other fields without inspecting attachment contents.
+pub(crate) fn hidden_turn_attachments(heap: &Heap, turn: &Value) -> Result<Option<Value>, Fault> {
+    let Repr::Record(record) = &turn.repr else {
+        return Ok(None);
+    };
+    let Some(index) = record.layout.index("attachments") else {
+        return Ok(None);
+    };
+    let old = &record.items[index];
+    if matches!(&old.repr, Repr::List(items) if items.is_empty()) && old.quick().is_empty() {
+        return Ok(None);
+    }
+    let mut items = record.items.to_vec();
+    items[index] = Value::list(Vec::new())?;
+    Value::new_record(heap, Arc::clone(&record.layout), items)
+        .map(|hidden| Some(hidden.with_labels(turn.labels())))
+}
 
 /// Why a model's arguments were refused.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -26,8 +59,8 @@ pub enum ArgumentsError {
     /// public harnesses that are not entries.
     NotReachable,
     /// A parameter's type holds trusted text, or has no JSON form a model could write (an
-    /// `Image`, a prompt, a handle, a function, a range, a secret): the harness is not
-    /// runnable by models.
+    /// `Image`, a prompt, a handle, a function, a range, a secret, or a prelude `Locked`): the
+    /// harness is not runnable by models.
     NotOfferable { param: String },
     /// The text is not one JSON object (or is over a limit while reading it).
     NotAnObject(String),
@@ -119,7 +152,7 @@ pub fn offerable(p: &Prepared, entry: Entry) -> Result<(), ArgumentsError> {
 /// Whether a model's JSON can give a value of type `ty` (with `env` binding an enum's type
 /// parameters): scalars, text, `Json`, options, lists, maps, tuples, records and enums of such
 /// types; never an `Image`, a prompt, a handle, a task, a function or harness, a range, a tool
-/// name or set, a secret, an unbound type parameter or anything unknown.
+/// name or set, a secret, a prelude `Locked`, an unbound type parameter or anything unknown.
 fn decodable(
     p: &Prepared,
     ty: u32,
@@ -158,6 +191,11 @@ fn decodable(
         Some(Type::Tuple(ts)) => ts.iter().all(|t| decodable(p, *t, env, seen, d)),
         Some(Type::Record(fields)) => fields.iter().all(|f| decodable(p, f.ty, env, seen, d)),
         Some(Type::Enum(e, args)) => {
+            if p.rt.prelude_enums.get("Locked") == Some(e) {
+                return false;
+            }
+            // Distinguish instantiations reached through another enum's type parameters.
+            let args: Vec<_> = args.iter().map(|a| resolve_in(p, *a, env)).collect();
             let key = (*e, args.clone());
             if seen.contains(&key) {
                 return true;
@@ -168,12 +206,7 @@ fn decodable(
             };
             // The arguments are the caller's types; the payloads are written in the enum's
             // own parameters.
-            let bound: Vec<(String, u32)> = en
-                .params
-                .iter()
-                .cloned()
-                .zip(args.iter().map(|a| resolve_in(p, *a, env)))
-                .collect();
+            let bound: Vec<(String, u32)> = en.params.iter().cloned().zip(args).collect();
             en.variants
                 .iter()
                 .filter_map(|v| v.payload_ty)

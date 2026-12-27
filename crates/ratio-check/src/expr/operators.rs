@@ -105,6 +105,14 @@ impl Checker<'_> {
         TypeId::BOOL
     }
 
+    /// Tests compatibility for a comparison while preserving the harness flow flag.
+    fn can_compare(&mut self, left: TypeId, right: TypeId) -> bool {
+        let erased_before = std::mem::take(&mut self.types.erased_harness);
+        let joined = self.types.join(&mut self.memo, left, right);
+        self.types.erased_harness = erased_before;
+        joined.is_some()
+    }
+
     /// `l in r`: membership of a list, map, range or text.
     fn membership_expr(&mut self, b: &mut Body, lhs: &Expr, rhs: &Expr) -> TypeId {
         let r = self.expr(b, rhs, None);
@@ -119,7 +127,7 @@ impl Checker<'_> {
         };
         if let Some(want) = want {
             let l = self.expr(b, lhs, Some(want));
-            if self.types.join(&mut self.memo, l, want).is_none() {
+            if !self.can_compare(l, want) {
                 self.mismatch(b, lhs.span, l, want);
             }
         } else {
@@ -155,7 +163,7 @@ impl Checker<'_> {
             BinaryOp::Eq | BinaryOp::Ne => {
                 let l = self.expr(b, lhs, None);
                 let r = self.expr(b, rhs, Some(l));
-                if self.types.join(&mut self.memo, l, r).is_none() {
+                if !self.can_compare(l, r) {
                     let (l, r) = (self.types.display(l), self.types.display(r));
                     self.report(
                         b.origin(),
@@ -207,10 +215,10 @@ impl Checker<'_> {
         let result = match op {
             BinaryOp::Add | BinaryOp::Sub if l == r && (number(&tl) || amount(&tl)) => Some(l),
             BinaryOp::Add if self.types.is_text(l) && self.types.is_text(r) => {
-                self.types.join(&mut self.memo, l, r)
+                self.join_at(b, span, l, r)
             }
             BinaryOp::Add if matches!((&tl, &tr), (Ty::List(_), Ty::List(_))) => {
-                self.types.join(&mut self.memo, l, r)
+                self.join_at(b, span, l, r)
             }
             BinaryOp::Mul | BinaryOp::Div if l == r && number(&tl) => Some(l),
             BinaryOp::Mul | BinaryOp::Div if amount(&tl) && tr == Ty::Int => Some(l),

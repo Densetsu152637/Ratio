@@ -204,6 +204,23 @@ fn a_call_graph_past_its_budget_fails_closed_only_where_formal_evaluation_is_mad
 }
 
 #[test]
+fn a_named_prompt_past_the_budget_has_stated_sections() {
+    // A named prompt's section over a model's reply grounds a stated quote, within the budget
+    // and past it: giving up must not drop the prompt's sections (past it, the argument also
+    // reaches an input, as every parameter does).
+    let source = "type Note = { text: Str }\ntype Figures = { a: Quote, b: Quote }\nprompt copy_from(doc: Untrusted<Str>) {\n  instruct \"Copy the two figures.\"\n  data doc as \"doc\"\n}\nfn over_reply(p: Prompt) -> Computed<Float> {\n  let r = model.generate_as::<Note>(p)\n  let f = model.generate_as::<Figures>(copy_from(r.text), { quote: { ground: [\"doc\"] } })\n  formal.eval::<Float>(expr, \"a\", { a: f.a })\n}\n";
+    let loaded = load(source);
+    assert_eq!(
+        found(&ratio_check::check(&loaded)),
+        vec![(10, Code::StatedInput)]
+    );
+    assert_eq!(
+        found(&ratio_check::testing::check_with_stated_budget(&loaded, 1)),
+        vec![(9, Code::StatedInput), (10, Code::StatedInput)]
+    );
+}
+
+#[test]
 fn a_harness_of_another_package_returns_a_stated_computed() {
     // A harness's `Computed` composes inside its package (`ok-stated-evidence`); from another
     // package its body is not the caller's to see, so its result stays stated.

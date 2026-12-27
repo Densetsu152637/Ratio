@@ -15,6 +15,10 @@
 //! solved on its own, so the work is linear in the types involved. Results between types
 //! without variables are memoised, and every step spends the table's fuel, so no input makes
 //! the relation exponential; out of fuel, the relation fails closed.
+//!
+//! A relation that holds by `harness <: fn` sets [`Types::erased_harness`]: the value is no
+//! longer a harness to the checker, so its later calls are not harness calls, and the checker
+//! records the flow itself as a harness site (an effect the obligation check sees).
 
 use std::collections::HashMap;
 
@@ -34,7 +38,8 @@ fn text_rank(ty: &Ty) -> Option<u8> {
 /// Memoised answers for pairs of types without inference variables.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Memo {
-    sub: HashMap<(TypeId, TypeId), bool>,
+    /// Each answer, with whether it related a harness type to a function type.
+    sub: HashMap<(TypeId, TypeId), (bool, bool)>,
 }
 
 impl Types {
@@ -48,12 +53,17 @@ impl Types {
             return false;
         }
         let plain = !self.has_vars(a) && !self.has_vars(b);
-        if plain && let Some(&known) = memo.sub.get(&(a, b)) {
+        if plain && let Some(&(known, erased)) = memo.sub.get(&(a, b)) {
+            self.erased_harness |= known && erased;
             return known;
         }
+        let before = std::mem::take(&mut self.erased_harness);
         let answer = self.subtype_step(memo, a, b);
+        // Only a relation that holds erases a harness.
+        let erased = answer && self.erased_harness;
+        self.erased_harness = before || erased;
         if plain {
-            memo.sub.insert((a, b), answer);
+            memo.sub.insert((a, b), (answer, erased));
         }
         answer
     }
@@ -101,6 +111,9 @@ impl Types {
             }
             (Ty::Fn(p1, r1) | Ty::Harness(p1, r1), Ty::Fn(p2, r2))
             | (Ty::Harness(p1, r1), Ty::Harness(p2, r2)) => {
+                if matches!((&ta, &tb), (Ty::Harness(..), Ty::Fn(..))) {
+                    self.erased_harness = true;
+                }
                 p1.len() == p2.len()
                     && p1
                         .iter()

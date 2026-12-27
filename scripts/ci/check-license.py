@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Check the licence: LICENSE is the MIT + No AI License, the workspace declares
-LicenseRef-MIT-No-AI, and every crate inherits the workspace's licence. Usage: check-license.py [root]"""
+"""Check the licence: LICENSE is the AGPL + No AI License, the workspace declares
+LicenseRef-AGPL-3.0-No-AI, and every crate inherits the workspace's licence. Usage: check-license.py [root]"""
 
 import sys
 import tomllib
@@ -12,16 +12,16 @@ def main() -> int:
     problems = []
 
     license_text = (root / "LICENSE").read_text(encoding="utf-8")
-    if not license_text.startswith("MIT + No AI License"):
-        problems.append("LICENSE does not start with `MIT + No AI License`")
-    if "Permission is hereby granted, free of charge" not in license_text:
-        problems.append("LICENSE is missing the MIT permission notice")
+    if not license_text.startswith("AGPL + No AI License"):
+        problems.append("LICENSE does not start with `AGPL + No AI License`")
+    if "GNU AFFERO GENERAL PUBLIC LICENSE\n                       Version 3, 19 November 2007" not in license_text:
+        problems.append("LICENSE is missing the AGPL-3.0 text")
     if "No AI Vendors." not in license_text:
         problems.append("LICENSE is missing the No AI Vendors condition")
 
     workspace = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))
-    if workspace.get("workspace", {}).get("package", {}).get("license") != "LicenseRef-MIT-No-AI":
-        problems.append("Cargo.toml: [workspace.package] license is not \"LicenseRef-MIT-No-AI\"")
+    if workspace.get("workspace", {}).get("package", {}).get("license") != "LicenseRef-AGPL-3.0-No-AI":
+        problems.append("Cargo.toml: [workspace.package] license is not \"LicenseRef-AGPL-3.0-No-AI\"")
 
     manifests = sorted((root / "crates").glob("*/Cargo.toml"))
     if not manifests:

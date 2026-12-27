@@ -1,0 +1,9 @@
+// expect: parse-ok
+
+protocol Verifier {
+  harness verify(input: Untrusted<Str>) -> Untrusted<Str>
+}
+
+harness std_verify(input: Untrusted<Str>) -> Untrusted<Str> { input }
+
+slot verify: protocol Verifier = std_verify

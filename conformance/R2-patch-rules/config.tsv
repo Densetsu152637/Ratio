@@ -1,0 +1,12 @@
+# Case<TAB>Base config<TAB>Narrowing config<TAB>Widening config
+tools	tools: ["read_*"]	tools: ["read_file"]	tools: ["*"]
+paths	permissions: { paths: ["/work"] }	permissions: { paths: ["/work/docs"] }	permissions: { paths: ["/workbench"] }
+mode	permissions: { mode: ask }	permissions: { mode: plan }	permissions: { mode: full }
+deny	permissions: { deny: ["write_file"] }	permissions: { deny: ["write_file", "run_command"] }	permissions: { deny: [] }
+ask	permissions: { ask: ["write_file"] }	permissions: { ask: ["write_file", "run_command"] }	permissions: { ask: [] }
+sees	sees: { turn: true, agents: true }	sees: { turn: true, agents: false }	sees: { turn: true, secrets: true }
+location	permissions: { location: local }	permissions: { location: local, mode: plan }	permissions: { location: cloud }
+budget	budget: { tokens: 100 }	budget: { tokens: 80 }	budget: { tokens: 120 }
+limits	limits: { depth: 4 }	limits: { depth: 3 }	limits: { depth: 5 }
+context-A7	context: fresh	context: none	context: fork
+model	permissions: { location: local }, model: Named { id: "old" }	permissions: { location: local }, model: Named { id: "approved" }	permissions: { location: local }, model: Named { id: "unapproved" }

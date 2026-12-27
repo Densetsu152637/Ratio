@@ -5,11 +5,12 @@ use ratio_syntax::ast::{self, Arg, Expr, ExprKind};
 
 use crate::body::{Body, is_closure};
 use crate::builtins::{self, TrustKind};
-use crate::check::{Checker, FnKind, FnSig, item_name};
+use crate::check::{Checker, FnKind, FnSig, ItemSig, item_name};
 use crate::diag::Code;
 use crate::tables::{ArgSource, CallInfo, ItemRef, Key, Origin, Res};
 use crate::types::{Bound, ParamId, Ty, TypeId};
 
+use super::refinement::RefineKind;
 use super::{carries_data, first_literal, plain_questions};
 
 /// A call of a declared function, as `call_sig` takes it: where it is written, what it calls
@@ -52,6 +53,16 @@ impl Checker<'_> {
     /// A call of a declared function: its type arguments, the placing and checking of its
     /// arguments, the rules of its attributes, and its result.
     pub(super) fn call_sig(&mut self, b: &mut Body, site: &CallSite<'_>) -> TypeId {
+        self.call_sig_with_refinement(b, site, None)
+    }
+
+    /// Check an ordinary or internally specialized call using the same signature policies.
+    pub(super) fn call_sig_with_refinement(
+        &mut self,
+        b: &mut Body,
+        site: &CallSite<'_>,
+        selected: Option<&[(String, RefineKind)]>,
+    ) -> TypeId {
         let CallSite {
             span, r, sig, args, ..
         } = *site;
@@ -72,9 +83,12 @@ impl Checker<'_> {
             .iter()
             .map(|p| self.types.substitute(p.ty, &pairs))
             .collect();
-        let ret = match (sig.kind, r) {
-            (FnKind::Prompt, Some(r)) => self.prompt_type(r, span),
-            _ => self.types.substitute(sig.ret, &pairs),
+        let ret = match self.call_return_type(site, &pairs, selected) {
+            Ok(result) => result,
+            Err((code, message)) => {
+                self.report(b.origin(), code, span, message);
+                return TypeId::ERROR;
+            }
         };
         // Which argument fills which parameter.
         let (slots, unplaced) = self.place_args(b, site, name, params.len());
@@ -103,25 +117,7 @@ impl Checker<'_> {
         self.std_rules(b, site, &callee, &targs, &slots);
         self.answer_rules(b, site, &callee, &slots, &mut result);
         self.argument_rules(b, site, name, &slots);
-        let given: Vec<(&str, bool)> = sig
-            .params
-            .iter()
-            .zip(&slots)
-            .map(|(p, s)| {
-                (
-                    p.name.as_str(),
-                    matches!(s, Some(ArgSource::Arg(_) | ArgSource::Receiver)),
-                )
-            })
-            .collect();
-        self.dialect_call(
-            b.origin(),
-            r,
-            callee.std_name.as_ref().map(|(m, n)| (*m, n.as_str())),
-            &given,
-            result,
-            span,
-        );
+        self.call_dialect_rules(b, site, &callee, &slots, result);
         if traits.loads {
             self.loads_rule(b, site, name, &slots, &targs);
         }
@@ -151,6 +147,57 @@ impl Checker<'_> {
             self.log_use(b, r, sig, span, "calling");
         }
         result
+    }
+
+    fn call_return_type(
+        &mut self,
+        site: &CallSite<'_>,
+        pairs: &[(ParamId, TypeId)],
+        selected: Option<&[(String, RefineKind)]>,
+    ) -> Result<TypeId, (Code, String)> {
+        if let Some(selected) = selected {
+            let Some(&(_, base)) = pairs.first() else {
+                return Err((
+                    Code::NoSignature,
+                    "refined structured generation requires a schema type parameter".to_owned(),
+                ));
+            };
+            return self.refined_result(base, selected);
+        }
+        Ok(match (site.sig.kind, site.r) {
+            (FnKind::Prompt, Some(r)) => self.prompt_type(r, site.span),
+            _ => self.types.substitute(site.sig.ret, pairs),
+        })
+    }
+
+    fn call_dialect_rules(
+        &mut self,
+        b: &Body,
+        site: &CallSite<'_>,
+        callee: &Callee,
+        slots: &[Option<ArgSource>],
+        result: TypeId,
+    ) {
+        let given: Vec<(&str, bool)> = site
+            .sig
+            .params
+            .iter()
+            .zip(slots)
+            .map(|(p, s)| {
+                (
+                    p.name.as_str(),
+                    matches!(s, Some(ArgSource::Arg(_) | ArgSource::Receiver)),
+                )
+            })
+            .collect();
+        self.dialect_call(
+            b.origin(),
+            site.r,
+            callee.std_name.as_ref().map(|(m, n)| (*m, n.as_str())),
+            &given,
+            result,
+            site.span,
+        );
     }
 
     /// A write of package state: a `@state` built-in that is not `@local` (only `state.get`
@@ -415,7 +462,7 @@ impl Checker<'_> {
                 self.table_of(b.module).res.get(&Key::from(value.span)),
                 Some(Res::Item(_))
             );
-            if !is_closure(value) && !named {
+            if !is_closure(value) && !named && !self.is_loop_guard_call(b, value) {
                 self.report(
                     b.origin(),
                     Code::EffectfulCallback,
@@ -427,6 +474,19 @@ impl Checker<'_> {
         }
         b.branch -= u32::from(in_branch);
         got
+    }
+
+    /// Whether `value` is a call of `think.loop_guard`, a pure built-in whose function has no
+    /// effects to check (R-RT/LOOPV).
+    fn is_loop_guard_call(&self, b: &Body, value: &Expr) -> bool {
+        let ExprKind::Call { callee, .. } = &value.kind else {
+            return false;
+        };
+        let Some(Res::Item(r)) = self.table_of(b.module).res.get(&Key::from(callee.span)) else {
+            return false;
+        };
+        matches!(r.origin, Origin::Std(s) if self.std[s].name == "think")
+            && item_name(&self.item(*r).kind).is_some_and(|i| i.name == "loop_guard")
     }
 
     /// `C0010`: the parameters without a default that no argument fills.
@@ -512,6 +572,16 @@ impl Checker<'_> {
             let pname = self.types.param_def(*p).name.clone();
             if traits.schema.contains(&pname) {
                 self.require_schema(b, t, span, &format!("`{name}`'s type argument `{pname}`"));
+                if matches!(callee.std_name.as_ref(), Some(("agents", name)) if matches!(name.as_str(), "spawn_as" | "join_as" | "delegate_as" | "delegate_report"))
+                    && self.types.secret_inside(t)
+                {
+                    self.report(
+                        origin,
+                        Code::ToolDecl,
+                        span,
+                        "a subagent report type cannot hold a `Secret`".to_owned(),
+                    );
+                }
             }
         }
     }
@@ -534,11 +604,106 @@ impl Checker<'_> {
                 .zip(targs.iter())
                 .map(|(p, t)| (self.types.param_def(*p).name.clone(), *t))
                 .collect();
-            self.quote_call_rules(b, module, fname, &named, span);
+            let single = self.writes_single_lowering(b, site, slots);
+            self.quote_call_rules(b, module, fname, &named, single, span);
             self.verified_call_rules(b, module, fname, &named, span);
             self.computed_call_rules(b, module, fname, &named, span);
             self.formal_call_rules(b, site, (module, fname), &named, slots);
+            if (*module, fname.as_str()) == ("model", "loop") {
+                self.loop_bound_rule(b, site, slots);
+            }
+            if (*module, fname.as_str()) == ("model", "generate_watched") {
+                self.loop_nudge_rule(b, site, slots);
+            }
         }
+    }
+
+    /// `C0069`: a `model.loop` with no step cap needs something else that ends it, a `guard` or a
+    /// `budget` on a frame written around it. A `max_steps` that may be `none` counts as `none`,
+    /// and a `guard` that may be `none` as absent.
+    fn loop_bound_rule(&mut self, b: &Body, site: &CallSite<'_>, slots: &[Option<ArgSource>]) {
+        if b.capped {
+            return;
+        }
+        let given = |name: &str| {
+            let at = site.sig.params.iter().position(|p| p.name == name)?;
+            match slots.get(at) {
+                Some(Some(ArgSource::Arg(k))) => site.args.get(*k).map(|a| &a.value),
+                _ => None,
+            }
+        };
+        let (steps, guard) = (given("max_steps"), given("guard"));
+        let uncapped = steps.is_some_and(|e| self.may_be_none(b, e));
+        let guarded = guard.is_some_and(|e| !self.may_be_none(b, e));
+        if uncapped && !guarded {
+            let at = steps.map_or(site.span, |e| e.span);
+            self.report(
+                b.origin(),
+                Code::LoopBound,
+                at,
+                "`max_steps: none` sets no step cap, so this loop needs a `guard` (such as \
+                 `guard: {}`) or a frame whose `budget` caps `tokens`, `cost`, `wall`, \
+                 `model_calls` or `tool_calls`"
+                    .to_owned(),
+            );
+        }
+    }
+
+    /// `C0071`: the `nudge` of `model.generate_watched` is text the program's author wrote, so it
+    /// is a string literal without interpolation or a declared `const`. A computed `Str` is
+    /// refused whatever its type says: a trusted text built from a model's choice is one.
+    fn loop_nudge_rule(&mut self, b: &Body, site: &CallSite<'_>, slots: &[Option<ArgSource>]) {
+        let Some(at) = site.sig.params.iter().position(|p| p.name == "nudge") else {
+            return;
+        };
+        let value = match slots.get(at) {
+            Some(Some(ArgSource::Arg(k))) => site.args.get(*k).map(|a| &a.value),
+            Some(Some(ArgSource::Receiver)) => None,
+            _ => return,
+        };
+        let written = value.is_some_and(|e| {
+            let mut inner = e;
+            while let ExprKind::Paren(x) = &inner.kind {
+                inner = x;
+            }
+            match &inner.kind {
+                ExprKind::Lit(ast::Lit::Str(s)) => {
+                    s.parts.iter().all(|p| matches!(p, ast::StrPart::Text(_)))
+                }
+                ExprKind::Lit(ast::Lit::None) => true,
+                ExprKind::Name(_) | ExprKind::Member { .. } => {
+                    matches!(
+                        self.table_of(b.module).res.get(&Key::from(inner.span)),
+                        Some(Res::Item(r)) if matches!(self.sig(*r), ItemSig::Const(_))
+                    )
+                }
+                _ => false,
+            }
+        });
+        if !written {
+            self.report(
+                b.origin(),
+                Code::LoopNudge,
+                value.map_or(site.span, |e| e.span),
+                "`nudge` must be a string literal without interpolation or a `const`".to_owned(),
+            );
+        }
+    }
+
+    /// Whether an argument is the literal `none`, or has an optional type.
+    fn may_be_none(&mut self, b: &Body, e: &Expr) -> bool {
+        let mut inner = e;
+        while let ExprKind::Paren(x) = &inner.kind {
+            inner = x;
+        }
+        if matches!(inner.kind, ExprKind::Lit(ast::Lit::None)) {
+            return true;
+        }
+        let Some(t) = self.table_of(b.module).type_at(inner.span) else {
+            return false;
+        };
+        let t = self.types.resolve(t);
+        matches!(self.types.get(t), Ty::Option(_))
     }
 
     /// `@secret_answers` makes the answers secret unless every question is written out plainly;

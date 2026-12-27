@@ -137,7 +137,7 @@ impl Machine {
             .into_iter()
             .map(Option::unwrap_or_default)
             .collect();
-        let task = crate::model::native_task(n, args);
+        let task = crate::model::native_task(n, &args);
         self.ctl.push(K::Task {
             task,
             class: Class::Const,
@@ -171,6 +171,9 @@ impl Machine {
                 match callee {
                     PCallee::Item(i) => match &p.items[*i as usize].kind {
                         PItemKind::Func(func) => self.enter(p, *func, args, &[], loc),
+                        PItemKind::Slot { selected, .. } => {
+                            self.enter_slot(p, *selected, args, loc);
+                        }
                         _ => self.invalid(
                             "a call of an item that is not a function",
                             Labels::NONE,

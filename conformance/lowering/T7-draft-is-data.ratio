@@ -1,0 +1,20 @@
+// expect: check-ok
+
+type Finding = { note: Str, quote: Quote }
+
+fn one() -> Untrusted<Int> {
+  // `two_call`: a free call, then the typed call with its reply as data.
+  think.steps::<Int>(prompt { task "What is 6 x 7?" }, steps: ["Compute"], lower: two_call, tokens: 64).answer
+}
+
+fn stages() -> Untrusted<Critique> {
+  // The answer of the first stage feeds the second.
+  let s = think.steps::<Str>(prompt { task "Name a colour." }, steps: ["Choose"], lower: two_call)
+  think.critique(s.answer, rubric: "it is a colour", lower: two_call)
+}
+
+fn quoted() -> Untrusted<Finding> {
+  // The quote is checked against the prompt's data, never the draft.
+  let p = prompt { task "Quote the colour."; data "the sky is blue" as "report" }
+  think.steps::<Finding>(p, steps: ["Find it"], opts: { repairs: 0 }).answer
+}

@@ -1,0 +1,25 @@
+// expect: lint W0201 at 11:23
+// expect: lint W0201 at 17:23
+// expect: lint W0201 at 23:23
+// only: W0201
+
+type Review = { pass: Bool }
+type Verdict = { ok: Bool }
+
+fn tail_alias(p: Prompt) -> Verdict {
+  let reply = model.generate_as::<Review>(p)
+  let verdict = { ok: reply.pass }
+  verdict
+}
+
+fn return_alias(p: Prompt) -> Verdict {
+  let reply = model.generate_as::<Review>(p)
+  let verdict = { ok: reply.pass }
+  return verdict
+}
+
+fn spread_alias(p: Prompt) -> Verdict {
+  let reply = model.generate_as::<Review>(p)
+  let verdict = { ok: reply.pass }
+  { ..verdict }
+}

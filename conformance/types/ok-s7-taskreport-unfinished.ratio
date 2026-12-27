@@ -1,0 +1,27 @@
+// expect: check-ok
+
+// S7 taskreport-unfinished: a subagent that stopped at its step cap says so in its report, and
+// the dispatcher resumes the same task, whose conversation goes on. No second agent is started.
+
+@allow(model_guard)
+pub fn finish(brief: Untrusted<Str>, rounds: Int) -> TaskReport {
+  var report = agents.join(agents.spawn(brief))
+  for _ in 0..rounds {
+    if not (report.unfinished ?? false) {
+      break
+    }
+    report = agents.join(agents.resume(report.task, "Continue where you stopped."))
+  }
+  report
+}
+
+// A `@task` entry says the same of itself.
+@task
+pub harness task(task: TaskInput) -> Report
+  with { context: main }
+{
+  let conv = context.main()
+  context.append_task(conv, task)
+  let r = model.loop(conv, max_steps: 20)
+  { text: r.text, ok: r.stopped is done, unfinished: r.stopped is max_steps }
+}

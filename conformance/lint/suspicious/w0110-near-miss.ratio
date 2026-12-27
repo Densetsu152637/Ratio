@@ -1,0 +1,24 @@
+// expect: lint-ok
+// only: W0110
+// near-miss: W0110
+
+/// Appends the turn in a function of its own.
+@turn
+pub harness turn(turn: Turn) -> Reply
+  with { context: main }
+{
+  let conv = context.main()
+  begin(conv, turn)
+  let reply = model.chat(conv)
+  { text: reply.text, status: ReplyStatus.done }
+}
+
+fn begin(conv: Conversation, turn: Turn) -> () {
+  context.append_turn(conv, turn)
+}
+
+/// Works in a fresh frame, so there is no main conversation to append to.
+@task
+pub harness task(task: TaskInput) -> Report {
+  { text: task.title, ok: true }
+}

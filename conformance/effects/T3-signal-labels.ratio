@@ -1,0 +1,24 @@
+// expect: check-warning C0039 at 12:13
+// expect: check-warning C0053 at 20:14
+
+// T3-signal-labels (chapter 05, "The loop watch"): the loop signal is model-derived, so the
+// guarded-effect lint warns where it alone guards an effect (`C0039`) or a trust site
+// (`C0053`). Its secrecy labels at run time are those of the call, tested with a scripted host
+// in `crates/ratio-eval/tests/loop_watch.rs`.
+
+harness act(p: Prompt, file: Str) -> () {
+  let r = model.generate_watched::<Str>(p, force_answer)
+  if let s = r.signal {
+    let _ = tools.write_file(file, "looped")
+  }
+}
+
+fn promoted(p: Prompt, q: Untrusted<Str>) -> Str? {
+  let r = model.generate_watched::<Str>(p, force_answer)
+  if let s = r.signal {
+    if s.repeats > 8 {
+      return trust(q, because: "the call looped")
+    }
+  }
+  none
+}

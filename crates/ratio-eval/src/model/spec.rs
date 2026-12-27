@@ -29,11 +29,17 @@ pub struct ModelSpec {
     pub schema: Option<Arc<str>>,
     /// `GenOpts.decoding: constrained` (slice D): the host must enforce `schema`.
     pub require_schema: bool,
+    /// The trusted snapshot digest bound to a locked request's replay identity.
+    pub(crate) refinement_digest: Option<[u8; 32]>,
     pub attempt: u32,
     pub temperature: Option<f64>,
+    /// The draft bound of a `two_call` lowering, in place of the options' `max_tokens`.
+    pub max_tokens: Option<u64>,
     pub logprobs: bool,
     pub raw: bool,
     pub kind: CallKind,
+    /// The loop watch of `model.generate_watched`, `None` for every other call.
+    pub loop_watch: Option<crate::host::LoopWatch>,
     /// A cascade's `budget` node (slice R): the call is admitted against it and its
     /// ancestors, and the node's opening is the tape's `cap` event.
     pub(crate) cap: Option<Arc<super::CapNode>>,
@@ -55,11 +61,14 @@ impl ModelSpec {
             rendered: Arc::new(Rendered::default()),
             schema: None,
             require_schema: false,
+            refinement_digest: None,
             attempt: 0,
             temperature: None,
+            max_tokens: None,
             logprobs: false,
             raw: false,
             kind,
+            loop_watch: None,
             cap: None,
             rated: false,
             once: false,

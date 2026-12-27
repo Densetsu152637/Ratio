@@ -10,7 +10,7 @@ use crate::builtins::{Resume, Task, TaskStep};
 use crate::error::RtError;
 use crate::labels::Labels;
 use crate::machine::Cx;
-use crate::value::{NativeData, Value};
+use crate::value::{NativeData, Repr, Value};
 
 /// A model call's template: the call and its request.
 #[derive(Debug)]
@@ -25,16 +25,19 @@ pub(crate) enum NativeKind {
     Bind,
     /// The `i`th model call of a template.
     Ask(Arc<AskTemplate>, u32),
+    /// Parameters of a pure loop guard. Its scan belongs to the caller.
+    LoopGuard { n: usize, k: usize },
 }
 
 /// The task a call of a native function runs as.
-pub(crate) fn native_task(n: &Arc<NativeData>, _args: Vec<Value>) -> Box<dyn Task> {
+pub(crate) fn native_task(n: &Arc<NativeData>, args: &[Value]) -> Box<dyn Task> {
     match &n.kind {
         NativeKind::Bind => Box::new(BindTask {
             f: n.captured.first().cloned().unwrap_or_default(),
             args: n.captured.iter().skip(1).cloned().collect(),
             started: false,
         }),
+        NativeKind::LoopGuard { n, k } => Box::new(super::think::GuardTask::new(*n, *k, args)),
         NativeKind::Ask(t, i) => {
             let mut task = ModelTask::new(
                 t.ctx.clone(),
@@ -45,6 +48,17 @@ pub(crate) fn native_task(n: &Arc<NativeData>, _args: Vec<Value>) -> Box<dyn Tas
             task.set_attempt(*i);
             Box::new(task)
         }
+    }
+}
+
+/// Creates a private scan when the stream was given the native loop guard directly.
+pub(super) fn stream_guard(value: &Value) -> Option<super::think::Scan> {
+    let Repr::Native(native) = &value.repr else {
+        return None;
+    };
+    match &native.kind {
+        NativeKind::LoopGuard { n, k } => Some(super::think::Scan::new(*n, *k)),
+        _ => None,
     }
 }
 

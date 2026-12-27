@@ -17,8 +17,9 @@ Usage: ratio test <path> | --std <folder or name> [--filter <text>] [--update-go
                   [--with <path>]...
 
 Checks the package as `ratio check` does, then runs its `test \"name\" { … }` blocks against
-the testing host: model calls answer from `eval.script_model`, tools from `eval.script_tool`
-(no tool ever runs), and fixtures and goldens come from the package's folders
+the testing host: model calls answer from `eval.script_model`, tools from `eval.script_tool`,
+typed subagents from `eval.script_agent` (no tool and no agent ever runs), and fixtures and
+goldens come from the package's folders
 (`<dir>/fixtures/<name>.json` and `<dir>/golden/<name>.txt` for a folder package,
 `<stem>.fixtures/` and `<stem>.golden/` beside a one-file package). Every test runs twice:
 recorded, then replayed from its own tape under a permuted completion order; the two must

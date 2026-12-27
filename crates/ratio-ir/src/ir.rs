@@ -20,10 +20,12 @@ pub struct Loc {
 }
 
 /// A whole load, lowered: every module that checked cleanly.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct Program {
     /// By the loader's module id.
     pub modules: Vec<Module>,
+    /// The parsed source of every module, for reviews (see [`Program::source_hash`]).
+    pub sources: Vec<crate::SourceModule>,
     /// Every enum a lowered node or type refers to (the prelude's error enums always).
     pub enums: Vec<EnumDef>,
     /// Every type a node refers to (type arguments of built-in calls, record layouts).
@@ -34,6 +36,28 @@ pub struct Program {
     /// a model's `run_harness` arguments through (chapter 07). Not part of the canonical form
     /// (the items' declarations are), so it changes no hash.
     pub signatures: Vec<Signature>,
+}
+
+impl std::fmt::Debug for Program {
+    /// The lowered program: [`Program::sources`] is its input, not part of it.
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self {
+            modules,
+            sources: _,
+            enums,
+            types,
+            packages,
+            signatures,
+        } = self;
+        formatter
+            .debug_struct("Program")
+            .field("modules", modules)
+            .field("enums", enums)
+            .field("types", types)
+            .field("packages", packages)
+            .field("signatures", signatures)
+            .finish()
+    }
 }
 
 /// A harness's signature as a host calls it.
@@ -136,9 +160,22 @@ pub enum ItemKind {
     },
     /// A prompt template: a function whose body builds a `Prompt`.
     Prompt(Func),
+    /// A checked delegation slot and its default harness (R-HL/R3).
+    Slot {
+        default: ItemId,
+        protocol: String,
+        contract: u32,
+        /// Load-wide tune rules, carried by the first lowered slot when applicable.
+        /// Derived metadata, outside the canonical form.
+        tune_rules: Option<std::sync::Arc<ratio_check::obligation::SlotTuneRules>>,
+    },
     /// A constant: evaluated once, on first use.
     Const {
         value: Expr,
+        /// Checked tune contract, when declared by the author.
+        tune: Option<ratio_check::tune::Tune>,
+        /// Checked type for enum and list overlay values, by index into the IR type table.
+        tune_type: Option<u32>,
         /// The constant's frame size (a constant may bind locals in blocks).
         slots: u32,
     },

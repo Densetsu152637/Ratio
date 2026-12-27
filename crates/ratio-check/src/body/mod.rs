@@ -15,7 +15,10 @@ use crate::tables::{Key, LocalId, LocalInfo, Origin, PatRes};
 use crate::types::{ParamId, TypeId};
 
 mod items;
+mod policy;
 mod stmts;
+
+pub(crate) use policy::caps_a_loop;
 
 /// Which warnings declaring a local may draw.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -131,6 +134,11 @@ pub(crate) struct Body {
     /// The parameter type a closure literal checked next takes when nothing else gives it (a
     /// pipe stage `x |> (|a| …)`, the argument of `f.then(…)`).
     pub(crate) closure_hint: Option<TypeId>,
+    /// The frame being checked, or one that encloses it in the text, writes a `budget` that ends
+    /// a loop with no step cap (`C0069`).
+    pub(crate) capped: bool,
+    /// What is being checked is the body of a `test` block, closures written in it included.
+    pub(crate) test: bool,
 }
 
 impl Body {
@@ -150,6 +158,8 @@ impl Body {
             chains: Vec::new(),
             in_do: 0,
             closure_hint: None,
+            capped: false,
+            test: false,
         }
     }
 

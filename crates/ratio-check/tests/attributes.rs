@@ -81,6 +81,8 @@ const LOCAL: &[&str] = &[
     "context.system_default",
     "context.pending",
     "context.pins",
+    "context.recall",
+    "context.cull_candidates",
     "context.labelled",
     "context.tokens",
     "context.window",
@@ -94,6 +96,8 @@ const LOCAL: &[&str] = &[
     "meta.package",
     "meta.trust_sites",
     "meta.authored",
+    "meta.harness_knobs",
+    "meta.candidate_status",
     "meta.frame",
     "meta.caller",
     "meta.depth",
@@ -108,6 +112,7 @@ const LOCAL: &[&str] = &[
     "agents.worktree",
     "agents.list",
     "agents.current",
+    "agents.reports_available",
     "agents.named",
     "agents.knowledge",
     "state.get",
@@ -118,6 +123,7 @@ const LOCAL: &[&str] = &[
     "eval.task",
     "eval.is_headless",
     "eval.fixture",
+    "eval.agent_calls",
     "eval.mode",
     "eval.tape",
     "rand.int",
@@ -176,7 +182,15 @@ const SINKS: &[&str] = &[
     "session.branch",
     "session.start",
     "meta.author",
+    "meta.propose_overlay",
+    "meta.propose_tool",
+    "meta.propose_patch",
+    "meta.evaluate",
     "agents.spawn",
+    "agents.spawn_as",
+    "agents.join_as",
+    "agents.delegate_as",
+    "agents.delegate_report",
     "agents.steer",
     "agents.queue",
     "agents.ask",
@@ -204,6 +218,7 @@ const SINKS: &[&str] = &[
     "eval.golden",
     "eval.script_model",
     "eval.script_tool",
+    "eval.script_agent",
 ];
 
 /// Every built-in's kinds of effect ([`ratio_check::Effects::names`]), reviewed: what the
@@ -238,6 +253,7 @@ const EFFECTS: &[(&str, &str)] = &[
     ("model.loop", "any_tool model secrecy_sink"),
     ("model.choose", "model secrecy_sink"),
     ("model.generate_rated", "model secrecy_sink"),
+    ("model.generate_watched", "model secrecy_sink"),
     ("model.cascade", "model secrecy_sink"),
     ("model.fit", "model secrecy_sink"),
     ("model.example_pool", "model secrecy_sink"),
@@ -355,6 +371,11 @@ const EFFECTS: &[(&str, &str)] = &[
     ("context.pin", "other secrecy_sink"),
     ("context.unpin", "other secrecy_sink"),
     ("context.pins", "other"),
+    ("context.scope_open", "other secrecy_sink"),
+    ("context.scope_close", "other secrecy_sink"),
+    ("context.recall", "other"),
+    ("context.cull_candidates", "other"),
+    ("context.cull", "other secrecy_sink"),
     ("context.labelled", "other"),
     ("context.tokens", "other"),
     ("context.window", "other"),
@@ -368,10 +389,16 @@ const EFFECTS: &[(&str, &str)] = &[
     ("meta.harnesses", "other"),
     ("meta.has_harness", "other"),
     ("meta.setting", "other secrecy_sink"),
+    ("meta.evaluate", "other secrecy_sink"),
     ("meta.package", "other"),
     ("meta.trust_sites", "other"),
     ("meta.author", "write secrecy_sink"),
     ("meta.authored", "other"),
+    ("meta.harness_knobs", "other"),
+    ("meta.propose_overlay", "write secrecy_sink"),
+    ("meta.propose_tool", "write secrecy_sink"),
+    ("meta.propose_patch", "write secrecy_sink"),
+    ("meta.candidate_status", "other"),
     ("meta.frame", "other"),
     ("meta.caller", "other"),
     ("meta.depth", "other"),
@@ -383,6 +410,11 @@ const EFFECTS: &[(&str, &str)] = &[
     ("meta.engine", "other"),
     ("meta.features", "other"),
     ("agents.spawn", "delegate secrecy_sink"),
+    ("agents.spawn_as", "delegate secrecy_sink"),
+    ("agents.join_as", "delegate secrecy_sink"),
+    ("agents.delegate_as", "delegate secrecy_sink"),
+    ("agents.delegate_report", "delegate model secrecy_sink"),
+    ("agents.reports_available", "other"),
     ("agents.steer", "delegate secrecy_sink"),
     ("agents.queue", "delegate secrecy_sink"),
     ("agents.ask", "delegate secrecy_sink"),
@@ -460,6 +492,8 @@ const EFFECTS: &[(&str, &str)] = &[
     ("eval.golden", "write secrecy_sink"),
     ("eval.script_model", "other secrecy_sink"),
     ("eval.script_tool", "other secrecy_sink"),
+    ("eval.script_agent", "other secrecy_sink"),
+    ("eval.agent_calls", "other"),
     ("rand.int", "other"),
     ("rand.float", "other"),
     ("rand.bool", "other"),
@@ -563,10 +597,42 @@ fn squash(s: &str) -> String {
     s.chars().filter(|c| !c.is_whitespace()).collect()
 }
 
+#[cfg(not(feature = "r6-token-pilot"))]
+fn chapter_rules() -> Vec<ratio_check::BuiltinRules> {
+    ratio_check::builtin_rules()
+}
+
+#[cfg(feature = "r6-token-pilot")]
+fn chapter_rules() -> Vec<ratio_check::BuiltinRules> {
+    let mut rules = ratio_check::builtin_rules();
+    let expected = [
+        ("r6_token.check_write", "pure", "", ""),
+        ("r6_token.check_edit", "pure", "", ""),
+        ("r6_token.write", "effect", "write", "write secrecy_sink"),
+        ("r6_token.edit", "effect", "write", "write secrecy_sink"),
+    ];
+    for (name, attr, effect, effect_kinds) in expected {
+        let index = rules
+            .iter()
+            .position(|rule| rule.name == name)
+            .unwrap_or_else(|| panic!("{name}: no checker signature"));
+        let rule = rules.remove(index);
+        assert_eq!(rule.attrs, [attr], "{name}: pilot attributes");
+        assert_eq!(rule.effects.join(" "), effect, "{name}: declared effects");
+        assert_eq!(
+            rule.effect_kinds.join(" "),
+            effect_kinds,
+            "{name}: checker effect kinds"
+        );
+        assert!(rule.tools.is_empty(), "{name}: unexpected tool attributes");
+    }
+    rules
+}
+
 #[test]
 fn the_tables_attributes_are_chapter_06s_and_the_reviewed_lists() {
     let spec = chapter();
-    let rules = ratio_check::builtin_rules();
+    let rules = chapter_rules();
     let mut problems = Vec::new();
     let mut local = BTreeSet::new();
     let mut sinks = BTreeSet::new();

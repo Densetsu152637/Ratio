@@ -2,7 +2,7 @@
 
 use std::fmt::Debug;
 
-use super::common::{Args, at, fault, list};
+use super::common::{Args, at, bad, fault, list};
 use super::labelling::Labelling;
 use crate::builtins::{Resume, Task, TaskStep};
 use crate::error::RtError;
@@ -66,6 +66,13 @@ impl Task for Checks {
             }
             Resume::Raised(e) => self.record(cx, false, e.value)?,
             Resume::Start | Resume::Charged => {}
+            Resume::RefinementBegan(_) => {
+                return Err(bad(
+                    cx,
+                    "a refinement begin resumed an unrelated task",
+                    Labels::NONE,
+                ));
+            }
         }
         if let Some(c) = self.todo.pop_front() {
             let run = c.field("run").unwrap_or_default();

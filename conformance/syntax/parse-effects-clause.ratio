@@ -1,0 +1,24 @@
+// expect: parse-ok
+
+// The effect class clause (R-RT/EFFECT, chapter 03 "Effect classes") after a declaration's
+// return type, or after its parameters when it has none, on the head's line or a line of its
+// own; any class name parses (the checker refuses all but `model`), and `effects` stays an
+// ordinary name elsewhere.
+
+fn restate(q: Untrusted<Str>) -> Untrusted<Str> effects: model { q }
+
+fn nothing() effects: model {}
+
+harness thought(q: Untrusted<Str>) -> Untrusted<Str>
+  effects: model
+  with { tools: [], permissions: { mode: plan }, context: fresh }
+{
+  q
+}
+
+pub tool echo(q: Untrusted<Str>) -> Untrusted<Str> effects: other { q }
+
+fn names(effects: Int) -> Int {
+  let model = { effects: effects }
+  model.effects
+}

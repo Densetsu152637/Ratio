@@ -1,0 +1,20 @@
+// expect: check-error C0071 at 19:50
+
+// T3-nudge-refuses-computed-trusted (chapter 05, "The loop watch"): a `Str` chosen by a model's
+// label is trusted by its type, since each arm is the program's own text, and is still refused
+// as a `nudge`: only a literal or a `const` is accepted.
+
+enum Kind { bug, other }
+
+fn pick(x: Untrusted<Str>) -> Str {
+  let r = model.classify::<Kind>(x)
+  match r.label {
+    bug => "look at the failing line again",
+    other => "answer now",
+  }
+}
+
+fn run(p: Prompt, x: Untrusted<Str>) -> Watched<Str> {
+  let k = pick(x)
+  model.generate_watched::<Str>(p, nudge, nudge: k)
+}

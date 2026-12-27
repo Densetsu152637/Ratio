@@ -21,6 +21,8 @@ use super::KeySet;
 use crate::host::{DeniedBy, HostError, Operation};
 use crate::value::Value;
 
+mod refinement;
+
 /// One record of the journal.
 #[derive(Clone, Debug)]
 pub enum Record {

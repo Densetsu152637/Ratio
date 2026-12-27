@@ -1,0 +1,32 @@
+// expect: check-error C0072 at 8:3
+// expect: check-error C0072 at 12:11
+// expect: check-error C0072 at 16:11
+// expect: check-error C0035 at 30:11
+
+// The testing host's scripting built-ins are test code only (chapter 06, `eval`).
+fn scripts_a_model() -> () {
+  eval.script_model([])
+}
+
+fn takes_a_value() -> () {
+  let f = eval.script_tool
+}
+
+fn reads_calls() -> () {
+  let c = eval.agent_calls()
+}
+
+test "allowed here, closures included" {
+  eval.script_model([])
+  eval.script_agent([])
+  let f = || eval.agent_calls()
+  assert_eq(f().len(), 0)
+}
+
+fn plain(value: Str) -> () {}
+
+test "a recorded brief is untrusted" {
+  for call in eval.agent_calls() {
+    plain(call.brief ?? "")
+  }
+}

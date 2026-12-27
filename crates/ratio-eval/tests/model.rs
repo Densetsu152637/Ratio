@@ -1562,6 +1562,67 @@ fn blind(s: Str) -> Untrusted<Str> {
 }
 "#;
 
+const BOUND: &str = r#"
+fn routed(s: Str) -> Untrusted<Str> {
+  model.generate(prompt { instruct "Summarise."; data s }, opts: { model: model.route(tier: frontier) })
+}
+fn session_model(s: Str) -> Untrusted<Str> {
+  model.generate(prompt { instruct "Summarise."; data s }, opts: { model: ModelRef.session })
+}
+fn named(s: Str) -> Untrusted<Str> {
+  model.generate(prompt { instruct "Summarise."; data s }, opts: { model: "m" })
+}
+fn system_secret(s: Str) -> Untrusted<Str> {
+  with { system: prompt { instruct s } } { model.generate(prompt { instruct "Summarise." }, opts: { model: "cloud" }) }
+}
+fn system_local(s: Str) -> Untrusted<Str> {
+  with { system: prompt { instruct s } } { model.generate(prompt { instruct "Summarise." }, opts: { model: "m" }) }
+}
+"#;
+
+/// The guard decides on the model the host will use: a selector it cannot bind to one model
+/// (a route, `ModelRef.session`) leaves the host free to pick a hosted one, so a secret is
+/// refused; a named local model still takes it.
+#[test]
+fn a_secret_reaches_only_a_model_the_request_binds() {
+    let p = support::prepared(BOUND);
+    for entry in ["routed", "session_model"] {
+        let h = host(&["x"]);
+        let f = run_args(&p, entry, vec![support::secret("k")], &h);
+        assert_eq!(kind(&p, &f), "Denied", "{entry}: {}", shown(&p, &f));
+        assert!(h.model_calls().is_empty(), "{entry}");
+    }
+    let h = host(&["x"]);
+    let f = run_args(&p, "named", vec![support::secret("k")], &h);
+    assert!(
+        matches!(f.outcome, Outcome::Returned(_)),
+        "{}",
+        shown(&p, &f)
+    );
+}
+
+/// A frame setting the host builds the request from (`system` here) carries its labels to
+/// the hosted-model gate.
+#[test]
+fn a_labelled_frame_setting_reaches_no_hosted_model() {
+    let p = support::prepared(BOUND);
+    let h = host(&["x"]);
+    let f = run_args(&p, "system_secret", vec![support::secret("k")], &h);
+    assert_eq!(kind(&p, &f), "Denied", "{}", shown(&p, &f));
+    assert!(h.model_calls().is_empty());
+    let h = host(&["x"]);
+    let f = run_args(&p, "system_local", vec![support::secret("k")], &h);
+    assert!(
+        matches!(f.outcome, Outcome::Returned(_)),
+        "{}",
+        shown(&p, &f)
+    );
+    assert!(
+        h.model_calls()[0].secret,
+        "the local call is flagged secret"
+    );
+}
+
 /// A model output derived from a secret is secret; a secret never reaches a hosted model
 /// (`Denied { by: secrecy }`, before any call) nor leaves a frame without `secrets`.
 #[test]
@@ -2359,5 +2420,162 @@ fn a_context_prompts_prior_turns_are_framed_as_data() {
         parts
             .iter()
             .any(|p| p.trusted && p.text == "Plan carefully.")
+    );
+}
+
+// ---- think.loop_guard ----
+
+const GUARDED: &str = r#"
+fn main() -> Untrusted<Streamed> {
+  model.stream(prompt { instruct "Count." }, |d: Untrusted<Str>| session.stream(d),
+    until: think.loop_guard(2, 3), opts: { model: "m" })
+}
+
+fn guard(text: Untrusted<Str>) -> Bool { think.loop_guard(2, 2)("", text) }
+"#;
+
+/// A stream of a looping text stopped by `think.loop_guard(2, 3)` after the sixth delta (the
+/// trailing `a b` has then occurred three times): the host sees a cancellation, the text is the
+/// six deltas, the stream is taped as cancelled and a replay gives the same text with no live
+/// stream. Modelled on `model_stream_stops_at_until_and_replays`.
+#[test]
+fn loop_guard_stops_a_stream_that_loops_and_replays() {
+    let p = support::prepared(GUARDED);
+    let inner = Arc::new(ScriptedHost::new("turn", Scope::session()));
+    inner.card(card("m", Location::Local));
+    inner.stream_reply(
+        &["a ", "b ", "a ", "b ", "a ", "b ", "c ", "d "],
+        Some(Usage {
+            input_tokens: 3,
+            output_tokens: 2,
+            cost: 0,
+        }),
+    );
+    inner.load(&p);
+    let session = inner.session();
+    let tape = Arc::new(TapeHost::record(
+        Arc::clone(&inner) as Arc<dyn Host>,
+        RecordOptions::new([7; 32]).expect("a key"),
+    ));
+    let eval = start(
+        &p,
+        "main",
+        Vec::new(),
+        Arc::clone(&tape) as Arc<dyn Host>,
+        &session,
+    )
+    .with_tape(Arc::clone(&tape) as Arc<dyn Tape>);
+    let f = support::with_timeout(move || ratio_eval::block_on(eval));
+    assert_eq!(
+        shown(&p, &f),
+        r#"{"stopped":"until","text":"a b a b a b "}"#
+    );
+    assert_eq!(
+        inner.streamed(),
+        vec![(6, true)],
+        "cancelled after the sixth delta"
+    );
+    let text = tape.tape();
+    let entry = text
+        .lines()
+        .find(|l| l.contains("\"deltas\""))
+        .expect("a stream entry");
+    assert!(entry.contains("\"cancelled\""), "{entry}");
+    let inner2 = Arc::new(ScriptedHost::new("turn", Scope::session()));
+    inner2.card(card("m", Location::Local));
+    inner2.load(&p);
+    let s2 = inner2.session();
+    for permute in [None, Some(1), Some(5)] {
+        let replay = Arc::new(
+            TapeHost::replay(
+                Arc::clone(&inner2) as Arc<dyn Host>,
+                &text,
+                ReplayOptions {
+                    permute,
+                    ..ReplayOptions::default()
+                },
+            )
+            .expect("loads"),
+        );
+        let eval = start(
+            &p,
+            "main",
+            Vec::new(),
+            Arc::clone(&replay) as Arc<dyn Host>,
+            &s2,
+        )
+        .with_tape(Arc::clone(&replay) as Arc<dyn Tape>);
+        let r = support::with_timeout(move || ratio_eval::block_on(eval));
+        assert_eq!(
+            shown(&p, &r),
+            r#"{"stopped":"until","text":"a b a b a b "}"#
+        );
+        assert!(inner2.streamed().is_empty() && inner2.model_calls().is_empty());
+    }
+}
+
+/// A stream that does not loop runs to its end.
+#[test]
+fn loop_guard_lets_a_stream_that_does_not_loop_finish() {
+    let p = support::prepared(GUARDED);
+    let h = host(&[]);
+    h.stream_reply(&["a ", "b ", "c ", "d ", "e "], None);
+    let f = run(&p, "main", &h);
+    assert_eq!(shown(&p, &f), r#"{"stopped":"done","text":"a b c d e "}"#);
+}
+
+/// A fresh call is charged for the bytes it walks, all of the text: doubling the text doubles what
+/// the call costs beyond the program's own steps.
+#[test]
+fn loop_guard_is_charged_linearly_in_the_text() {
+    let p = support::prepared(GUARDED);
+    let steps = |words: usize| {
+        let text = "abcdefg ".repeat(words);
+        let f = support::run(&p, "guard", vec![Value::text(&text)]);
+        assert!(matches!(f.outcome, Outcome::Returned(_)));
+        f.steps
+    };
+    let (a, b, c) = (steps(1024), steps(2048), steps(4096));
+    assert!(b > a && c > b, "{a} {b} {c}");
+    assert_eq!(c - b, 2 * (b - a), "{a} {b} {c}");
+}
+
+/// Total stream steps grow linearly for complete, nonrepeating word deltas.
+#[test]
+fn loop_guard_total_charge_over_a_stream_is_linear() {
+    let steps = |deltas: usize| {
+        let p = support::prepared(GUARDED);
+        let owned: Vec<String> = (0..deltas).map(|i| format!("{i:05} ")).collect();
+        let refs: Vec<&str> = owned.iter().map(String::as_str).collect();
+        let h = host(&[]);
+        h.stream_reply(&refs, None);
+        let f = run(&p, "main", &h);
+        assert!(shown(&p, &f).contains("\"done\""), "no word repeats");
+        f.steps
+    };
+    let (a, b, c) = (steps(100), steps(200), steps(400));
+    assert!(a < b && b < c, "{a} {b} {c}");
+    assert_eq!(c - b, 2 * (b - a), "{a} {b} {c}");
+}
+
+#[test]
+fn loop_guard_can_be_called_again_with_unrelated_text() {
+    let p = support::prepared(
+        r#"fn main() -> Bool {
+  let guard = think.loop_guard(1, 2)
+  guard("ignored", "x x ") and not guard("x ", "y ") and guard("", "y y")
+}"#,
+    );
+    let f = run(&p, "main", &host(&[]));
+    assert_eq!(shown(&p, &f), "true");
+}
+
+/// `n` and `k` are counts of at least one.
+#[test]
+fn loop_guard_refuses_a_count_below_one() {
+    let p = support::prepared(r#"fn main() -> Bool { think.loop_guard(0, 3)("", "a a a") }"#);
+    assert_eq!(
+        support::raised(&p, "main", Vec::new(), Limits::default()),
+        "Invalid"
     );
 }

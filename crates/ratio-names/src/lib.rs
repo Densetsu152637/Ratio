@@ -17,6 +17,7 @@
 //! - `std` packages come only from the built-in registry the loader is given, never from the
 //!   host's.
 
+mod compose;
 mod diag;
 mod loader;
 mod path;
@@ -26,6 +27,7 @@ mod scope;
 mod source;
 mod version;
 
+pub use compose::CompositionError;
 pub use diag::{Code, Diagnostic};
 pub use loader::{Limits, Loaded, LoadedModule, Loader, ModuleId, version_of};
 pub use path::{PathError, RelPath};

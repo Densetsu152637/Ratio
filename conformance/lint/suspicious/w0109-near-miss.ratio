@@ -1,0 +1,31 @@
+// expect: lint-ok
+// only: W0109
+// near-miss: W0109
+
+@allow(model_guard)
+pub fn resumed(brief: Untrusted<Str>) -> TaskReport {
+  let report = agents.join(agents.spawn(brief))
+  if report.unfinished ?? false {
+    return agents.join(agents.resume(report.task, "Continue where you stopped."))
+  }
+  report
+}
+
+@allow(model_guard)
+pub fn another_brief(brief: Untrusted<Str>, rest: Untrusted<Str>) -> TaskReport {
+  let report = agents.delegate(brief)
+  if report.unfinished ?? false {
+    return agents.delegate(rest)
+  }
+  report
+}
+
+// The first task finished: a second run of the same brief is a choice, not the bug.
+@allow(model_guard)
+pub fn run_twice(brief: Untrusted<Str>) -> TaskReport {
+  let report = agents.delegate(brief)
+  if report.unfinished ?? false {
+    return report
+  }
+  agents.delegate(brief)
+}

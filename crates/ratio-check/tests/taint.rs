@@ -48,6 +48,49 @@ fn check(source: &str) -> (Loaded, Checked) {
     (loaded, checked)
 }
 
+#[test]
+fn recorded_agent_call_text_cannot_reach_trusted_parameters() {
+    for field in [
+        "call.group ?? \"\"",
+        "call.label ?? \"\"",
+        "call.feedback[0]",
+    ] {
+        let source = format!(
+            r#"
+fn plain(value: Str) -> () {{}}
+
+test "recorded text is untrusted" {{
+  let call = eval.agent_calls()[0]
+  plain({field})
+}}
+"#
+        );
+        let (_, checked) = check(&source);
+        let codes: Vec<_> = checked.diagnostics.iter().map(|d| d.code).collect();
+        assert_eq!(
+            codes,
+            [Code::Untrusted],
+            "{field}: {:?}",
+            checked.diagnostics
+        );
+    }
+}
+
+#[test]
+fn recorded_agent_call_text_can_be_compared() {
+    let (_, checked) = check(
+        r#"
+test "compare recorded text" {
+  let call = eval.agent_calls()[0]
+  assert_eq(call.group ?? "", "inspect")
+  assert_eq(call.label ?? "", "runtime")
+  assert_eq(call.feedback[0], "missing field")
+}
+"#,
+    );
+    assert!(checked.is_clean(), "{:?}", checked.diagnostics);
+}
+
 /// The type a top-level `type` alias of the entry module names.
 fn alias(loaded: &Loaded, checked: &Checked, name: &str) -> TypeId {
     let module = &loaded.modules[0];
@@ -566,7 +609,7 @@ fn every_annotated_built_in_is_refused_as_a_value_or_covered() {
     ];
     let rules = ratio_check::builtin_rules();
     assert!(rules.len() > 40, "{}", rules.len());
-    let mut refused = 0;
+    let mut refused = Vec::new();
     for b in &rules {
         let call_only = b.attrs.iter().any(|a| CALL_ONLY.contains(&a.as_str()))
             || (b.generic && b.attrs.iter().any(|a| a == "secrecy_sink"));
@@ -587,7 +630,7 @@ fn every_annotated_built_in_is_refused_as_a_value_or_covered() {
             b.attrs
         );
         if call_only {
-            refused += 1;
+            refused.push(b.name.as_str());
             let (_, checked) = check(&format!(
                 "fn f() -> Int {{\n  let v = {}\n  1\n}}\n",
                 b.name
@@ -600,9 +643,27 @@ fn every_annotated_built_in_is_refused_as_a_value_or_covered() {
             assert_eq!(codes, vec![(Code::NotMonomorphic, 2, 11)], "{}", b.name);
         }
     }
+    refused.sort_unstable();
     assert_eq!(
-        refused, 12,
-        "trust, as_task, declassify, session.ask, meta.harness, meta.setting, the four state          built-ins, model.rank, think.consensus"
+        refused,
+        [
+            "agents.delegate_as",
+            "agents.delegate_report",
+            "agents.join_as",
+            "agents.spawn_as",
+            "as_task",
+            "declassify",
+            "meta.harness",
+            "meta.setting",
+            "model.rank",
+            "session.ask",
+            "state.get",
+            "state.reset",
+            "state.set",
+            "state.update",
+            "think.consensus",
+            "trust",
+        ]
     );
     // The `@schema(T)` rule at a value's type.
     let (_, checked) = check("fn f() -> Int {\n  let e: fn(Image) -> Json = json.encode\n  1\n}\n");

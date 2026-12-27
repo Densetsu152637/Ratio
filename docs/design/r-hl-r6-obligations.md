@@ -34,6 +34,32 @@ values, before declared effects, and says nothing about what a check computes.
 - **A typed `Checked<Args>` token** as the gate. A separate spike: whether an author can mint it
   trivially, and how it meets the guarded-effect analysis.
 
+## Checked-token compiler pilot (R-HL/R6-TOKEN)
+
+The `ratio-check/r6-token-pilot` feature adds checker contracts in the experimental `r6_token`
+namespace. A write check returns an optional `Checked<(Untrusted<Str>, Untrusted<Str>)>`.
+An edit check uses a separate token type containing three operands. Each check's signature models
+a trusted issuer returning a token only on success. The corresponding effect takes only that
+token, with no argument position for replacement operands. In source, a check's optional token
+can be narrowed with `if let`. Neither tuples nor tokens for other effect shapes satisfy the
+effect signature.
+
+The four declarations in `ratio-check/r6-token-pilot` remain compiler contracts and
+signatures. The standard tools retain their existing signatures and R6 rules. The separate
+`ratio-eval/r6-token-pilot` feature provides a test-only executable proof. Test bodies can
+lower the four pilot symbols while ordinary production lowering and non-test bodies continue
+to refuse them. The hosted Linux workflow runs
+`cargo test --locked -p ratio-eval --features r6-token-pilot --lib checked_token_tests` for
+the runtime fixtures.
+A trusted synthetic fixture accepts only the exact `("notes.txt", "new")` write operands or
+`("notes.txt", "old", "new")` edit operands. Check calls return opaque tokens bound to their
+original labelled tuple. Matching effects pass the exact operands through the ordinary
+write/edit tool path. Mismatches return `None` from the check and cause no host call.
+
+This fixture-scoped proof does not provide a general issuer, policy update, or runtime rule
+for ordinary tools. It does not establish complete historical coverage. The feature is opt-in
+and test-gated, with no change to production lowering or APIs.
+
 ## Experiment (RR6-O8)
 
 `crates/ratio-check/tests/obligations.rs` marks Apparitor's refusal path (`tools.dispatch` only

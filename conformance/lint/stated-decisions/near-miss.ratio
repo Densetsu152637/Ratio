@@ -1,0 +1,50 @@
+// expect: lint-ok
+// near-miss: W0201
+
+type Review = { flag: Bool }
+enum Topic { Work, Personal }
+enum Route { Accept, Archive }
+
+fn metadata(p: Prompt) -> { flag: Bool } {
+  let r = model.generate_as::<Review>(p)
+  { flag: r.flag }
+}
+
+fn computed_verdict() -> { pass: Bool } {
+  let score = formal.eval::<Bool>(expr, "1 > 0", {})
+  { pass: score.value }
+}
+
+fn route(p: Prompt) -> Route {
+  let topic = model.generate_as::<Topic>(p)
+  match topic {
+    Topic.Work => Route.Accept,
+    Topic.Personal => Route.Archive,
+  }
+}
+
+fn spread_override(p: Prompt) -> { ok: Bool } {
+  let reply = model.generate_as::<Review>(p)
+  let verdict = { ok: reply.flag }
+  { ..verdict, ok: false }
+}
+
+enum Attempt { Accept, Retry }
+
+fn formalise_status(p: Prompt) -> Attempt {
+  match think.formalise::<Float>(p, expr, { a: 1.0 }) {
+    Done { .. } => Attempt.Accept,
+    Failed { .. } => Attempt.Retry,
+  }
+}
+
+fn flags_map(p: Prompt) -> Map<Str, Bool> {
+  let reply = model.generate_as::<Review>(p)
+  { ok: reply.flag }
+}
+
+fn discarded_choice(p: Prompt) -> Attempt {
+  let reply = model.generate_as::<Review>(p)
+  let _ = if reply.flag { Attempt.Accept } else { Attempt.Retry }
+  Attempt.Retry
+}

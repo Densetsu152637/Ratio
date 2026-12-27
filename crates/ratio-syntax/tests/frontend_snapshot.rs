@@ -103,6 +103,15 @@ fn the_front_end_is_unchanged_on_every_conformance_source() {
     let want = fs::read_to_string(&snapshot)
         .unwrap_or_default()
         .replace("\r\n", "\n");
+    if want != text
+        && let Some(dir) = std::env::var_os("RATIO_SNAPSHOT_DIR").filter(|dir| !dir.is_empty())
+    {
+        let candidate = Path::new(&dir).join("frontend_snapshot.txt");
+        if let Err(err) = fs::write(candidate, &text) {
+            eprintln!("could not save frontend snapshot candidate: {err}");
+        }
+        panic!("the frontend snapshot differs from the checked-in baseline");
+    }
     assert!(
         want == text,
         "the front end's output changed (see the diff of the snapshot)"

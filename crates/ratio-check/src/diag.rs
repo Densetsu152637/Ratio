@@ -225,6 +225,32 @@ codes! {
     /// a `dialect` value that is neither `lite` nor `full` (R-HL/S10A, chapter 02,
     /// "Dialects").
     Dialect => "C0065",
+    /// An effect class other than `model` (`effects: x`), or a `fn` or harness declared
+    /// `effects: model` whose body makes an effect outside the class: directly, through a
+    /// function, prompt or harness it uses, by calling a harness value, or by taking a
+    /// parameter that holds a function or a harness (chapter 03, "Effect classes";
+    /// R-RT/EFFECT).
+    EffectClass => "C0066",
+    /// An invalid tunable range, default or declaration.
+    Tune => "C0067",
+    /// An invalid delegation slot or protocol contract (R-HL/R3).
+    Slot => "C0068",
+    /// A `model.loop` whose `max_steps` is or may be `none` (no step cap) with neither a `guard`
+    /// nor a `budget` written on a frame that encloses it in the text (chapter 06, `model`).
+    LoopBound => "C0069",
+    /// A section policy (`context { … }`, the configuration field `sections`) that is not an
+    /// entry's own with `context: main`, leaves out `manifest` or `turn`, names a section twice,
+    /// caps the memories below 0, or takes an order that is not one of its own sections
+    /// (chapter 04, "Section policies").
+    ContextPolicy => "C0070",
+    /// `model.generate_watched`'s `nudge` that is not a string literal without interpolation or a
+    /// declared `const`, or the built-in named as a value, where no `nudge` can be read
+    /// (chapter 05, "The loop watch").
+    LoopNudge => "C0071",
+    /// A scripting built-in of the testing host (`eval.script_model`, `eval.script_tool`,
+    /// `eval.script_agent`, `eval.agent_calls`) named outside a `test` block (chapter 06,
+    /// `eval`, "Scripting the host in tests").
+    TestOnly => "C0072",
 }
 
 impl Code {

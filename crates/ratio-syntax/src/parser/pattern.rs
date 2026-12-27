@@ -176,7 +176,7 @@ impl Parser {
                 }
                 self.expected("`,` or `}`");
             } else {
-                self.expected("a field name or `..`");
+                self.field_name_expected("a field name or `..`", "pattern");
             }
             self.skip_until(|k| matches!(k, TokenKind::Comma));
             if !self.eat(&TokenKind::Comma) {

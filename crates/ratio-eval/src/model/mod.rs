@@ -14,6 +14,7 @@
 //! with function values the interpreter makes itself ([`native`]).
 
 mod agent;
+pub(crate) mod agent_reports;
 mod answer;
 mod ask;
 mod cascade;
@@ -43,8 +44,8 @@ pub(crate) use quote::{
 };
 pub use spec::{CallKind, ModelSpec};
 pub(crate) use think::{
-    beam_search, best_of, check, debate, mcts, refine, self_consistency, tree_search, uncertainty,
-    until, vote,
+    beam_search, best_of, check, debate, loop_guard, mcts, refine, self_consistency, tree_search,
+    uncertainty, until, vote,
 };
 pub(crate) use util::{
     main_system, rec as util_rec, unit as util_unit, with_payload as util_payload,
@@ -266,8 +267,9 @@ pub(crate) struct Fork {
 }
 
 /// The task an effectful `model` or `think` built-in runs as, or `None` for one that is a
-/// plain host call (`model.chat`, `model.embed`, the engine reads). `sampling` is the frame's
-/// `Sampling` setting, which `think.needs_lookup` reads to tell whether its samples can differ.
+/// plain host call (`model.chat`, `model.embed`, the engine reads). Frame settings let
+/// `think.needs_lookup` inspect sampling and portable delegation identify its extraction model;
+/// its budget says whether something but a guard ends a `model.loop` with no step cap.
 ///
 /// # Errors
 ///
@@ -282,7 +284,8 @@ pub(crate) fn effect_task(
     node: NodeId,
     site: u32,
     secrets: bool,
-    sampling: Option<&Value>,
+    settings: Option<&crate::frame::Settings>,
+    budget: Option<&crate::frame::Caps>,
     loc: Loc,
 ) -> Result<Option<Box<dyn Task>>, RtError> {
     let c = Ctx {
@@ -295,11 +298,15 @@ pub(crate) fn effect_task(
         loc,
         secrets,
     };
+    if agent_reports::uses_reports(builtin) || &**builtin == "agents.delegate_report" {
+        let model = settings.and_then(|settings| settings.model.as_ref());
+        return agent_reports::start(c, heap, model).map(Some);
+    }
     if &**builtin == "model.stream" {
         return stream::start(c, heap).map(Some);
     }
     if &**builtin == "model.loop" {
-        return agent::start(c, heap).map(Some);
+        return agent::start(c, budget).map(Some);
     }
     if &**builtin == "model.cascade" {
         return cascade::start(c, heap).map(Some);
@@ -326,6 +333,7 @@ pub(crate) fn effect_task(
         return answer::start(c, heap).map(Some);
     }
     if &**builtin == "think.needs_lookup" {
+        let sampling = settings.and_then(|settings| settings.sampling.as_ref());
         let job = think::NeedsLookup::new(&c, heap.clone(), sampling)?;
         return Ok(Some(Box::new(ask::ModelTask::new(c, Box::new(job)))));
     }

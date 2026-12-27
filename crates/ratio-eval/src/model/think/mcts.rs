@@ -147,6 +147,13 @@ impl Task for Mcts {
             Resume::Value(v) => v,
             Resume::Raised(e) => return Err(e),
             Resume::Charged => return Err(bad(cx, "mcts resumed out of order", Labels::NONE)),
+            Resume::RefinementBegan(_) => {
+                return Err(bad(
+                    cx,
+                    "a refinement begin resumed an unrelated task",
+                    Labels::NONE,
+                ));
+            }
         };
         if self.expanding {
             self.expanding = false;

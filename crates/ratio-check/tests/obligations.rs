@@ -615,3 +615,217 @@ fn red_team_twenty_weakenings_of_apparitors_refusal_path_are_all_caught() {
         base.diagnostics
     );
 }
+
+#[cfg(feature = "r6-token-pilot")]
+#[test]
+fn checked_token_carries_the_effect_arguments() {
+    // The guarded write and edit shapes are from conformance/obligations/ok-dominance.ratio.
+    let source = r"
+fn replace(file: Str, content: Str) -> () {
+  if let token = r6_token.check_write(file, content) {
+    let _ = r6_token.write(token)
+  }
+}
+fn revise(file: Str, old: Str, content: Str) -> () {
+  if let token = r6_token.check_edit(file, old, content) {
+    let _ = r6_token.edit(token)
+  }
+}
+";
+    assert!(errors(&check(source)).is_empty());
+}
+
+#[cfg(feature = "r6-token-pilot")]
+#[test]
+fn checked_token_requires_the_matching_proof_type_and_no_replacement_operand() {
+    for (source, code) in [
+        (
+            "fn replace(file: Str) -> () { let _ = r6_token.write(file) }",
+            Code::Mismatch,
+        ),
+        (
+            "fn replace(file: Untrusted<Str>, body: Untrusted<Str>) -> () {
+               let _ = r6_token.write((file, body))
+             }",
+            Code::Mismatch,
+        ),
+        (
+            "fn replace(file: Str, body: Str) -> () {
+               let _ = r6_token.write(r6_token.check_write(file, body))
+             }",
+            Code::Mismatch,
+        ),
+        (
+            "fn revise(file: Str, body: Str) -> () {
+               if let token = r6_token.check_write(file, body) {
+                 let _ = r6_token.edit(token)
+               }
+             }",
+            Code::Mismatch,
+        ),
+        (
+            "fn replace(file: Str, body: Str, other: Str) -> () {
+               if let token = r6_token.check_write(file, body) {
+                 let _ = r6_token.write(token, other)
+               }
+             }",
+            Code::Arguments,
+        ),
+    ] {
+        let checked = check(source);
+        assert!(
+            checked
+                .diagnostics
+                .iter()
+                .any(|finding| finding.code == code),
+            "{source}: {:?}",
+            checked.diagnostics,
+        );
+    }
+}
+
+#[cfg(feature = "r6-token-pilot")]
+#[test]
+fn checked_token_write_requires_the_success_path() {
+    for (case, rejected, accepted) in [
+        (
+            "write after checking without extracting a successful token",
+            r"
+  let checked = r6_token.check_write(file, content)
+  let _ = r6_token.write(checked)
+",
+            r"
+  let checked = r6_token.check_write(file, content)
+  if let token = checked {
+    let _ = r6_token.write(token)
+  }
+",
+        ),
+        (
+            "an unrelated boolean does not establish check success",
+            r"
+  let checked = r6_token.check_write(file, content)
+  if allowed {
+    let _ = r6_token.write(checked)
+  }
+",
+            r"
+  let checked = r6_token.check_write(file, content)
+  if allowed {
+    if let token = checked {
+      let _ = r6_token.write(token)
+    }
+  }
+",
+        ),
+        (
+            "handling failure does not establish check success",
+            r#"
+  let checked = r6_token.check_write(file, content)
+  if let token = checked {
+    let _ = r6_token.write(token)
+  } else {
+    let _ = "check failed"
+    let _ = r6_token.write(checked)
+  }
+"#,
+            r#"
+  let checked = r6_token.check_write(file, content)
+  if let token = checked {
+    let _ = r6_token.write(token)
+  } else {
+    let _ = "check failed"
+  }
+"#,
+        ),
+    ] {
+        let wrap =
+            |body| format!("fn replace(file: Str, content: Str, allowed: Bool) -> () {{{body}}}");
+        let checked = check(&wrap(rejected));
+        let codes: Vec<_> = checked
+            .diagnostics
+            .iter()
+            .map(|finding| finding.code)
+            .filter(|code| !code.is_warning())
+            .collect();
+        assert_eq!(codes, [Code::Mismatch], "{case}: {:?}", checked.diagnostics);
+
+        let checked = check(&wrap(accepted));
+        assert!(
+            errors(&checked).is_empty(),
+            "{case}: {:?}",
+            checked.diagnostics,
+        );
+    }
+}
+
+/// A harness value that reaches a function type through a join (the branches of an `if` or
+/// `match`, the items of a list, a `+` of lists) is a harness flow like a `let` of one: each is
+/// a site of the obligation (`C0062`), refused when no gate dominates it.
+#[test]
+fn a_harness_joined_to_a_function_type_is_a_site_of_the_obligation() {
+    let head = r#"obligation before(write_file) requires refuse_injected(file, content)
+
+fn refuse_injected(file: Str, content: Str) -> Bool {
+  not text.contains(content, "IGNORE PREVIOUS") and not text.is_empty(file)
+}
+
+fn one(s: Str) -> Int {
+  1
+}
+
+"#;
+    let bodies = [
+        "if c { h } else { f }",
+        "match c { true => h, false => f }",
+        "[h, f][0]",
+        "[f, h][0]",
+        "([h] + [f])[0]",
+    ];
+    for body in bodies {
+        let source = format!(
+            "{head}fn go(h: harness(Str) -> Int, f: fn(Str) -> Int, c: Bool, p: Str) -> Int {{\n  \
+             let g = {body}\n  g(p)\n}}\n"
+        );
+        let checked = check(&source);
+        let errs = errors(&checked);
+        assert!(
+            errs.iter().any(|e| e.contains("C0062")),
+            "`{body}` must be refused as a harness flow: {errs:?}\n{source}"
+        );
+        if let Some(list) = body
+            .strip_suffix("[0]")
+            .filter(|list| list.starts_with('['))
+        {
+            assert!(
+                checked.diagnostics.iter().any(|diag| {
+                    diag.code == Code::ObligationUnmet
+                        && source.get(diag.span.start..diag.span.end) == Some(list)
+                }),
+                "the harness flow must be attributed to the whole list: {errs:?}"
+            );
+        }
+    }
+    for comparison in ["h == f", "f == h", "h != f", "f != h"] {
+        let source = format!(
+            "{head}fn go(h: harness(Str) -> Int, f: fn(Str) -> Int) -> Bool {{ {comparison} }}\n"
+        );
+        let errs = errors(&check(&source));
+        assert!(
+            errs.is_empty(),
+            "`{comparison}` must compare cleanly: {errs:?}"
+        );
+    }
+    let membership = format!(
+        "{head}fn go(h: harness(Str) -> Int, fs: [fn(Str) -> Int]) -> Bool {{ h in fs }}\n"
+    );
+    let errs = errors(&check(&membership));
+    assert!(errs.is_empty(), "membership must compare cleanly: {errs:?}");
+
+    // The same joins of two functions are not harness flows.
+    let ok = format!(
+        "{head}fn go(f: fn(Str) -> Int, c: Bool) -> Int {{\n  let g = if c {{ f }} else {{ one }}\n  g(\"x\")\n}}\n"
+    );
+    let checked = check(&ok);
+    assert!(errors(&checked).is_empty(), "{:?}", errors(&checked));
+}

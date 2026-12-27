@@ -1,0 +1,8 @@
+// expect: check-error C0066 at 7:3
+
+// The effect class `model` refuses `think.clarify`, which asks the person (chapter 03,
+// "Effect classes").
+
+fn ask(q: Untrusted<Str>) -> UserText? effects: model {
+  think.clarify("the file", [q])
+}

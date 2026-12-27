@@ -1,0 +1,9 @@
+// expect: check-ok
+
+// `think.loop_guard(n, k)` is a pure built-in whose function has no effects to check, so it may
+// stand as `model.stream`'s `until` where a closure or a named function would (`C0041` refuses
+// any other function value).
+fn guarded() -> Untrusted<Streamed> {
+  model.stream(prompt { task "hi" }, |d: Untrusted<Str>| session.stream(d),
+    until: think.loop_guard(6, 3))
+}

@@ -11,6 +11,10 @@ use super::nodes::NodeId;
 #[derive(Debug)]
 pub(crate) enum PItemKind {
     Func(u32),
+    Slot {
+        default: u32,
+        selected: u32,
+    },
     Const {
         node: NodeId,
         slots: u32,

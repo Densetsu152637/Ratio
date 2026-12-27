@@ -1322,6 +1322,7 @@ impl Gen {
                 name: id(self.rng.pick(&["LIMIT", "NAME", "C"])),
                 ty: self.opt(1, 2, |g| g.ty(2)),
                 value: self.expr(d),
+                tune: None,
             }),
             4 | 5 => {
                 let name = self.lower();
@@ -1331,6 +1332,7 @@ impl Gen {
                     type_params: self.type_params(),
                     params: self.params(d),
                     ret: self.opt(1, 2, |g| g.ret_ty(2)),
+                    effects: self.opt(1, 4, |_| id("model")),
                     body: self.block(d, 0, 3),
                     where_,
                 })
@@ -1342,6 +1344,7 @@ impl Gen {
                     name,
                     params: self.params(d),
                     ret: self.opt(1, 2, |g| g.ret_ty(2)),
+                    effects: self.opt(1, 4, |_| id("model")),
                     config: self.opt(1, 2, |g| g.record(d.min(2))),
                     body: self.block(d, 0, 3),
                     where_,

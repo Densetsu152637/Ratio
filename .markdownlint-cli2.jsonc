@@ -3,6 +3,7 @@
     "MD013": false,
     "MD024": { "siblings_only": true },
     "MD033": false,
+    "MD041": { "front_matter_title": "^\\s*(?:title\\s*[:=]|section:\\s*(?:Added|Changed|Fixed|Removed|Security|Docs)\\s*$)" },
     "MD060": false
   },
   "ignores": ["target/**"]

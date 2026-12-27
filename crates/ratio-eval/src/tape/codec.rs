@@ -10,7 +10,10 @@
 //! the prepared program's own, so names are what a later run of the program reads back. Writing
 //! and reading one needs that program ([`encode_in`], [`decode_in`]); without it a variant is
 //! refused, so a digest (which never has the program) is that of earlier versions. Other kinds
-//! (functions, maps) never come from a host and are not written.
+//! (functions, maps) never come from a host and are not written. Image arguments contribute
+//! only their content identifiers and metadata to digests. The one image a tape stores is a
+//! `tools.browser_screenshot` answer (`["img",mime,width,height,base64]`, see [`encode_answer`]):
+//! any other answer holding an image, such as a `session.turn()` attachment, cannot be recorded.
 
 use std::sync::Arc;
 
@@ -51,6 +54,18 @@ pub(crate) fn encode_in(v: &Value, labels: bool, program: Option<&Prepared>) -> 
         Repr::Duration(d) => tag("d", [J::Int(*d)]),
         Repr::Money(m) => tag("m", [J::Int(*m)]),
         Repr::Str(s) => tag("s", [J::Str(s.as_str().to_owned())]),
+        Repr::Image(image) if !labels => tag(
+            "image",
+            [
+                J::Str(image.sha256().to_owned()),
+                J::Str(image.mime().to_owned()),
+                J::Int(i64::from(image.width())),
+                J::Int(i64::from(image.height())),
+            ],
+        ),
+        Repr::Image(_) => {
+            return Err("image values must be supplied again as current-run input".to_owned());
+        }
         Repr::List(l) => {
             let mut xs = Vec::new();
             let mut err = None;
@@ -90,6 +105,37 @@ pub(crate) fn encode_in(v: &Value, labels: bool, program: Option<&Prepared>) -> 
         tag("L", [J::Int(i64::from(v.labels.bits())), inner])
     } else {
         inner
+    })
+}
+
+/// Encodes a host's answer to `builtin`: as [`encode_in`] with labels, except that the image
+/// `tools.browser_screenshot` answers with is stored with its bytes, so a replay can give it back.
+pub(crate) fn encode_answer(
+    builtin: &str,
+    v: &Value,
+    program: Option<&Prepared>,
+) -> Result<J, String> {
+    let Some(image) = v
+        .as_image()
+        .filter(|_| builtin == "tools.browser_screenshot")
+    else {
+        return encode_in(v, true, program);
+    };
+    let mut bytes = String::new();
+    crate::builtins::codec::write_base64(image.bytes(), &mut bytes);
+    let inner = tag(
+        "img",
+        [
+            J::Str(image.mime().to_owned()),
+            J::Int(i64::from(image.width())),
+            J::Int(i64::from(image.height())),
+            J::Str(bytes),
+        ],
+    );
+    Ok(if v.labels.is_empty() {
+        inner
+    } else {
+        tag("L", [J::Int(i64::from(v.labels.bits())), inner])
     })
 }
 
@@ -260,6 +306,19 @@ impl Node<'_> {
                 let v = self.decode(self.arg(2)?)?;
                 let own = v.labels | Labels::from_bits(b);
                 v.with_labels(own)
+            }
+            // Checked again as a host's own image is (size, dimensions, signature).
+            "img" => {
+                let (J::Str(mime), J::Int(w), J::Int(h), J::Str(data)) =
+                    (self.arg(1)?, self.arg(2)?, self.arg(3)?, self.arg(4)?)
+                else {
+                    return Err(bad());
+                };
+                let mut bytes = Vec::new();
+                crate::builtins::codec::b64_decode(data.as_bytes(), &mut bytes).ok_or_else(bad)?;
+                let w = u32::try_from(*w).map_err(|_| bad())?;
+                let h = u32::try_from(*h).map_err(|_| bad())?;
+                Value::host_image(mime, w, h, bytes).map_err(|f| fault(&f))?
             }
             "u" => Value::unit(),
             "n" => Value::none(),
@@ -531,6 +590,30 @@ pub(crate) fn request_text(builtin: &str, args: &[(Arc<str>, Value)]) -> String 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn image_digests_bind_the_payload_and_order_without_storing_images() {
+        // The codec has no decoder. These opaque inputs have a PNG signature and distinct
+        // payloads at the same size and dimensions.
+        let image = |payload: &[u8]| {
+            let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+            bytes.extend_from_slice(payload);
+            Value::image(&Heap::unmetered(), "image/png", 1, 1, bytes).unwrap()
+        };
+        let first = image(b"first-payload");
+        let second = image(b"other-payload");
+        let args = |items| {
+            let attachments = Value::list(items).unwrap();
+            request_text("example", &[(Arc::from("images"), attachments)])
+        };
+        let ordered = args(vec![first.clone(), second.clone()]);
+        assert_ne!(ordered, args(vec![second.clone(), first.clone()]));
+        assert_ne!(ordered, args(vec![second.clone(), second]));
+        assert!(!ordered.contains("first-payload"));
+        assert!(!ordered.contains("other-payload"));
+        assert!(encode(&first, true).is_err());
+        assert!(decode(&encode(&first, false).unwrap()).is_err());
+    }
 
     /// A `Verified` is written as a fixed token: the digest, keyed per process, never reaches a
     /// tape's request digests (which cover an effect's arguments with this encoding), and the

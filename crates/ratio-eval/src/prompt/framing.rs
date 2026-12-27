@@ -88,11 +88,10 @@ fn must_defuse(rest: &str, own: &str) -> bool {
             }
             continue;
         }
-        let f = fold(c);
-        if !(f.is_ascii_alphanumeric() || f == '_') {
+        let Some(f) = fold(c) else {
             break;
-        }
-        name.push(f);
+        };
+        name.push_str(f);
         advance(&mut it);
         if name.len() > MAX_NAME {
             break;

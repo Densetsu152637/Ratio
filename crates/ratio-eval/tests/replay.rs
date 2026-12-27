@@ -9,6 +9,8 @@
     reason = "programs, hosts and tapes named briefly"
 )]
 
+#[path = "replay/resume.rs"]
+mod resume;
 mod support;
 
 use std::path::Path;

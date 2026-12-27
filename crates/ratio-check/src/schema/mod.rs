@@ -155,6 +155,9 @@ enum Shape {
 }
 
 fn shape(types: &mut Types, t: TypeId) -> Shape {
+    if types.is_locked(t) {
+        return Shape::Not("a `Locked`, which only commitment-checked refinement returns");
+    }
     match types.get(t).clone() {
         Ty::Unit
         | Ty::Bool

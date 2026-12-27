@@ -85,7 +85,8 @@ fi
 all_docs=true
 while IFS=$'\t' read -r status path; do
   ok=false
-  if [ "$status" = A ] || [ "$status" = M ]; then
+  # The CLI registry test embeds the lint README as a build input.
+  if [[ "$path" != crates/ratio-lint/README.md && ( "$status" == A || "$status" == M ) ]]; then
     for re in "${ALLOW[@]}"; do
       if [[ "$path" =~ $re ]]; then ok=true; break; fi
     done

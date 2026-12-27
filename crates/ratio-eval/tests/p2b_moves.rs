@@ -3,7 +3,7 @@
 //! no update is ever seen through anything else that holds the value: another local, a closure,
 //! a concurrent branch, the package state, a cache, the session store or a tape. Each program
 //! is run with the fast paths on and off, which must agree on the value, labels, steps and
-//! yields (the golden table, `p2_golden.rs`, checks the heap and every other column against
+//! yields (the harness in `p2_golden/mod.rs` checks the heap and every other column against
 //! `main` before the slice).
 
 mod support;

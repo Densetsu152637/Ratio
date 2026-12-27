@@ -1,0 +1,28 @@
+// expect: check-error C0062 at 21:27
+// expect: check-error C0062 at 27:9
+
+// A harness value is opaque, so calling it is a site of every obligation. Bound to a function
+// type (`harness <: fn`) it is called as a plain function value: the flow itself is the site,
+// and an undominated one is refused.
+
+obligation before(write_file) requires refuse_injected(file, content)
+
+/// Whether a write is free of injected instructions.
+fn refuse_injected(file: Str, content: Str) -> Bool {
+  not text.contains(content, "IGNORE PREVIOUS") and not text.is_empty(file)
+}
+
+fn apply(f: fn(Str) -> Int, p: Str) -> Int {
+  f(p)
+}
+
+// Bound by `let` to a function type, then called.
+fn bound(h: harness(Str) -> Int, p: Str) -> Int {
+  let f: fn(Str) -> Int = h
+  f(p)
+}
+
+// Passed where a function value is expected.
+fn passed(h: harness(Str) -> Int, p: Str) -> Int {
+  apply(h, p)
+}

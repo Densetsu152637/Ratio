@@ -1,0 +1,31 @@
+// expect: lint W0201 at 12:7 level warn
+// expect: lint W0201 at 17:11 level warn
+// expect: lint W0201 at 23:12 level warn
+// expect: lint W0201 at 29:11 level warn
+// only: W0201
+
+type Review = { approved: Bool, confidence: Float }
+
+fn check_review(p: Prompt) -> CheckReport {
+  let review = model.generate_as::<Review>(p)
+  review |> think.check(checks:
+      [{ name: "approved", run: |candidate| candidate.approved }])
+}
+
+fn stop_on_review(p: Prompt) -> Iterated<Int> {
+  think.until(0, step: |count| count + 1,
+    stop: { max_rounds: 3, until: |round| model.generate_as::<Review>(p).approved })
+}
+
+fn stop_sampling_on_confidence(p: Prompt) -> Scored<Int> {
+  let review = model.generate_as::<Review>(p)
+  think.best_of(3, || 1, early_stop: true, good_enough: 0.9,
+    score: |candidate| review.confidence)
+}
+
+fn stop_on_round_score(p: Prompt) -> Iterated<Int> {
+  let review = model.generate_as::<Review>(p)
+  think.until(0, step: |count| count + 1,
+    stop: { max_rounds: 3, until: |round| (round.score ?? 0.0) >= 0.9 },
+    score: |count| review.confidence)
+}
