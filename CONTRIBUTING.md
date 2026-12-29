@@ -34,6 +34,19 @@ CI (`.github/workflows/ci.yml`) runs on pull requests, merge groups, nightly and
 | `workflows` | actionlint (the image pinned by digest), and the runner-routing guard with its tests |
 | `CI gate` | Requires the checks selected for this run. A full-suite run must pass every OS leg, conformance and MSRV as well as the always-run checks |
 
+### Dependency updates
+
+GitHub reads [.github/dependabot.yml](.github/dependabot.yml) from the default branch,
+`experimental`. After merge, check the Dependabot update logs for both the root Cargo workspace
+and GitHub Actions. Weekly version updates target `experimental` and group minor and patch
+updates by ecosystem. Review major upgrades separately. Security updates follow the repository's
+security settings.
+
+Review the lockfile for Rust 1.89 compatibility and check each action's pinned commit against its
+upstream release. A minor version change in a pre-1.0 crate can break callers. Keep the normal PR
+checks and manual merge process. Ratio has no pinned dependency on another Imperium repository
+in these manifests. Downstream consumers manage their own Ratio pins.
+
 ### Release-train CI
 
 A pull request into a `release/*` branch starts no hosted CI; the release train's own pull request
