@@ -133,6 +133,7 @@ check() { # check <what> <jq change> <verdicts>
 }
 none='linux=fail windows=fail macos=fail'
 check "release run 0.10.0" . 'linux=pass windows=pass macos=pass'
+check "paused macOS has no passing evidence" 'map(select(.name != "rust (macos-latest)"))' 'linux=pass windows=pass macos=fail'
 check "a failed Windows job" '(.[] | select(.name == "rust (windows-latest)")).conclusion = "failure"' 'linux=pass windows=fail macos=pass'
 check "a failed shared job" '(.[] | select(.name == "conformance")).conclusion = "failure"' "$none"
 check "another skipped job still fails" '(.[] | select(.name == "msrv")).conclusion = "skipped"' "$none"

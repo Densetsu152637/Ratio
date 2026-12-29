@@ -1136,8 +1136,8 @@ guarded-site facts that let `--deny model_guard` re-emit a site under `@allow(mo
 
 ## Testing principles
 
-- **CI is the gate.** Unit, property and conformance tests run in this repository's CI on Linux,
-  Windows and macOS; engine, parity and client tests in Imperium's. Nothing needs a local model,
+- **CI is the gate.** Unit, property and conformance tests run in this repository's CI on Linux
+  and Windows. Engine, parity and client tests run in Imperium's CI. Nothing needs a local model,
   a GPU or a network; a local `cargo test` here is an ordinary build.
 - **A fake model, never a real one.** The scripted host (in this repository) and the scripted
   OpenAI-compatible endpoint (for engine tests) answer from fixtures; they also check the

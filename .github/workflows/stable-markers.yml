@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [linux, windows, macos]
+        os: [linux, windows]
     concurrency:
       group: experimental-marker-${{ matrix.os }}
       cancel-in-progress: false
