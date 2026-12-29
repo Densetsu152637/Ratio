@@ -51,7 +51,7 @@ jobs:
           CI_WORKFLOW: .github/workflows/ci.yml
           CI_WAIT_MINUTES: "5"
         run: |
-          for os in linux windows macos; do
+          for os in linux windows; do
             out="$(mktemp)"
             GITHUB_OUTPUT="$out" bash scripts/ci/ci-os-status.sh "$GITHUB_SHA" "$os"
             grep -qx passed=true "$out" || { echo "CI did not pass on $os for $GITHUB_SHA." >&2; exit 1; }

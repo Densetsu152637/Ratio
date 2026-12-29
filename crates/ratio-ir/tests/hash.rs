@@ -1,4 +1,4 @@
-//! The IR hash: stable across platforms (a snapshot CI checks on Linux, Windows and macOS),
+//! The IR hash: stable across platforms (a snapshot CI checks on Linux and Windows),
 //! blind to layout and comments, sensitive to meaning, and numbering every expression once.
 
 use ratio_ir::{ExprKind, IR_VERSION, Program, canon};

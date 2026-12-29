@@ -26,7 +26,7 @@ CI (`.github/workflows/ci.yml`) runs on pull requests, merge groups, nightly and
 
 | Job | What it runs |
 | --- | --- |
-| `rust` (Linux, Windows, macOS) | `scripts/check-rust.sh`: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, and the tests under `cargo nextest` plus the doctests (the whole workspace; on a pull request the affected packages, see "Faster CI") |
+| `rust` (Linux and Windows) | `scripts/check-rust.sh`: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, and the tests under `cargo nextest` plus the doctests (the whole workspace; on a pull request the affected packages, see "Faster CI") |
 | `conformance` | The conformance runner (`cargo test -p ratio-syntax --test conformance`) and the check that the corpus and the specification agree (`cargo test -p ratio-lang --test spec`) |
 | `msrv` | `cargo +1.89 check --workspace --all-targets --locked` |
 | `docs` | markdownlint over every Markdown file (`.markdownlint-cli2.jsonc`), and `scripts/ci/check-links.py` for relative links and heading anchors |
@@ -42,10 +42,15 @@ into `main` or `experimental` runs the full suite, and so is the gate for every 
 commit's copy of `scripts/ci/train-scope.py`, with full CI when that policy cannot be read.
 
 Name the next train for its target version, such as `release/0.8.1`, and create it from a commit
-that includes the CI policy. The train's aggregate PR runs the full workspace suite on Linux,
-Windows and macOS plus conformance and MSRV, and nothing runs on a push to the train branch or `main`. PR label
-changes and retargeting rerun the decision. The release tag workflow requires that run to have passed on all
-three systems.
+that includes the CI policy. The train's aggregate PR runs the full workspace suite on Linux
+and Windows plus conformance and MSRV, and nothing runs on a push to the train branch or `main`. PR label
+changes and retargeting rerun the decision. The release tag workflow requires that run to have passed on both
+systems.
+
+**Platform test pause.** The owner has suspended macOS and phone tests until the owner explicitly
+re-enables them. Ratio has no phone job. Keep the existing macOS stability tag at its last verified
+commit. When testing resumes, restore the macOS Rust matrix entry and runner mapping, required jobs,
+release evidence and marker matrix together. Update the workflow assertions in the same change.
 
 ### Snapshot failures
 
@@ -60,7 +65,7 @@ fail CI, and the check writes candidate output to temporary storage for comparis
 faster. An ordinary PR into `main` requires all OS legs when Rust checks are selected by the
 affected-package and documentation rules. An `experimental` integration PR into `main` runs the
 full suite. `needs:` would wait for a
-stuck macOS runner, so two gate jobs exist, exclusive by their `if:`: `CI gate` (`gate`; needs every
+stuck runner, so two gate jobs exist, exclusive by their `if:`: `CI gate` (`gate`; needs every
 job; skipped on a pull request into `experimental`) and `CI gate (experimental)` (`gate-any-os`; the
 reverse). The names differ on purpose: GitHub counts a skipped job as success, so a skipped twin
 named `CI gate` could satisfy a requirement on `CI gate` before the full gate, which waits for
@@ -69,13 +74,13 @@ every leg, has a check run. Tooling that watches a pull request into `experiment
 
 `gate-any-os` waits for the OS-independent jobs and then uses `scripts/ci/gate-any-os.sh` to poll
 the run's job list every 30 seconds. For an ordinary PR, one green Rust leg passes the gate.
-For train, release and security PRs, each of the three named OS jobs must pass.
+For train, release and security PRs, both named OS jobs must pass.
 `scripts/ci/test-gate-any-os.sh` covers the polling decisions.
 
 **Stability markers.** After a push to `experimental` (never from a fork),
 `.github/workflows/stable-markers.yml` reads the release pull request's CI run and runs
 `scripts/ci/stable-markers.sh`. For each OS
-(`windows`, `linux`, `macos`) whose legs all passed for that commit it moves the lightweight tag
+(`windows`, `linux`) whose legs all passed for that commit it moves the lightweight tag
 `experimental-stable-<os>` to it (a forced `PATCH` of `git/refs/tags/...`; a `POST` when missing), only
 forward (the commit the marker holds must be an ancestor of the new one, so rerunning an old run
 cannot move it back); an
@@ -173,7 +178,7 @@ labels, matrices, env, a `.yaml` file) and requires the guard to catch it.
 
 | Job | Runner for an owner pull request with the switch on | Stays hosted because |
 | --- | --- | --- |
-| `rust` | Windows leg: `imperium-local`; the Linux and macOS legs hosted | the other two legs are the cross-platform check |
+| `rust` | Windows uses `imperium-local` | Linux provides the cross-platform check |
 | `changes`, `quick`, `quick (windows)` | hosted | Scope selection and node checks |
 | `conformance`, `msrv`, `docs`, `license`, `workflows` | hosted | Linux jobs (`workflows` runs actionlint in a Docker container) |
 | `CI gate` (`gate`, `gate-any-os`), `stable-markers`, `release` | hosted | the required gate and the release never depend on a local machine |
@@ -196,7 +201,7 @@ chapters and headings it tests; the `spec` test fails otherwise. Files are byte-
 Releases are tags `vX.Y.Z` on `main`, made only from a commit whose CI is green, with the
 workspace version bumped to match. `.github/workflows/release.yml` runs on every pushed `v*` tag
 and creates the GitHub release only if the tagged commit is on `main`, the release pull request's
-CI run passed on all three systems, and the workspace version equals the tag.
+CI run passed on Linux and Windows, and the workspace version equals the tag.
 
 The maintainer protects tags with a repository ruleset (Settings, Rules, Rulesets): target
 `v*` tags, restrict creation to the maintainer, and block updates and deletions. It is a

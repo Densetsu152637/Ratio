@@ -77,5 +77,5 @@ types and defaults for a host's `run_harness` decoding; it is not part of the ca
 `tests/lowering_snapshot.rs` pins the IR hash, closure hash, overlay hash, canonical text and the
 whole lowered program of every conformance program that checks cleanly (`RATIO_BLESS=1` rewrites
 `tests/lowering_snapshot.txt`); a restructuring of the lowering must leave it unchanged.
-`tests/hash.rs` holds a hash snapshot that CI checks on Linux, Windows and macOS, and checks that
+`tests/hash.rs` holds a hash snapshot that CI checks on Linux and Windows, and checks that
 layout does not change the hash, that meaning does, and that every expression has its own site.

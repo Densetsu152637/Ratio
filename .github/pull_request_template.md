@@ -23,7 +23,7 @@ Fixes #
 
 ## Validation
 
-<!-- Report the checks selected by CI and their results. Quick CI covers Rust format, Clippy and Cargo metadata plus docs, license and workflow checks. Full CI includes Rust on Linux, Windows and macOS, conformance and MSRV. Include the result of `CI gate` or `CI gate (experimental)`, according to the base. -->
+<!-- Report the checks selected by CI and their results. Quick CI covers Rust format, Clippy and Cargo metadata plus docs, license and workflow checks. Full CI includes Rust on Linux and Windows, conformance and MSRV. Include the result of `CI gate` or `CI gate (experimental)`, according to the base. -->
 
 <!-- Quick CI applies to ordinary nodes when the base includes the release-train CI policy. Security and full-CI labels, sensitive paths, version metadata, build or workflow changes, integration heads and an unreadable policy or diff require full CI. -->
 

@@ -225,7 +225,7 @@ jobs:
           RATIO_RUST_CLI: ${{ needs.changes.outputs.rust_cli }}
         run: bash scripts/check-rust.sh
 
-  # fmt, clippy -D warnings and every test, on the three platforms Imperium ships for. On a pull
+  # fmt, clippy -D warnings and every test, on Linux and Windows. On a pull
   # request, clippy and the tests cover the affected packages only (RATIO_RUST_PACKAGES).
   rust:
     name: rust (${{ matrix.os }})
@@ -236,12 +236,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
         # `runner` is the local runner for the Windows leg (scripts/ci/check-runner-routing.py).
         include:
           - { os: ubuntu-latest, runner: ubuntu-latest }
           - { os: windows-latest, runner: "imperium-local" }
-          - { os: macos-latest, runner: macos-latest }
     runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'Densetsu152637' && vars.IMPERIUM_LOCAL_RUNNERS == 'on') && matrix.runner || matrix.os }}
     timeout-minutes: 30
     steps:
@@ -471,7 +470,7 @@ jobs:
 
   # The `CI gate (experimental)` of a pull request into `experimental` (experimental PRs iterate faster): the
   # OS-independent jobs (conformance, msrv, docs, license, workflows) must pass as in `gate`, but
-  # `rust` (Linux, Windows, macOS legs) needs only ONE green leg, and the gate does not wait for the
+  # `rust` (Linux and Windows legs) needs only ONE green leg, and the gate does not wait for the
   # others once it has one on an ordinary experimental PR. Full-suite PRs need all legs.
   # `rust` is outside `needs` so scripts/ci/gate-any-os.sh can read the job list through the API
   # (actions: read) and wait for the appropriate legs. Main PRs, pushes and merge groups use `gate`,
@@ -523,7 +522,7 @@ jobs:
           FAST_PATH: ${{ needs.changes.outputs.fast_path == 'true' }}
         run: |
           if [ "$SCOPE" != existing ]; then
-            export REQUIRED_JOBS='rust (ubuntu-latest);rust (windows-latest);rust (macos-latest)'
+            export REQUIRED_JOBS='rust (ubuntu-latest);rust (windows-latest)'
           elif [ "$FAST_PATH" != true ]; then
             export FAMILIES=rust
           fi

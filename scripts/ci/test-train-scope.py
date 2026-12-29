@@ -56,8 +56,17 @@ class TrainScopeTests(unittest.TestCase):
         push = re.search(r"^  push:\n((?:    .*\n)+)", text, re.MULTILINE).group(1)
         self.assertIn("    branches: ['train/**']\n", push)
 
+        # Keep the owner pause aligned across scheduling, required checks and publication.
+        self.assertIn("os: [ubuntu-latest, windows-latest]", text)
+        self.assertIn("export REQUIRED_JOBS='rust (ubuntu-latest);rust (windows-latest)'", text)
+        self.assertNotIn("macos-", text.lower())
+        release = workflow.with_name("release.yml").read_text(encoding="utf-8")
+        markers = workflow.with_name("stable-markers.yml").read_text(encoding="utf-8")
+        self.assertIn("for os in linux windows; do", release)
+        self.assertIn("os: [linux, windows]", markers)
+
     def test_table(self):
-        """Changed paths to jobs: quick is Linux, quick-windows adds Windows, full adds macOS."""
+        """Changed paths to jobs: quick is Linux, quick-windows adds Windows, full runs both suites."""
         table = (
             (("crates/ratio-ir/src/lib.rs",), "quick", "existing"),
             (("crates/ratio/src/suite/builtin_canary.rs", "changelog.d/suite.md"), "quick", "existing"),
