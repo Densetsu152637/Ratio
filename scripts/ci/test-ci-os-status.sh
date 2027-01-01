@@ -151,7 +151,7 @@ promotion_setup; change promotion-runs.json '.[0].workflow_runs[0].head_sha = "f
 promotion_setup; change promotion-runs.json '.[0].workflow_runs[0].path = ".github/workflows/other.yml"'; RELEASE_BASE=main expect_no_proof "wrong trusted workflow"
 promotion_setup; change promotion-runs.json '.[0].workflow_runs[0].event = "pull_request"'; RELEASE_BASE=main expect_no_proof "wrong workflow event"
 promotion_setup; change promotion-runs.json '.[0].workflow_runs[0].run_attempt = 2'; RELEASE_BASE=main expect "same run ID rerun attempt" true true
-promotion_setup; change promotion-runs.json '.[0] as $p | [$p, ($p | .workflow_runs[0].id = 92)] | map(.total_count = 2)'; RELEASE_BASE=main expect_no_proof "duplicate dispatch on later page is ambiguous"
+promotion_setup; change promotion-runs.json '.[0] as $p | [($p | .workflow_runs[0].id = 90 | .workflow_runs[0].conclusion = "cancelled"), ($p | .workflow_runs[0].id = 92 | .workflow_runs[0].conclusion = "success")] | map(.total_count = 2)'; cp "$work/jobs-91.json" "$work/jobs-92.json"; RELEASE_BASE=main expect_no_proof "early-cancelled dispatch plus later duplicate is ambiguous"
 promotion_setup; change promotion-runs.json '.[0].total_count = 2'; RELEASE_BASE=main expect_no_proof "incomplete dispatch pagination"
 promotion_setup; change jobs-91.json '.jobs[-1].name = "promotion proof pr=8"'; RELEASE_BASE=main expect_no_proof "wrong proof tuple"
 promotion_setup; change jobs-91.json '.jobs[-1].conclusion = "failure"'; RELEASE_BASE=main expect_no_proof "failed current promotion attempt"
