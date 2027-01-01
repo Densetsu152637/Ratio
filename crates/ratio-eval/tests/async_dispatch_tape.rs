@@ -36,6 +36,13 @@ fn run() -> Int {
 }
 "#;
 
+const QUEUED_START_SOURCE: &str = r#"
+fn run(calls: [ToolCall]) -> Int {
+  let receipt = tools.start(context.main(), calls)
+  receipt.accepted.len()
+}
+"#;
+
 struct WakeCount(std::sync::atomic::AtomicUsize);
 impl Wake for WakeCount {
     fn wake(self: Arc<Self>) {
@@ -248,6 +255,95 @@ fn async_await_next_is_recorded_and_replayed_without_live_wait_dispatch() {
     );
 }
 
+#[test]
+fn queued_starts_across_owners_replay_without_live_tool_effects() {
+    let program = support::prepared(QUEUED_START_SOURCE);
+    let fixture = async_host::AsyncHost::new();
+    let owner_a = Arc::clone(&fixture);
+    let owner_b = owner_a.new_owner();
+    let calls_a = tool_calls("owner-a", 200);
+    let calls_b = tool_calls("owner-b", 100);
+    for index in 0..200 {
+        fixture.hold(&format!("owner-a-{index}"));
+    }
+    for index in 0..100 {
+        fixture.hold(&format!("owner-b-{index}"));
+    }
+
+    let host_a = owner_a.host_for(&program);
+    let host_b = owner_b.host_for(&program);
+    let recording_a = Arc::new(TapeHost::record(
+        Arc::clone(&host_a) as Arc<dyn Host>,
+        RecordOptions::new(KEY).expect("owner A recording key"),
+    ));
+    let recording_b = Arc::new(TapeHost::record(
+        Arc::clone(&host_b) as Arc<dyn Host>,
+        RecordOptions::new(KEY).expect("owner B recording key"),
+    ));
+    assert!(matches!(
+        run_async_with_calls(&program, &recording_a, &host_a.scripted().session(), calls_a.clone()),
+        Outcome::Returned(value) if value.as_int() == Some(200)
+    ));
+    assert!(matches!(
+        run_async_with_calls(&program, &recording_b, &host_b.scripted().session(), calls_b.clone()),
+        Outcome::Returned(value) if value.as_int() == Some(100)
+    ));
+    assert_eq!(fixture.active_count(), 256);
+    assert_eq!(fixture.queued_count(), 44);
+    let tape_a = recording_a.tape();
+    let tape_b = recording_b.tape();
+    assert!(tape_a.starts_with(r#"{"tape":10,"#));
+    assert!(tape_b.starts_with(r#"{"tape":10,"#));
+
+    let fresh = async_host::AsyncHost::new();
+    let fresh_a = Arc::clone(&fresh);
+    let fresh_b = fresh_a.new_owner();
+    let fresh_host_a = fresh_a.host_for(&program);
+    let fresh_host_b = fresh_b.host_for(&program);
+    let replay_a = Arc::new(
+        TapeHost::replay(
+            Arc::clone(&fresh_host_a) as Arc<dyn Host>,
+            &tape_a,
+            ReplayOptions::default(),
+        )
+        .expect("owner A queue tape loads"),
+    );
+    let replay_b = Arc::new(
+        TapeHost::replay(
+            Arc::clone(&fresh_host_b) as Arc<dyn Host>,
+            &tape_b,
+            ReplayOptions::default(),
+        )
+        .expect("owner B queue tape loads"),
+    );
+    assert!(matches!(
+        run_async_with_calls(&program, &replay_a, &fresh_host_a.scripted().session(), calls_a),
+        Outcome::Returned(value) if value.as_int() == Some(200)
+    ));
+    assert!(matches!(
+        run_async_with_calls(&program, &replay_b, &fresh_host_b.scripted().session(), calls_b),
+        Outcome::Returned(value) if value.as_int() == Some(100)
+    ));
+    assert_eq!(replay_a.divergence(), None);
+    assert_eq!(replay_b.divergence(), None);
+    assert!(fresh.starts().is_empty(), "tape replay does not start live tools");
+    assert_eq!(fresh.active_count(), 0);
+    assert_eq!(fresh.queued_count(), 0);
+}
+
+fn tool_calls(prefix: &str, count: usize) -> Vec<Value> {
+    (0..count)
+        .map(|index| {
+            Value::record(vec![
+                ("id", Value::text(format!("{prefix}-{index}"))),
+                ("name", Value::text("slow")),
+                ("arguments", Value::text("{}")),
+            ])
+            .unwrap()
+        })
+        .collect()
+}
+
 fn run_async(
     program: &Arc<Prepared>,
     tape: &Arc<TapeHost>,
@@ -263,6 +359,26 @@ fn run_async(
         Arc::clone(tape) as Arc<dyn Host>,
     )
     .expect("async evaluation starts")
+    .with_tape(Arc::clone(tape) as Arc<dyn Tape>);
+    ratio_eval::block_on(evaluation).outcome
+}
+
+fn run_async_with_calls(
+    program: &Arc<Prepared>,
+    tape: &Arc<TapeHost>,
+    session: &ratio_eval::frame::Session,
+    calls: Vec<Value>,
+) -> Outcome {
+    let evaluation = ratio_eval::evaluate_with(
+        Arc::clone(program),
+        program.find("main.ratio", "run").expect("queued tape entry"),
+        vec![Value::list(calls).expect("tool calls form a list")],
+        Limits::default(),
+        CancelToken::new(),
+        session,
+        Arc::clone(tape) as Arc<dyn Host>,
+    )
+    .expect("queued async evaluation starts")
     .with_tape(Arc::clone(tape) as Arc<dyn Tape>);
     ratio_eval::block_on(evaluation).outcome
 }
