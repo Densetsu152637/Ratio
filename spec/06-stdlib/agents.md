@@ -27,6 +27,20 @@ budgets in the engine (chapter 10).
 
 ## Spawning and collecting
 
+`SpawnOpts.context` is optional and typed as `SpawnContext`: `Fresh` starts the child with an
+empty context, while `Excerpt { transcript }` supplies an immutable `Transcript` selected from the
+caller with `context.excerpt`. Leaving the field out preserves the legacy eligible prefix within
+the caller's effective scope; it is distinct from explicitly selecting `Fresh`. The child keeps
+its own `main` conversation, and there is no option to fork the parent's full conversation.
+
+The host checks an excerpt against the current parent conversation before starting the child. The
+selected messages must preserve their original order, allowed roles, complete tool-call/result
+pairs and labels, and stay within the caller's effective scope. A foreign, secret, invalid or
+out-of-scope excerpt is refused before provider effects. The same read-only typed excerpt may be
+passed to multiple children; none receives a writable alias to the parent's conversation. These
+semantics apply to operations that accept `SpawnOpts`; operations with direct spawn fields have no
+context override.
+
 | Built-in | Signature | Semantics | Fails with | Needs |
 | --- | --- | --- | --- | --- |
 | `agents.spawn` | `(brief: Untrusted<Str>, package: Str? = none, agent: Str? = none, model: ModelRef? = none, tier: Tier? = none, location: Location? = none, tags: [Str] = [], effort: Effort? = none, access: Access = read, knowledge: Str? = none, title: Str? = none, single_call: Bool = false, budget: Budget? = none) -> Task<Report>` | Starts a subagent as `spawn_agent` does, returning at once. `package` (a keyword cannot name an argument, so not `harness`) names a registered package whose `@task` entry runs it (unset inherits the spawning agent's package, chapter 08); `agent` names an agent file; `budget` lowers the cap of the budget carved from the frame's (chapter 04). The subagent's tools, permissions, location and `sees` are bounded by the frame's, never the session's alone; its `Task.title` is untrusted when a model wrote it | `Denied`, `NotFound` (harness, agent, model), `Invalid` (`single_call` with `agent`) | `delegate`, `tool:spawn_agent` |
@@ -38,7 +52,7 @@ budgets in the engine (chapter 10).
 | `agents.await` | `(tasks: [Task<Report>], timeout: Duration? = none) -> [TaskReport]` | Waits without model calls until every task reports, as `await_tasks`; `{ task, ok, report: Untrusted<Str>, question?, usage, status, unfinished? }` per task, in the order given. With `timeout`, tasks still running are returned with `status: running` | — | `delegate`, `tool:await_tasks` |
 | `agents.join` | `(task: Task<Report>, timeout: Duration? = none) -> TaskReport` | `await` of one task | `Timeout` | `delegate`, `tool:await_tasks` |
 | `agents.delegate` | `(brief: Untrusted<Str>, package: Str? = none, opts: SpawnOpts = {}) -> TaskReport` | `spawn` then `join`, for a single delegated piece of work | as `spawn` | `delegate`, `tool:spawn_agent` |
-| `agents.map` | `(briefs: [Untrusted<Str>], package: Str? = none, limit: Int = 4, opts: SpawnOpts = {}) -> [TaskReport]` | Spawns one subagent per brief with at most `limit` running at once (and never more than the engine's concurrency limit), and returns all reports in brief order | as `spawn` | `delegate`, `tool:spawn_agent` |
+| `agents.map` | `(briefs: [Untrusted<Str>], package: Str? = none, limit: Int? = none, opts: SpawnOpts = {}) -> [TaskReport]` | Spawns one subagent per brief and returns reports in brief order. An explicit `limit` caps this request; when omitted, Ratio adds no request-local concurrency cap and the host applies its concurrency policy. The frame's total-agent budget still applies to the whole batch | as `spawn` | `delegate`, `tool:spawn_agent` |
 | `agents.delegate_chunks` | `(artefact: Artefact, chunk_tokens: Int, brief: Untrusted<Str>, reduce: Untrusted<Str>? = none) -> [Task<Report>]` | Splits a stored large input and starts one subagent per chunk, as `delegate_chunks` (`docs/03-agent-engine.md#large-inputs-and-delegate_chunks`); with `reduce`, the last task is the reducer | `NotFound` (artefact), `Invalid` (too many chunks), `Denied` | `delegate`, `tool:delegate_chunks` |
 
 Typed report calls require a concrete type with a JSON form. Report types may not contain
