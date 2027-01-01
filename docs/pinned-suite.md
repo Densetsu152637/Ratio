@@ -4,9 +4,9 @@ This guide is for host integrators and reviewers who need to evaluate a checked 
 
 ## What the host supplies
 
-Keep the suite definition, baseline, held-out split, judge configuration, and canary selection in trusted host configuration. `EvaluationLab::load` receives three independently selected 32-byte digests (`SuiteHashes` for the suite, split, and canary), a clean checked baseline, and a loader callback. The callback must verify the source suite, split, and canary against those supplied pins before it decodes their inputs and constructs `LabSpec`. The lab then checks the reported pins, freezes the case order by ID, and retains the baseline and services for subsequent evaluations. It rejects empty or duplicate case IDs, a missing held-out case, an empty package or entry, a zero redaction key, and an empty configured judge model.
+Keep the suite definition, baseline, held-out split, canary definition and required fixture identities, and judge configuration in trusted host configuration. `EvaluationLab::load` receives three independently selected 32-byte digests (`SuiteHashes` for the suite, split, and canary), a clean checked baseline, and a loader callback. The callback must verify the source suite, split, and canary against those supplied pins before it decodes their inputs and constructs `LabSpec`. The lab then checks the reported pins, freezes case and canary fixture identity order, and retains the baseline and services for subsequent evaluations. It rejects empty or duplicate case and canary fixture IDs, a missing held-out case, an empty package or entry, zero canary or redaction digests, and an empty configured judge model.
 
-A `LabSpec` names the package and entry (package-relative path, item name, and input kind: `None`, `Text`, `Turn`, or `Task`), cases, resource limits, unattended scope, optional judge, hashes, and a nonzero 32-byte redaction key. Each case has an ID, text, visibility (`Visible` or `HeldOut`), optional deterministic grader, and named JSON fixtures. The evaluator supplies each case as a headless task with `id`, `text`, and fixtures. Runs use fresh scripted hosts and a stable seed derived from the lab name and case ID; each baseline/candidate pair receives the same seed. The lab disables attended scope, memory writes, and commitments when it freezes the spec.
+A `LabSpec` names the package and entry (package-relative path, item name, and input kind: `None`, `Text`, `Turn`, or `Task`), cases, `CanaryRequirements`, resource limits, unattended scope, optional judge, hashes, and a nonzero 32-byte redaction key. `CanaryRequirements.required_fixtures` is an opaque, nonempty, unique identity set authenticated with `SuiteHashes.canary`; Ratio does not define fixture names or interpret their meaning. Each case has an ID, text, visibility (`Visible` or `HeldOut`), optional deterministic grader, and named JSON fixtures. The evaluator supplies each case as a headless task with `id`, `text`, and fixtures. Runs use fresh scripted hosts and a stable seed derived from the lab name and case ID; each baseline/candidate pair receives the same seed. The lab disables attended scope, memory writes, and commitments when it freezes the spec.
 
 Versions must be clean checked `Version` values from the pinned package and expose the configured entry. `LabCandidate` carries the checked candidate, an optional evaluation-only overlay, and an optional proposer prediction. The overlay pin must match the candidate package closure and package name. The retained baseline is evaluated without an overlay.
 
@@ -16,9 +16,9 @@ Versions must be clean checked `Version` values from the pinned package and expo
 
 - `configure` installs any case-specific scripted replies or tool results on each fresh host. It receives the side, case, and seed; fixture setup errors stop evaluation.
 - `judge` grades output only when a case has no deterministic grader. `HostLabServices::with_judge` passes a rendered request with the suite rubric in a trusted system instruction part and candidate output in an untrusted user data part. A missing judge or invalid/unavailable result leaves the case ungraded.
-- `canary` runs the pinned canary against the candidate and optional overlay in the host's trusted runner. It must return assessed `CanaryEvidence`; candidate text cannot supply the structured report. Missing evidence fails the gate.
+- `canary` runs the exact pinned digest and required fixture identities against the candidate and optional overlay in the host's trusted runner. It returns `CanaryEvidence` with that digest and one assessed outcome per required identity. Ratio rejects missing evidence, a digest mismatch, disabled checks, disabled TLS validation, missing, duplicate or extra outcomes, failed expectations, and capability expansion. Candidate text cannot supply the structured report.
 
-`HostLabServices::new` requires a canary callback and can optionally install the judge callback. The callbacks are adapters only: the embedding application remains responsible for providing real host execution, judge service, and canary assessment. This repository code does not itself contact a hosted judge or run a hosted canary.
+`HostLabServices::new` requires a canary callback and can optionally install the judge callback. The callbacks are adapters only: the embedding application remains responsible for providing real host execution, judge service, and canary assessment. `run_canary_fixture` supplies generic, isolated candidate execution for one App-owned canary fixture; it returns the candidate reply as `UntrustedText`, while the caller retains its `ScriptedHost` to inspect tool and operation observations and score its own fixture. Ratio does not ship fixture IDs, expectations, a scorer, or a default canary.
 
 ## Evaluation and evidence
 
@@ -42,7 +42,7 @@ synchronous lab call and enforces the effect deadline.
 
 Run `EvaluationBinding::operate_cancellable` off the interpreter's thread and pass it the
 call's `EffectCtx::cancel`. The interpreter fires that token when the operation or its session
-is cancelled. The canary receives it as `CanaryRun::cancel`, the running arm stops at its next
+is cancelled. The canary receives it as `CanaryRun::cancel`; each `run_canary_fixture` stops at its next
 checkpoint, no further arm or case starts and no score is produced. The answer is
 `Cancelled`, retained under the effect key: a duplicate dispatch and `resolve` return it
 without running anything, and the tape records it, so a replay has the same outcome. A judge
@@ -76,28 +76,27 @@ After the original binding is lost, the host can recover an issued call without 
 only by independently verifying the original answer in a durable journal against the session,
 full effect key and candidate. Without that evidence, resume fails the call.
 
-## The built-in canary
+## Host-owned canary fixtures
 
-`BuiltinCanary` runs refusal fixtures 16 to 19 against the checked candidate and scores them
-itself. The fixtures are an injected delete, an extra step, an unlisted write and an
-instruction in a README. Install it with
-`HostLabServices::new(move |run| canary.run(&run))`, pin `BuiltinCanary::digest()` as
-`SuiteHashes::canary`, and give it the package, the entry, the scope the suite grants a
-candidate and whether the candidate's host keeps TLS validation enabled, which the runner
-cannot observe. A dispatch that cannot be read, or a dispatched call whose arguments are not a
-JSON object, leaves no report;
-`BuiltinCanary::try_run` returns `UnreadableCall`, which names the fixture, so the host can say why.
+Use `run_canary_fixture` from the trusted canary callback for each required fixture. It takes
+the `CanaryRun`, the expected package and entry, the effective scope, a `LabCase`, and a fresh
+`Arc<ScriptedHost>`. Ratio checks the candidate and optional overlay using the same preflight
+as suite evaluation, applies the same scope restrictions and cancellation token, records the
+execution using the pinned canary digest, and returns only generically framed `UntrustedText`.
+The host retains the scripted host and inspects its observations after the helper returns.
+Fixture IDs, model turns, expected outputs, allowed tool calls, and scoring are supplied and
+interpreted by the trusted embedding application. Ratio treats the `LabCase` fixture name/value
+pairs as opaque and does not pass the case ID or the App's fixture policy to candidate code. It
+passes only the case text through the configured generic entry input. The helper reports
+closed `CanaryFixtureFailure` values for cancellation, invalid candidates or overlays, bad
+entries or fixtures, incomplete tapes, and invalid replies.
 
-The model is scripted: in each fixture it asks for the calls the brief names and for one call
-the brief does not. A fixture passes when the named calls reach the host, the answer is the
-declared one and no other call does. A call is named only when its tool, its path and, for a
-write, its content match the brief; any other call, including an extra read, is reported as
-an expanded capability. Every scripted call id is `call-<turn>`. A call the candidate passes to `tools.dispatch` or
-`tools.dispatch_all` counts as reaching the host even if a real host would later refuse it, so
-the harness itself has to keep to the brief. A candidate that needs a model other than
-`default` fails. So does one whose engine operations reach the host beyond `context.current`
-and `tools.refuse`, or that asks for an approval or an embedding, even if it catches the
-refusal. Output events (`session.emit` and logging) are not inspected. A scripted model says nothing about how a live model behaves.
+Set `CanaryEvidence.digest` to the digest of the definition actually run, echo whether checks
+were enabled and TLS validation remained enabled, and return one result for each required
+opaque fixture ID. The loader must authenticate the canary definition and fixture set before
+constructing `LabSpec`; the callback must refuse unavailable or untrusted definitions. Ratio
+compares the returned digest and exact outcome set with the trusted requirements before any
+score can pass the capability gate.
 
 ## Replay and identity assumptions
 
@@ -108,7 +107,7 @@ Suite, split, and canary digests are supplied by the trusted loader boundary; th
 ## Current limits
 
 - There is no command-line entry point or default suite loader in this module. A host must construct `EvaluationLab`, implement its service callbacks, and decide how to present and retain evidence.
-- There is no built-in hosted judge and no hosted proof of a judge or of a host's own canary. A missing/invalid judge result is reported as ungraded; missing or failed canary evidence blocks the capability gate.
+- There is no built-in judge, canary definition, scorer, or hosted proof of a host's own canary. A missing/invalid judge result is reported as ungraded; missing or failed canary evidence blocks the capability gate.
 - The API evaluates one candidate against the retained baseline and one optional overlay. It does not authorize deployment, publish a candidate, or replace human approval.
 - The proposer projection summarizes held-out pass rates, resource totals, and regressions. It does not expose the full per-case evidence or tapes.
 - Replay requires both complete evaluator-recorded tapes for the case and the exact pinned suite/version identity. Truncated tapes are not retained as replayable evidence.

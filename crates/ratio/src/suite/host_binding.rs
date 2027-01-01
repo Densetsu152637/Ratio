@@ -156,9 +156,11 @@ pub struct HostLabServices<'host> {
 }
 
 impl<'host> HostLabServices<'host> {
-    /// Install the host-owned capability canary. Resolve the definition by `pinned_canary`,
-    /// run it against the supplied checked candidate and overlay, and return the trusted
-    /// scorer's results. Return `None` when the definition or trustworthy results are absent.
+    /// Install the host-owned capability canary. Resolve and run the definition identified by
+    /// `pinned_canary` and `required_fixtures` against the checked candidate and overlay, then
+    /// return evidence bound to that digest. Use [`super::run_canary_fixture`] for each isolated
+    /// fixture and keep fixture interpretation and scoring in trusted host code. Return `None`
+    /// when the definition or trustworthy results are absent.
     #[must_use]
     pub fn new(
         canary: impl for<'run> Fn(CanaryRun<'run>) -> Option<CanaryEvidence> + Send + Sync + 'host,
