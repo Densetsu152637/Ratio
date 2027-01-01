@@ -41,7 +41,9 @@ pub struct CancellationObservation {
 
 #[derive(Default)]
 struct RunState {
-    completions: Vec<ToolCompletion>,
+    owner: Arc<str>,
+    completions: Vec<(u64, ToolCompletion)>,
+    next_completion_seq: u64,
     outstanding: HashMap<u64, ToolCallState>,
     next_ordinal: u64,
     cancelled: bool,
@@ -56,15 +58,16 @@ struct ToolCallState {
 #[derive(Default)]
 struct AsyncState {
     next_run: u64,
+    next_owner: u64,
     runs: HashMap<String, RunState>,
     starts: Vec<StartObservation>,
     held: HashSet<String>,
     rejected: HashMap<String, String>,
     classes: HashMap<String, ToolClass>,
-    waiters: Vec<Waker>,
+    waiters: HashMap<String, Vec<Waker>>,
     await_wakes: usize,
     cancellations: Vec<CancellationObservation>,
-    delivered: HashSet<(String, u64)>,
+    delivered: HashMap<(String, u64), ToolCompletion>,
     deliveries: Vec<ToolDeliveryReceipt>,
 }
 
@@ -72,6 +75,7 @@ struct AsyncState {
 pub struct AsyncHost {
     inner: Arc<ScriptedHost>,
     state: Arc<Mutex<AsyncState>>,
+    owner: Arc<str>,
 }
 
 impl std::fmt::Debug for AsyncHost {
@@ -83,9 +87,27 @@ impl std::fmt::Debug for AsyncHost {
 impl AsyncHost {
     #[must_use]
     pub fn new() -> Arc<Self> {
+        let mut state = AsyncState::default();
+        state.next_owner = 2;
         Arc::new(Self {
             inner: Arc::new(ScriptedHost::new("root", Scope::session())),
-            state: Arc::new(Mutex::new(AsyncState::default())),
+            state: Arc::new(Mutex::new(state)),
+            owner: Arc::from("owner-1"),
+        })
+    }
+
+    /// Creates another owning agent over the same host runtime and active-call ledger.
+    pub fn new_owner(self: &Arc<Self>) -> Arc<Self> {
+        let owner = {
+            let mut state = lock(&self.state);
+            let owner = state.next_owner;
+            state.next_owner += 1;
+            Arc::from(format!("owner-{owner}"))
+        };
+        Arc::new(Self {
+            inner: Arc::clone(&self.inner),
+            state: Arc::clone(&self.state),
+            owner,
         })
     }
 
@@ -124,18 +146,25 @@ impl AsyncHost {
     /// Completes a held ticket and wakes each currently waiting `await_tools_next` caller.
     pub fn release(&self, ticket: &ToolTicket) -> bool {
         let mut state = lock(&self.state);
-        let Some(call) = state
-            .runs
-            .get_mut(&*ticket.run.id)
-            .and_then(|run| run.outstanding.remove(&ticket.ordinal))
-        else {
+        let Some(run) = state.runs.get_mut(&*ticket.run.id) else {
+            return false;
+        };
+        if run.owner != self.owner
+            || run
+                .outstanding
+                .get(&ticket.ordinal)
+                .map_or(true, |call| call.ticket != *ticket)
+        {
+            return false;
+        }
+        let Some(call) = run.outstanding.remove(&ticket.ordinal) else {
             return false;
         };
         state.held.remove(&*ticket.call_id);
-        if let Some(run) = state.runs.get_mut(&*ticket.run.id) {
-            run.completions.push(completion(&call.call, call.ticket));
-        }
-        let waiters = std::mem::take(&mut state.waiters);
+        let run_id = ticket.run.id.to_string();
+        let run = state.runs.get_mut(&run_id).expect("run remains in the ledger");
+        append_completion(run, completion(&call.call, call.ticket));
+        let waiters = state.waiters.remove(&run_id).unwrap_or_default();
         state.await_wakes += waiters.len();
         drop(state);
         for waiter in waiters {
@@ -152,7 +181,14 @@ impl AsyncHost {
         lock(&self.state)
             .runs
             .get(&*run.id)
-            .map_or_else(Vec::new, |state| state.completions.clone())
+            .filter(|state| state.owner == self.owner)
+            .map_or_else(Vec::new, |state| {
+                state
+                    .completions
+                    .iter()
+                    .map(|(_, completion)| completion.clone())
+                    .collect()
+            })
     }
 
     pub fn await_wake_count(&self) -> usize {
@@ -169,7 +205,7 @@ impl AsyncHost {
 
     fn start_batch(
         &self,
-        run: ToolRun,
+        run: Option<ToolRun>,
         request: ToolStartRequest,
         more: bool,
         frame: &FrameCtx,
@@ -191,12 +227,26 @@ impl AsyncHost {
             }
         }
         let mut state = lock(&self.state);
+        if let Some(run) = &run {
+            let Some(existing) = state.runs.get(&*run.id) else {
+                return Err(unknown_run());
+            };
+            if existing.owner != self.owner {
+                return Err(unknown_run());
+            }
+            if existing.cancelled {
+                return Err(HostError::Invalid {
+                    message: "async tool run is already closed".to_owned(),
+                });
+            }
+        }
         let rejected_by_tool = state.rejected.clone();
         let configured_classes = state.classes.clone();
         let held_ids = state.held.clone();
         let active = state
             .runs
             .values()
+            .filter(|run| run.owner == self.owner)
             .map(|run| run.outstanding.len())
             .sum::<usize>();
         let requested = request
@@ -215,10 +265,25 @@ impl AsyncHost {
                 ),
             });
         }
+        let run = match run {
+            Some(run) => run,
+            None => {
+                state.next_run += 1;
+                ToolRun {
+                    id: Arc::from(format!("run-{}", state.next_run)),
+                }
+            }
+        };
         let default_run = ToolRun {
             id: Arc::clone(&run.id),
         };
-        let run_state = state.runs.entry(run.id.to_string()).or_default();
+        let run_state = state
+            .runs
+            .entry(run.id.to_string())
+            .or_insert_with(|| RunState {
+                owner: Arc::clone(&self.owner),
+                ..RunState::default()
+            });
         let mut accepted = Vec::new();
         let mut rejected = Vec::new();
         let mut immediate = Vec::new();
@@ -267,10 +332,9 @@ impl AsyncHost {
             }
             accepted.push(ticket);
         }
+        let had_immediate = !immediate.is_empty();
         for call in immediate {
-            run_state
-                .completions
-                .push(completion(&call.call, call.ticket));
+            append_completion(run_state, completion(&call.call, call.ticket));
         }
         let observation = StartObservation {
             run: default_run.clone(),
@@ -281,36 +345,166 @@ impl AsyncHost {
             more,
         };
         state.starts.push(observation);
-        Ok(ToolStartReceipt {
+        let waiters = if had_immediate {
+            state.waiters.remove(&run.id.to_string()).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        state.await_wakes += waiters.len();
+        let receipt = ToolStartReceipt {
             run: default_run,
             accepted,
             rejected,
-        })
+        };
+        drop(state);
+        for waiter in waiters {
+            waiter.wake();
+        }
+        Ok(receipt)
     }
 
-    fn take(&self, run: &ToolRun, after: u64, limit: usize) -> ToolTake {
+    fn take(&self, run: &ToolRun, after: u64, limit: usize) -> Result<ToolTake, HostError> {
         let state = lock(&self.state);
-        let Some(run_state) = state.runs.get(&*run.id) else {
-            return ToolTake {
-                completions: Vec::new(),
-                cursor: after,
-                closed: false,
-            };
-        };
-        let mut completions = run_state
-            .completions
-            .iter()
-            .filter(|completion| completion.ticket.ordinal > after)
-            .take(limit)
-            .cloned()
-            .collect::<Vec<_>>();
-        completions.sort_by_key(|item| item.ticket.ordinal);
-        let cursor = completions.last().map_or(after, |item| item.ticket.ordinal);
-        ToolTake {
-            completions,
-            cursor,
-            closed: run_state.cancelled && run_state.outstanding.is_empty(),
+        let run_state = owned_run(&state, &self.owner, run)?;
+        Ok(take_page(run_state, after, limit))
+    }
+
+    fn cancel(&self, run: &ToolRun) -> Result<(ToolTake, Vec<Waker>), HostError> {
+        let mut state = lock(&self.state);
+        let run_state = owned_run_mut(&mut state, &self.owner, run)?;
+        run_state.cancelled = true;
+        let outstanding = std::mem::take(&mut run_state.outstanding);
+        let mut aborted = Vec::new();
+        let mut draining = Vec::new();
+        for (ordinal, call) in outstanding {
+            if call.class.class == ratio_eval::host::CancelClass::Abort {
+                aborted.push(call.ticket.clone());
+                append_completion(
+                    run_state,
+                    ToolCompletion {
+                        ticket: call.ticket.clone(),
+                        result: ToolResult {
+                            call_id: Arc::clone(&call.ticket.call_id),
+                            name: Arc::clone(&call.ticket.name),
+                            outcome: CallOutcome::Failed,
+                            text: Labelled::plain("cancelled before completion".to_owned()),
+                        },
+                    },
+                );
+            } else {
+                draining.push(call.ticket.clone());
+                run_state.outstanding.insert(ordinal, call);
+            }
         }
+        state.cancellations.push(CancellationObservation {
+            run: run.clone(),
+            aborted: aborted.clone(),
+            draining,
+        });
+        let waiters = if !aborted.is_empty() {
+            state.waiters.remove(&run.id.to_string()).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        state.await_wakes += waiters.len();
+        let run_state = state.runs.get(&*run.id).expect("owned run remains recorded");
+        let take = take_page(run_state, 0, MAX_ASYNC_TOOL_CALLS);
+        drop(state);
+        Ok((take, waiters))
+    }
+
+    fn deliver(
+        &self,
+        run: &ToolRun,
+        completions: Vec<ToolCompletion>,
+    ) -> Result<ToolDeliveryReceipt, HostError> {
+        let mut state = lock(&self.state);
+        owned_run(&state, &self.owner, run)?;
+        let mut delivered = 0_u64;
+        let mut duplicate = 0_u64;
+        let mut rejected = Vec::new();
+        for (index, completion) in completions.into_iter().enumerate() {
+            let input_index = u64::try_from(index).unwrap_or(u64::MAX);
+            let matches_recorded = completion.ticket.run == *run
+                && owned_run(&state, &self.owner, run)?
+                    .completions
+                    .iter()
+                    .any(|(_, recorded)| recorded == &completion);
+            if !matches_recorded {
+                rejected.push(delivery_rejection(
+                    input_index,
+                    &completion,
+                    "completion does not match a recorded terminal result",
+                ));
+                continue;
+            }
+            let key = (run.id.to_string(), completion.ticket.ordinal);
+            match state.delivered.get(&key) {
+                Some(recorded) if recorded == &completion => duplicate += 1,
+                Some(_) => rejected.push(delivery_rejection(
+                    input_index,
+                    &completion,
+                    "completion changed after acknowledgement",
+                )),
+                None => {
+                    state.delivered.insert(key, completion);
+                    delivered += 1;
+                }
+            }
+        }
+        let receipt = ToolDeliveryReceipt {
+            delivered,
+            duplicate,
+            rejected,
+        };
+        state.deliveries.push(receipt.clone());
+        Ok(receipt)
+    }
+}
+
+fn unknown_run() -> HostError {
+    HostError::Invalid {
+        message: "async tool run is unknown, stale, or belongs to another owner".to_owned(),
+    }
+}
+
+fn owned_run<'a>(state: &'a AsyncState, owner: &str, run: &ToolRun) -> Result<&'a RunState, HostError> {
+    state
+        .runs
+        .get(&*run.id)
+        .filter(|recorded| &*recorded.owner == owner)
+        .ok_or_else(unknown_run)
+}
+
+fn owned_run_mut<'a>(state: &'a mut AsyncState, owner: &str, run: &ToolRun) -> Result<&'a mut RunState, HostError> {
+    state
+        .runs
+        .get_mut(&*run.id)
+        .filter(|recorded| &*recorded.owner == owner)
+        .ok_or_else(unknown_run)
+}
+
+fn append_completion(run: &mut RunState, completion: ToolCompletion) {
+    run.next_completion_seq += 1;
+    run.completions.push((run.next_completion_seq, completion));
+}
+
+fn take_page(run: &RunState, after: u64, limit: usize) -> ToolTake {
+    let sequenced = run
+        .completions
+        .iter()
+        .filter(|(sequence, _)| *sequence > after)
+        .take(limit)
+        .collect::<Vec<_>>();
+    let completions = sequenced
+        .iter()
+        .map(|(_, completion)| (*completion).clone())
+        .collect();
+    let cursor = sequenced.last().map_or(after, |(sequence, _)| **sequence);
+    ToolTake {
+        completions,
+        cursor,
+        closed: run.cancelled && run.outstanding.is_empty(),
     }
 }
 
@@ -323,6 +517,19 @@ fn completion(call: &ToolCall, ticket: ToolTicket) -> ToolCompletion {
             text: Labelled::plain(format!("{} completed", call.name)),
         },
         ticket,
+    }
+}
+
+fn delivery_rejection(
+    input_index: u64,
+    completion: &ToolCompletion,
+    reason: &str,
+) -> ToolAdmissionFailure {
+    ToolAdmissionFailure {
+        input_index,
+        call_id: Arc::clone(&completion.ticket.call_id),
+        name: Arc::clone(&completion.ticket.name),
+        reason: Arc::from(reason),
     }
 }
 
@@ -499,13 +706,7 @@ impl Host for AsyncHost {
         _: ConvId,
         request: ToolStartRequest,
     ) -> HostFuture<Result<ToolStartReceipt, HostError>> {
-        let mut state = lock(&self.state);
-        state.next_run += 1;
-        let run = ToolRun {
-            id: Arc::from(format!("run-{}", state.next_run)),
-        };
-        drop(state);
-        let receipt = self.start_batch(run, request, false, &frame);
+        let receipt = self.start_batch(None, request, false, &frame);
         Box::pin(async move { receipt })
     }
 
@@ -516,7 +717,7 @@ impl Host for AsyncHost {
         run: ToolRun,
         request: ToolStartRequest,
     ) -> HostFuture<Result<ToolStartReceipt, HostError>> {
-        let receipt = self.start_batch(run, request, true, &frame);
+        let receipt = self.start_batch(Some(run), request, true, &frame);
         Box::pin(async move { receipt })
     }
 
@@ -529,7 +730,7 @@ impl Host for AsyncHost {
         limit: usize,
     ) -> HostFuture<Result<ToolTake, HostError>> {
         let take = self.take(&run, after, limit);
-        Box::pin(async move { Ok(take) })
+        Box::pin(async move { take })
     }
 
     fn await_tools_next(
@@ -540,17 +741,18 @@ impl Host for AsyncHost {
         after: u64,
     ) -> HostFuture<Result<ToolTake, HostError>> {
         Box::pin(std::future::poll_fn(move |cx: &mut Context<'_>| {
-            let take = self.take(&run, after, 128);
+            let mut state = lock(&self.state);
+            let run_state = match owned_run(&state, &self.owner, &run) {
+                Ok(run_state) => run_state,
+                Err(error) => return Poll::Ready(Err(error)),
+            };
+            let take = take_page(run_state, after, MAX_ASYNC_TOOL_CALLS);
             if !take.completions.is_empty() || take.closed {
                 return Poll::Ready(Ok(take));
             }
-            let mut state = lock(&self.state);
-            if !state
-                .waiters
-                .iter()
-                .any(|waiter| waiter.will_wake(cx.waker()))
-            {
-                state.waiters.push(cx.waker().clone());
+            let waiters = state.waiters.entry(run.id.to_string()).or_default();
+            if !waiters.iter().any(|waiter| waiter.will_wake(cx.waker())) {
+                waiters.push(cx.waker().clone());
             }
             Poll::Pending
         }))
@@ -562,28 +764,14 @@ impl Host for AsyncHost {
         _: EffectCtx,
         run: ToolRun,
     ) -> HostFuture<Result<ToolTake, HostError>> {
-        let mut state = lock(&self.state);
-        let mut observation = CancellationObservation {
-            run: run.clone(),
-            aborted: Vec::new(),
-            draining: Vec::new(),
-        };
-        if let Some(run_state) = state.runs.get_mut(&*run.id) {
-            run_state.cancelled = true;
-            let outstanding = std::mem::take(&mut run_state.outstanding);
-            for (ordinal, call) in outstanding {
-                if call.class.class == ratio_eval::host::CancelClass::Abort {
-                    observation.aborted.push(call.ticket);
-                } else {
-                    observation.draining.push(call.ticket.clone());
-                    run_state.outstanding.insert(ordinal, call);
-                }
+        let result = self.cancel(&run);
+        let result = result.map(|(take, waiters)| {
+            for waiter in waiters {
+                waiter.wake();
             }
-        }
-        state.cancellations.push(observation);
-        drop(state);
-        let take = self.take(&run, 0, 128);
-        Box::pin(async move { Ok(take) })
+            take
+        });
+        Box::pin(async move { result })
     }
 
     fn deliver_tools(
@@ -594,33 +782,7 @@ impl Host for AsyncHost {
         run: ToolRun,
         completions: Vec<ToolCompletion>,
     ) -> HostFuture<Result<ToolDeliveryReceipt, HostError>> {
-        let mut state = lock(&self.state);
-        let mut delivered = 0_u64;
-        let mut duplicate = 0_u64;
-        let mut rejected = Vec::new();
-        for (input_index, completion) in completions.into_iter().enumerate() {
-            if completion.ticket.run != run {
-                rejected.push(ToolAdmissionFailure {
-                    input_index: u64::try_from(input_index).unwrap_or(u64::MAX),
-                    call_id: Arc::clone(&completion.ticket.call_id),
-                    name: Arc::clone(&completion.ticket.name),
-                    reason: Arc::from("completion ticket belongs to a different run"),
-                });
-                continue;
-            }
-            let key = (run.id.to_string(), completion.ticket.ordinal);
-            if state.delivered.insert(key) {
-                delivered += 1;
-            } else {
-                duplicate += 1;
-            }
-        }
-        let receipt = ToolDeliveryReceipt {
-            delivered,
-            duplicate,
-            rejected,
-        };
-        state.deliveries.push(receipt.clone());
-        Box::pin(async move { Ok(receipt) })
+        let receipt = self.deliver(&run, completions);
+        Box::pin(async move { receipt })
     }
 }
