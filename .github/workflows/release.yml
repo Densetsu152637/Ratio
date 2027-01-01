@@ -41,9 +41,9 @@ jobs:
             echo "The tag is $TAG but the workspace version is $version." >&2
             exit 1
           fi
-      # No CI runs on a push to main: the proof is the run of the release pull request that made
-      # the tagged commit, on a head with the same tree.
-      - name: The release pull request's CI passed for the tagged commit
+      # No CI runs on a push to main. Release trains use their legacy release/* PR proof; direct
+      # experimental promotion uses ci-os-status.sh's separate exact trusted-dispatch proof.
+      - name: The tagged commit's CI proof passed
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_BASE: main
