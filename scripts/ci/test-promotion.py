@@ -4,6 +4,7 @@
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 import promotion
 
@@ -53,7 +54,137 @@ class FakeChecks:
         return {"status": "completed", "conclusion": job.get("check_conclusion", "success")}
 
 
+class FakePromotionAPI:
+    """Mocked live API for end-to-end orchestration order and stop conditions."""
+
+    repository = REPO
+    root = "https://api.github.com/repos/" + REPO
+
+    def __init__(self, existing: bool = False, drift: str = "", no_change: bool = False) -> None:
+        self.events: list[str] = []
+        self.existing = existing
+        self.drift = drift
+        self.no_change = no_change
+        self.branch_calls: dict[str, int] = {}
+        self.pr_calls = 0
+        self.candidate_commit_calls = 0
+        self.run_calls = 0
+        self.dispatched: dict | None = None
+
+    def branch(self, name: str) -> str:
+        count = self.branch_calls.get(name, 0) + 1
+        self.branch_calls[name] = count
+        self.events.append(f"branch:{name}:{count}")
+        if self.drift == "branch" and name == promotion.EXPERIMENTAL and count == 2:
+            return "8" * 40
+        return BASE if name == promotion.MAIN else HEAD
+
+    def pr(self, number: int) -> dict:
+        self.events.append(f"pr:{number}")
+        if number == PR:
+            self.pr_calls += 1
+            return pull_request()
+        return source_pull_request()
+
+    def commit(self, sha: str) -> dict:
+        self.events.append(f"commit:{sha}")
+        if sha == MERGE:
+            self.candidate_commit_calls += 1
+            tree = "8" * 40 if self.drift == "tree" and self.candidate_commit_calls > 1 else TREE
+        else:
+            tree = "5" * 40 if sha == HEAD or self.no_change else "6" * 40
+        return {"commit": {"tree": {"sha": tree}}}
+
+    def promotions(self) -> list[dict]:
+        self.events.append("promotions")
+        return [pull_request()] if self.existing else []
+
+    def create_promotion(self) -> dict:
+        self.events.append("create")
+        return {"number": PR}
+
+    def dispatch(self, inputs: dict) -> None:
+        self.events.append("dispatch")
+        self.dispatched = inputs.copy()
+
+    def runs(self, _created_after: str) -> list[dict]:
+        self.run_calls += 1
+        if self.run_calls == 1:
+            self.events.append("runs:pending")
+            return []
+        self.events.append("runs:ready")
+        return [{"id": 91, "run_attempt": 1, "event": "workflow_dispatch", "head_branch": "main",
+                 "head_sha": BASE, "path": promotion.CI_PATH, "status": "completed", "conclusion": "success"}]
+
+    def jobs(self, run_id: int) -> list[dict]:
+        self.events.append(f"jobs:{run_id}")
+        jobs = jobs_for()
+        jobs[-1]["check_run_url"] = self.root + "/check-runs/92"
+        if self.drift == "proof":
+            jobs[-1]["conclusion"] = "failure"
+        return jobs
+
+    def check(self, job: dict) -> dict:
+        self.events.append("check")
+        return {"status": "completed", "conclusion": job.get("conclusion", "success")}
+
+    def merge(self, number: int, head: str) -> dict:
+        self.events.append("merge")
+        self.asserted_merge = (number, head)
+        return {"sha": "9" * 40}
+
+
 class PromotionFixtures(unittest.TestCase):
+    def test_promote_creates_proves_rechecks_then_merges_in_order(self) -> None:
+        api = FakePromotionAPI()
+        with patch.dict("os.environ", {"PROMOTION_HELPER_SHA": BASE}), patch("promotion.time.sleep"):
+            promotion.promote(api, 22, HEAD)
+        self.assertEqual(api.dispatched, INPUTS)
+        self.assertIn("create", api.events)
+        self.assertLess(api.events.index("create"), api.events.index("dispatch"))
+        self.assertLess(api.events.index("dispatch"), api.events.index("runs:pending"))
+        self.assertLess(api.events.index("runs:pending"), api.events.index("runs:ready"))
+        self.assertLess(api.events.index("runs:ready"), api.events.index("jobs:91"))
+        initial_check = api.events.index("check")
+        final_pr = max(i for i, event in enumerate(api.events) if event == f"pr:{PR}")
+        final_tree = max(i for i, event in enumerate(api.events) if event == f"commit:{MERGE}")
+        final_tip = api.events.index(f"branch:{promotion.EXPERIMENTAL}:2")
+        final_jobs = max(i for i, event in enumerate(api.events) if event == "jobs:91")
+        final_check = max(i for i, event in enumerate(api.events) if event == "check")
+        self.assertLess(initial_check, final_pr)
+        self.assertLess(final_pr, final_tree)
+        self.assertLess(final_tree, final_tip)
+        self.assertLess(final_tip, final_jobs)
+        self.assertLess(final_jobs, final_check)
+        self.assertLess(final_check, api.events.index("merge"))
+        self.assertEqual(api.events[-1], "merge")
+        self.assertGreaterEqual(api.pr_calls, 2)
+        self.assertEqual(api.branch_calls[promotion.EXPERIMENTAL], 2)
+
+    def test_promote_reuses_candidate_without_creating_another(self) -> None:
+        api = FakePromotionAPI(existing=True)
+        with patch.dict("os.environ", {"PROMOTION_HELPER_SHA": BASE}), patch("promotion.time.sleep"):
+            promotion.promote(api, 22, HEAD)
+        self.assertNotIn("create", api.events)
+        self.assertEqual(api.events[-1], "merge")
+
+    def test_promote_no_change_returns_without_dispatch_or_merge(self) -> None:
+        api = FakePromotionAPI(no_change=True)
+        with patch.dict("os.environ", {"PROMOTION_HELPER_SHA": BASE}):
+            promotion.promote(api, 22, HEAD)
+        self.assertNotIn("promotions", api.events)
+        self.assertNotIn("dispatch", api.events)
+        self.assertNotIn("merge", api.events)
+
+    def test_promote_fails_closed_on_proof_or_final_recheck_drift(self) -> None:
+        for drift in ("proof", "branch", "tree"):
+            api = FakePromotionAPI(drift=drift)
+            with self.subTest(drift=drift), patch.dict("os.environ", {"PROMOTION_HELPER_SHA": BASE}), \
+                    patch("promotion.time.sleep"), \
+                    self.assertRaises(promotion.PromotionError):
+                promotion.promote(api, 22, HEAD)
+            self.assertNotIn("merge", api.events)
+
     def test_dispatch_cutoff_is_floored_to_api_second_precision(self) -> None:
         timestamp = datetime(2027, 1, 1, 7, 44, 59, 987654, tzinfo=timezone.utc)
         self.assertEqual(promotion.dispatch_lower_bound(timestamp), "2027-01-01T07:44:59Z")

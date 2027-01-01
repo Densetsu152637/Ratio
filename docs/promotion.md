@@ -17,3 +17,5 @@ Before merge, the writer re-reads the pull request, branch tips, candidate commi
 ## Recovery
 
 No tree change returns without opening a PR. A unique existing promotion PR is reused. Stale source identity, candidate drift, duplicate or draft PRs, missing CI proof, failed checks and merge races leave the PR open. Re-run the promotion workflow after resolving a failed run; each attempt dispatches a new full main CI run for the current exact tuple. The serialized promotion workflow prevents concurrent writers from proving or merging ambiguous candidates.
+
+To roll back an integrated promotion or repair its workflow, use an ordinary reviewed revert or fix pull request into `main`, then let trusted-main CI validate it. If the helper or dispatch-capable workflow is missing from `main`, bootstrap it through an ordinary reviewed PR with full CI before retrying promotion. Do not move, delete or replace release tags as part of rollback; a later correction follows the normal versioned release process.
