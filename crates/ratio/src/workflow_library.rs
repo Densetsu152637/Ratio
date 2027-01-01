@@ -366,8 +366,7 @@ impl<'a> WorkflowCatalog<'a> {
         program: &'a ir::Program,
         libraries: &'a [WorkflowLibrary],
     ) -> Result<Self, WorkflowLibraryError> {
-        let prepared =
-            crate::prepare(program).map_err(|_| WorkflowLibraryError::Missing)?;
+        let prepared = crate::prepare(program).map_err(|_| WorkflowLibraryError::Missing)?;
         let mut entries = Vec::with_capacity(libraries.len());
         for (index, library) in libraries.iter().enumerate() {
             if libraries[..index]

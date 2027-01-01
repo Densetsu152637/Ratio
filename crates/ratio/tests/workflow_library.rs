@@ -3,7 +3,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ratio::frame::Scope;
-use ratio::host::HostError;
 use ratio::tape::{RecordOptions, ReplayOptions, Tape, TapeHost};
 use ratio::{
     CancelToken, Host, Limits, Loader, MemoryRegistry, Outcome, PackageId, PackageName,
@@ -408,9 +407,7 @@ fn pinned_export_replays_recorded_host_effect_once_and_keeps_output() {
     failing_host.op("context.main", Ok(Value::int(5)));
     failing_host.op(
         "context.append_task",
-        Err(HostError::Invalid {
-            message: "recorded host failure".to_owned(),
-        }),
+        Err("recorded host failure".to_owned()),
     );
     let observed = Arc::clone(&failing_calls);
     failing_host.operation_handler(move |_, _| {

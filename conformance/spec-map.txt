@@ -28,3 +28,4 @@ obligation-patches 07-security.md#obligations-and-invariants 10-implementation.m
 effects 03-semantics.md#effect-classes 02-syntax.md#grammar 07-security.md#obligations-and-invariants 10-implementation.md#the-conformance-suite 05-thinking.md#the-loop-watch
 dialect 02-syntax.md#dialects 02-syntax.md#grammar 10-implementation.md#the-conformance-suite
 lowering 05-thinking.md#reason-free-constrain-late 10-implementation.md#the-conformance-suite
+workflow-library 03-semantics.md#modules-and-imports 07-security.md#authored-harnesses 10-implementation.md#the-conformance-suite
