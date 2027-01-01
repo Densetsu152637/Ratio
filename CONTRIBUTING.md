@@ -21,8 +21,8 @@ what changed at the top of `spec/README.md`.
 
 ## Checks
 
-CI (`.github/workflows/ci.yml`) runs on pull requests, merge groups, nightly and on pushes to
-`train/**` (not on pushes to `main`, `experimental` or a release branch).
+CI (`.github/workflows/ci.yml`) runs on pull requests, merge groups, nightly, pushes to `train/**`,
+and explicit promotion dispatches (not on pushes to `main`, `experimental` or a release branch).
 
 | Job | What it runs |
 | --- | --- |
@@ -33,6 +33,12 @@ CI (`.github/workflows/ci.yml`) runs on pull requests, merge groups, nightly and
 | `license` | `scripts/ci/check-license.py`: `LICENSE` is the AGPL + No AI License and every crate inherits `LicenseRef-AGPL-3.0-No-AI` |
 | `workflows` | actionlint (the image pinned by digest), and the runner-routing guard with its tests |
 | `CI gate` | Requires the checks selected for this run. A full-suite run must pass every OS leg, conformance and MSRV as well as the always-run checks |
+| `promotion proof` | On a promotion dispatch, verifies the exact full-suite job results and the intentional quick-lane skips |
+
+An experimental merge opens or reuses a same-repository PR into `main`. The promotion writer checks
+the live PR, branch tips and synthetic merge tree, dispatches the complete main suite for that exact
+candidate, and requests a normal PR merge only after its dynamic `promotion proof` and `CI gate`
+pass. See [promotion details](docs/promotion.md). These dispatches do not enable macOS or phone tests.
 
 ### Dependency updates
 
@@ -213,8 +219,10 @@ chapters and headings it tests; the `spec` test fails otherwise. Files are byte-
 
 Releases are tags `vX.Y.Z` on `main`, made only from a commit whose CI is green, with the
 workspace version bumped to match. `.github/workflows/release.yml` runs on every pushed `v*` tag
-and creates the GitHub release only if the tagged commit is on `main`, the release pull request's
-CI run passed on Linux and Windows, and the workspace version equals the tag.
+and creates the GitHub release only if the tagged commit is on `main`, the corresponding release or
+promotion CI proof passed on Linux and Windows, and the workspace version equals the tag. Release
+pull requests retain the strict `release/*` proof. Experimental promotion uses the exact tuple-bound
+main workflow-dispatch proof and does not change the legacy release path.
 
 The maintainer protects tags with a repository ruleset (Settings, Rules, Rulesets): target
 `v*` tags, restrict creation to the maintainer, and block updates and deletions. It is a
