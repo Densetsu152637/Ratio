@@ -121,7 +121,7 @@ impl Preparer<'_> {
         {
             // `par_fold` and `memo` are pure but need the frame, the branch and an
             // occurrence: the interpreter runs them as its own effects.
-            return self.effect(name, args, order, type_args);
+            return self.effect(name, args, order, type_args, false);
         }
         let callee = match callee {
             ir::Callee::Item(id) => match self.item(*id) {

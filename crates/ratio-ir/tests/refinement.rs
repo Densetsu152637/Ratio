@@ -147,11 +147,13 @@ fn refined_generation_retains_types_and_argument_bindings() {
             args,
             order,
             type_args,
+            trusted_prompt_result,
         } = generated_call(&program)
         else {
             panic!("expected a refinement effect for {call}");
         };
         assert_eq!(builtin, "model.generate_refined");
+        assert!(!trusted_prompt_result);
         assert_eq!(args.len(), arity);
         assert_eq!(order.as_slice(), expected_order);
         assert!(matches!(args[0].kind, ExprKind::Local(_)));
@@ -175,11 +177,13 @@ fn ordinary_generation_keeps_its_effect_and_prompt_group() {
         args,
         order,
         type_args,
+        trusted_prompt_result,
     } = generated_call(&program)
     else {
         panic!("expected ordinary structured generation");
     };
     assert_eq!(builtin, "model.generate_as");
+    assert!(!trusted_prompt_result);
     assert_eq!(args.len(), 1);
     assert_eq!(order.as_slice(), [ArgFrom::Written(0), ArgFrom::Default]);
     assert_eq!(type_args.len(), 2);

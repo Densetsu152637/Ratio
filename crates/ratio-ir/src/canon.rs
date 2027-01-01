@@ -114,7 +114,11 @@ pub(crate) fn workflow_type_digest(
     let mut writer = Writer::new(&names, &program.enums, &program.types, 0, 512);
     writer.out.push_str("ratio-workflow-type 1\n");
     for (ty, required) in roots {
-        writer.out.push_str(if required.is_some() { "input " } else { "output " });
+        writer.out.push_str(if required.is_some() {
+            "input "
+        } else {
+            "output "
+        });
         writer.ty(*ty);
         if let Some(required) = required {
             writer.out.push(' ');
