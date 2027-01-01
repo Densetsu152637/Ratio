@@ -2633,7 +2633,9 @@ impl TapeHost {
         let labelled = args.iter().any(|(_, v)| crate::sink::check(v).is_err());
         let request = if builtin == "agents.spawn_as" && codec::has_spawn_context(args) {
             let Some(program) = self.program_of() else {
-                self.diverge("the spawn context request has no prepared program for its digest");
+                self.diverge(
+                    "the spawn context request has no prepared program for its digest".to_owned(),
+                );
                 return Some(Err(HostError::Invalid {
                     message: "replay diverged".to_owned(),
                 }));

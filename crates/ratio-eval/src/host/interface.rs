@@ -5,8 +5,7 @@ use std::time::Instant;
 
 use super::{
     ApprovalRequest, ChatRequest, ConvId, ConvSelector, Countable, Digest, EffectCtx, EffectKey,
-    FrameOutcome, HostError, HostFuture, Labelled, MAX_ACTIVE_TOOL_EFFECTS_PER_SESSION,
-    MAX_TOOL_COMPLETION_PAGE, ModelCard, ModelRef, ModelRequest,
+    FrameOutcome, HostError, HostFuture, Labelled, ModelCard, ModelRef, ModelRequest,
     ModelResponse, ModelStream, OpFamily, Operation, RatioEvent, StreamEnd, StreamItem, TokenCount,
     ToolClass, ToolCompletion, ToolDeliveryReceipt, ToolInvocation, ToolOutcome, ToolRun,
     ToolStartReceipt, ToolStartRequest, ToolTake, WallClock, unsupported,
