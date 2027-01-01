@@ -129,6 +129,8 @@ side-effect-free capability check. A host defaults to not offering them. If it d
 async tools, the check returns `false` and use of an async operation fails with `Unsupported`
 before the host is asked or any tool is started. The existing `tools.dispatch` and
 `tools.dispatch_all` retain their terminal-result behavior.
+The existing `std:default` `turn` is unchanged; this interface is used by the opt-in
+`turn_streaming` entry.
 
 | Built-in | Signature | Semantics | Fails with | Needs |
 | --- | --- | --- | --- | --- |
