@@ -524,18 +524,26 @@ jobs:
   gate-any-os:
     name: CI gate (experimental)
     if: ${{ always() && github.event_name == 'pull_request' && github.base_ref == 'experimental' }}
-    needs: [changes, conformance, msrv, docs, license, workflows]
+    needs: [changes, quick, conformance, msrv, docs, license, workflows]
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
     env:
       FAST_PATH: ${{ needs.changes.outputs.fast_path == 'true' }}
       SCOPE: ${{ needs.changes.outputs.scope }}
+      QUICK_RESULT: ${{ needs.quick.result }}
       HEAVY: conformance=${{ needs.conformance.result }} msrv=${{ needs.msrv.result }}
       ALWAYS: changes=${{ needs.changes.result }} docs=${{ needs.docs.result }} license=${{ needs.license.result }} workflows=${{ needs.workflows.result }}
     steps:
       - name: Fail if an OS-independent check failed
         run: |
           status=0
+          if [ "$SCOPE" = quick ] && [ "$QUICK_RESULT" != success ]; then
+            echo "::error::quick: $QUICK_RESULT"
+            status=1
+          fi
           for job in $HEAVY; do
             case "${job#*=}" in
               success) ;;
@@ -554,6 +562,17 @@ jobs:
             fi
           done
           exit "$status"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Require the Linux quick job when selected
+        if: ${{ needs.changes.outputs.scope == 'quick' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          REQUIRED_JOBS: quick
+        run: bash scripts/ci/gate-any-os.sh
 
   # This named, declarative check is the final proof for the exact tuple passed by the promotion
   # writer. It cannot pass until the ordinary main gate and every enabled full-suite job pass.

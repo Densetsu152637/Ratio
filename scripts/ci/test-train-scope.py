@@ -55,7 +55,10 @@ class TrainScopeTests(unittest.TestCase):
         self.assertIn('if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then\n            scope=full', text)
         gate = text[text.index("  gate-any-os:"):text.index("  # This named, declarative check")]
         self.assertIn('SCOPE: ${{ needs.changes.outputs.scope }}', gate)
-        self.assertNotIn("gate-any-os.sh", gate)
+        self.assertIn("needs: [changes, quick, conformance, msrv, docs, license, workflows]", gate)
+        self.assertIn('QUICK_RESULT: ${{ needs.quick.result }}', gate)
+        self.assertIn('REQUIRED_JOBS: quick', gate)
+        self.assertIn("run: bash scripts/ci/gate-any-os.sh", gate)
         self.assertNotIn("Wait for the required Rust OS legs", gate)
 
         # Keep the owner pause aligned across scheduling, required checks and publication.
