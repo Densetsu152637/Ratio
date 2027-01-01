@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Hosted fixtures for promotion identity, candidate and proof guards."""
 
+import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path

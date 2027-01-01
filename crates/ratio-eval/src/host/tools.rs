@@ -61,7 +61,7 @@ impl ToolRun {
     pub fn from_value(value: &Value) -> Result<Self, HostError> {
         value
             .field("id")
-            .and_then(|value| value.as_text().map(Arc::from))
+            .and_then(|value| value.as_text().map(|id| Self { id: Arc::from(id) }))
             .ok_or_else(|| HostError::Invalid {
                 message: "a tool run has no text `id`".to_owned(),
             })
