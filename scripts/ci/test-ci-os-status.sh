@@ -121,8 +121,9 @@ RELEASE_BASE=main expect_no_proof "a pull_request run is not promotion proof"
 # Promotion-to-main is a separate proof contract: the merge commit binds the parent/base and
 # candidate tree, while one trusted main workflow_dispatch run proves the exact tuple.
 promotion_base=cccccccccccccccccccccccccccccccccccccccc
+promotion_merge=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
 promotion_tree=dddddddddddddddddddddddddddddddddddddddd
-promotion_proof="promotion proof pr=7 head=$head base=$promotion_base tree=$promotion_tree"
+promotion_proof="promotion proof pr=7 head=$head merge=$promotion_merge base=$promotion_base tree=$promotion_tree"
 promotion_jobs() {
   jq -n --arg proof "$promotion_proof" --arg linux "$1" --arg windows "$2" '
     def j($n;$c): {name:$n,status:"completed",conclusion:$c};
@@ -136,10 +137,11 @@ promotion_setup() {
   change merged.json '.[0].base.ref = "main" | .[0].head.ref = "experimental"'
   cp "$work/merged.json" "$work/heads.json"
   jq --arg merge "$sha" --arg base "$promotion_base" --arg tree "$promotion_tree" --arg head "$head" \
-    '.[$merge]={tree:{sha:$tree},parents:[{sha:$base}]} | .[$head]=$tree | .[$base]="base-tree"' \
+    --arg candidate "$promotion_merge" \
+    '.[$merge]={tree:{sha:$tree},parents:[{sha:$base},{sha:$head}]} | .[$candidate]={tree:{sha:$tree},parents:[{sha:$base},{sha:$head}]} | .[$head]=$tree | .[$base]="base-tree"' \
     "$work/trees.json" > "$work/t" && mv "$work/t" "$work/trees.json"
-  jq -n --arg base "$promotion_base" '{total_count:1,workflow_runs:[{id:91,run_attempt:1,head_sha:$base,head_branch:"main",
-    event:"workflow_dispatch",status:"completed",path:".github/workflows/ci.yml",html_url:"u",
+  jq -n --arg base "$promotion_base" --arg title "$promotion_proof" '{total_count:1,workflow_runs:[{id:91,run_attempt:1,head_sha:$base,head_branch:"main",
+    event:"workflow_dispatch",status:"completed",display_title:$title,path:".github/workflows/ci.yml",html_url:"u",
     head_repository:{full_name:"owner/repo"}}]}' | jq -s . > "$work/promotion-runs.json"
   promotion_jobs success success > "$work/jobs-91.json"
 }
@@ -151,6 +153,7 @@ promotion_setup; change promotion-runs.json '.[0].workflow_runs[0].head_sha = "f
 promotion_setup; change promotion-runs.json '.[0].workflow_runs[0].path = ".github/workflows/other.yml"'; RELEASE_BASE=main expect_no_proof "wrong trusted workflow"
 promotion_setup; change promotion-runs.json '.[0].workflow_runs[0].event = "pull_request"'; RELEASE_BASE=main expect_no_proof "wrong workflow event"
 promotion_setup; change promotion-runs.json '.[0].workflow_runs[0].run_attempt = 2'; RELEASE_BASE=main expect "same run ID rerun attempt" true true
+promotion_setup; change promotion-runs.json '.[0].workflow_runs[0].display_title |= sub("merge=[0-9a-f]+"; "merge=ffffffffffffffffffffffffffffffffffffffff")'; RELEASE_BASE=main expect_no_proof "candidate merge SHA must be exact"
 promotion_setup; change promotion-runs.json '.[0] as $p | [($p | .workflow_runs[0].id = 90 | .workflow_runs[0].conclusion = "cancelled"), ($p | .workflow_runs[0].id = 92 | .workflow_runs[0].conclusion = "success")] | map(.total_count = 2)'; cp "$work/jobs-91.json" "$work/jobs-92.json"; RELEASE_BASE=main expect_no_proof "early-cancelled dispatch plus later duplicate is ambiguous"
 promotion_setup; change promotion-runs.json '.[0].total_count = 2'; RELEASE_BASE=main expect_no_proof "incomplete dispatch pagination"
 promotion_setup; change jobs-91.json '.jobs[-1].name = "promotion proof pr=8"'; RELEASE_BASE=main expect_no_proof "wrong proof tuple"

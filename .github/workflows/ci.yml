@@ -1,4 +1,5 @@
 name: CI
+run-name: ${{ github.event_name == 'workflow_dispatch' && format('promotion proof pr={0} head={1} merge={2} base={3} tree={4}', inputs.promotion_pr, inputs.promotion_head, inputs.promotion_merge_sha, inputs.promotion_base, inputs.promotion_tree) || format('Ratio CI {0}', github.event_name) }}
 
 on:
   pull_request:
@@ -22,6 +23,10 @@ on:
         type: string
       promotion_head:
         description: Experimental head SHA
+        required: true
+        type: string
+      promotion_merge_sha:
+        description: Exact synthetic merge candidate SHA
         required: true
         type: string
       promotion_base:
@@ -50,8 +55,8 @@ concurrency:
 # Windows leg has one), HOSTED the usual hosted label. CONTRIBUTING.md has the job table.
 
 jobs:
-  # Select full CI, the release-branch (quick) lane, or ordinary CI with the existing
-  # documentation and affected-package fast paths. Docs, license and workflows always run.
+  # Select full/affected suites for main PRs and trusted main promotion dispatches. PRs away from
+  # main use Linux quick checks only. Docs, license and workflows always run.
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -85,6 +90,7 @@ jobs:
           REPO: ${{ github.repository }}
           PROMOTION_PR: ${{ inputs.promotion_pr }}
           PROMOTION_HEAD: ${{ inputs.promotion_head }}
+          PROMOTION_MERGE_SHA: ${{ inputs.promotion_merge_sha }}
           PROMOTION_BASE: ${{ inputs.promotion_base }}
           PROMOTION_TREE: ${{ inputs.promotion_tree }}
         run: python3 scripts/ci/promotion.py validate-context
@@ -182,9 +188,9 @@ jobs:
             python3 scripts/ci/affected.py
           fi
 
-  # Pull requests into a release branch: clippy and the tests of the changed packages and their
-  # dependents on hosted Linux (RATIO_RUST_PACKAGES empty means all of them), or format and clippy
-  # only when no Rust is affected. The `rust` job's Linux cache is reused.
+  # Pull requests away from main: clippy and changed-package tests and their dependents on hosted
+  # Linux (RATIO_RUST_PACKAGES empty means all of them), or format and clippy when Rust is unaffected.
+  # The `rust` job's Linux cache is reused.
   quick:
     needs: [changes]
     if: ${{ needs.changes.outputs.scope == 'quick' }}
@@ -232,7 +238,8 @@ jobs:
           cargo test --locked -p ratio-check --features r6-token-pilot --test signatures --test attributes
           cargo test --locked -p ratio-eval --features r6-token-pilot --lib checked_token_tests
 
-  # The same checks on Windows, only when platform code changed (scripts/ci/train-scope.py).
+  # Retained as a declared lane for old base classifiers during rollout; the trusted current
+  # classifier does not schedule Windows tests away from main.
   quick-windows:
     name: quick (windows)
     needs: [changes]
@@ -270,7 +277,7 @@ jobs:
     needs: [changes]
     # Runs unless the quick lane or an existing fast path applies; also runs when `changes` failed
     # (empty outputs).
-    if: ${{ !cancelled() && needs.changes.outputs.scope != 'quick' && needs.changes.outputs.fast_path != 'true' }}
+    if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main') && needs.changes.outputs.scope != 'quick' && needs.changes.outputs.fast_path != 'true' }}
     strategy:
       fail-fast: false
       matrix:
@@ -365,7 +372,7 @@ jobs:
   # The conformance runner and the spec agreement checks, reported on their own.
   conformance:
     needs: [changes]
-    if: ${{ !cancelled() && needs.changes.outputs.scope != 'quick' && needs.changes.outputs.fast_path != 'true' }}
+    if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main') && needs.changes.outputs.scope != 'quick' && needs.changes.outputs.fast_path != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -392,7 +399,7 @@ jobs:
   # The minimum supported Rust version, which matches Imperium's.
   msrv:
     needs: [changes]
-    if: ${{ !cancelled() && needs.changes.outputs.scope != 'quick' && needs.changes.outputs.fast_path != 'true' }}
+    if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main') && needs.changes.outputs.scope != 'quick' && needs.changes.outputs.fast_path != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -517,35 +524,37 @@ jobs:
           done
           exit "$status"
 
-  # The `CI gate (experimental)` of a pull request into `experimental` (experimental PRs iterate faster): the
-  # OS-independent jobs (conformance, msrv, docs, license, workflows) must pass as in `gate`, but
-  # `rust` (Linux and Windows legs) needs only ONE green leg, and the gate does not wait for the
-  # others once it has one on an ordinary experimental PR. Full-suite PRs need all legs.
-  # `rust` is outside `needs` so scripts/ci/gate-any-os.sh can read the job list through the API
-  # (actions: read) and wait for the appropriate legs. Main PRs, pushes and merge groups use `gate`,
-  # and release.yml requires a successful main CI run.
+  # The required gate for pull requests into experimental. These PRs use the Linux quick lane;
+  # conformance and MSRV are intentionally skipped, and no Rust OS legs are scheduled. The
+  # OS-independent documentation, license, workflow and decision checks still have to pass.
   gate-any-os:
     name: CI gate (experimental)
     if: ${{ always() && github.event_name == 'pull_request' && github.base_ref == 'experimental' }}
-    needs: [changes, conformance, msrv, docs, license, workflows]
+    needs: [changes, quick, conformance, msrv, docs, license, workflows]
     runs-on: ubuntu-latest
-    timeout-minutes: 130
+    timeout-minutes: 5
     permissions:
-      contents: read
       actions: read
+      contents: read
     env:
       FAST_PATH: ${{ needs.changes.outputs.fast_path == 'true' }}
+      SCOPE: ${{ needs.changes.outputs.scope }}
+      QUICK_RESULT: ${{ needs.quick.result }}
       HEAVY: conformance=${{ needs.conformance.result }} msrv=${{ needs.msrv.result }}
       ALWAYS: changes=${{ needs.changes.result }} docs=${{ needs.docs.result }} license=${{ needs.license.result }} workflows=${{ needs.workflows.result }}
     steps:
       - name: Fail if an OS-independent check failed
         run: |
           status=0
+          if [ "$SCOPE" = quick ] && [ "$QUICK_RESULT" != success ]; then
+            echo "::error::quick: $QUICK_RESULT"
+            status=1
+          fi
           for job in $HEAVY; do
             case "${job#*=}" in
               success) ;;
               skipped)
-                if [ "$FAST_PATH" != true ]; then
+                if [ "$FAST_PATH" != true ] && [ "$SCOPE" != quick ]; then
                   echo "::error::${job%%=*} was skipped although this change requires it"
                   status=1
                 fi ;;
@@ -562,25 +571,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Wait for the required Rust OS legs
+      - name: Require the Linux quick job when selected
+        if: ${{ needs.changes.outputs.scope == 'quick' }}
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
-          SCOPE: ${{ needs.changes.outputs.scope }}
-          FAST_PATH: ${{ needs.changes.outputs.fast_path == 'true' }}
-        run: |
-          if [ "$SCOPE" != existing ]; then
-            export REQUIRED_JOBS='rust (ubuntu-latest);rust (windows-latest)'
-          elif [ "$FAST_PATH" != true ]; then
-            export FAMILIES=rust
-          fi
-          bash scripts/ci/gate-any-os.sh
+          REQUIRED_JOBS: quick
+        run: bash scripts/ci/gate-any-os.sh
 
   # This named, declarative check is the final proof for the exact tuple passed by the promotion
   # writer. It cannot pass until the ordinary main gate and every enabled full-suite job pass.
   promotion-proof:
-    name: promotion proof pr=${{ inputs.promotion_pr }} head=${{ inputs.promotion_head }} base=${{ inputs.promotion_base }} tree=${{ inputs.promotion_tree }}
+    name: promotion proof pr=${{ inputs.promotion_pr }} head=${{ inputs.promotion_head }} merge=${{ inputs.promotion_merge_sha }} base=${{ inputs.promotion_base }} tree=${{ inputs.promotion_tree }}
     if: ${{ always() }}
     needs: [changes, quick, quick-windows, rust, conformance, msrv, docs, license, workflows, gate]
     runs-on: ubuntu-latest

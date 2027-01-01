@@ -14,7 +14,7 @@ BASE = "2" * 40
 TREE = "3" * 40
 MERGE = "4" * 40
 PR = 170
-INPUTS = {"promotion_pr": str(PR), "promotion_head": HEAD,
+INPUTS = {"promotion_pr": str(PR), "promotion_head": HEAD, "promotion_merge_sha": MERGE,
           "promotion_base": BASE, "promotion_tree": TREE}
 
 
@@ -44,7 +44,8 @@ def source_pull_request() -> dict:
 
 def jobs_for(inputs: dict[str, str] = INPUTS) -> list[dict[str, str]]:
     names = [*promotion.REQUIRED_JOBS,
-             promotion.proof_name(PR, inputs["promotion_head"], inputs["promotion_base"], inputs["promotion_tree"])]
+             promotion.proof_name(PR, inputs["promotion_head"], inputs["promotion_merge_sha"],
+                                  inputs["promotion_base"], inputs["promotion_tree"])]
     return [{"name": name, "status": "completed", "conclusion": "success"} for name in names]
 
 
@@ -114,7 +115,8 @@ class FakePromotionAPI:
             return []
         self.events.append("runs:ready")
         return [{"id": 91, "run_attempt": 1, "event": "workflow_dispatch", "head_branch": "main",
-                 "head_sha": BASE, "path": promotion.CI_PATH, "status": "completed", "conclusion": "success"}]
+                 "head_sha": BASE, "path": promotion.CI_PATH, "display_title": promotion.run_title(self.dispatched or INPUTS),
+                 "status": "completed", "conclusion": "success"}]
 
     def jobs(self, run_id: int) -> list[dict]:
         self.events.append(f"jobs:{run_id}")
@@ -132,6 +134,20 @@ class FakePromotionAPI:
         self.events.append("merge")
         self.asserted_merge = (number, head)
         return {"sha": "9" * 40}
+
+
+class FakeContextAPI:
+    repository = REPO
+
+    def pr(self, _number: int) -> dict:
+        return pull_request()
+
+    def branch(self, name: str) -> str:
+        return BASE if name == promotion.MAIN else HEAD
+
+    def commit(self, _sha: str) -> dict:
+        # The wrong immutable commit intentionally has the same tree as the expected candidate.
+        return {"commit": {"tree": {"sha": TREE}}}
 
 
 class PromotionFixtures(unittest.TestCase):
@@ -212,8 +228,11 @@ class PromotionFixtures(unittest.TestCase):
         self.assertIn('GITHUB_REF") == "refs/heads/main"', helper)
         self.assertIn('"ref": f"refs/heads/{MAIN}"', helper)
         self.assertIn("find_successful_run(api, started_after, trusted_helper_sha, inputs)", helper)
-        self.assertIn("ref: ${{ needs.changes.outputs.candidate_sha || github.sha }}", ci)
+        self.assertIn("run.get(\"display_title\") == run_title(inputs)", helper)
+        self.assertIn("promotion_merge_sha", ci)
         self.assertIn("ref: ${{ steps.promotion.outputs.candidate_sha }}", ci)
+        self.assertIn("run-name: ${{ github.event_name == 'workflow_dispatch'", ci)
+        self.assertIn("ref: ${{ needs.changes.outputs.candidate_sha || github.sha }}", ci)
         self.assertIn("workflow_dispatch", ci)
 
     def test_exact_candidate_is_accepted(self) -> None:
@@ -270,6 +289,21 @@ class PromotionFixtures(unittest.TestCase):
     def test_candidate_tree_mismatch_is_rejected(self) -> None:
         with self.assertRaises(promotion.PromotionError):
             promotion.validate_tree(TREE, "7" * 40)
+
+    def test_same_tree_with_different_merge_sha_is_rejected(self) -> None:
+        wrong = {**INPUTS, "promotion_merge_sha": "5" * 40}
+        api = FakeContextAPI()
+        self.assertEqual(api.commit(wrong["promotion_merge_sha"])["commit"]["tree"]["sha"], TREE)
+        with self.assertRaisesRegex(promotion.PromotionError, "synthetic merge candidate SHA changed"):
+            promotion.validate_context(api, wrong)
+
+    def test_context_accepts_and_outputs_the_exact_merge_sha(self) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            output = Path(work) / "output"
+            with patch.dict("os.environ", {"GITHUB_OUTPUT": str(output)}):
+                candidate = promotion.validate_context(FakeContextAPI(), INPUTS)
+            self.assertEqual(candidate, MERGE)
+            self.assertEqual(output.read_text(encoding="utf-8"), f"candidate_sha={MERGE}\n")
 
     def test_source_event_replay_after_experimental_advanced_is_stale(self) -> None:
         with self.assertRaises(promotion.PromotionError):

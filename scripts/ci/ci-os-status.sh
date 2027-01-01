@@ -103,8 +103,9 @@ if [ "$promotion_candidate" = true ]; then
   promotion_base="$(jq -r '.parents[0].sha // empty' <<< "$commit")"
   promotion_tree="$(jq -r '.tree.sha // empty' <<< "$commit")"
   [ -n "$promotion_base" ] && [ -n "$promotion_tree" ] || no_proof "promotion merge commit has no parent or tree"
+  [ "$(jq -r '.parents[1].sha // empty' <<< "$commit")" = "$head" ] ||
+    no_proof "promotion merge commit does not contain PR #$number head as its second parent"
   [ "$promotion_tree" = "$(tree "$head")" ] || no_proof "promotion merge tree differs from PR #$number head"
-  proof="promotion proof pr=$number head=$head base=$promotion_base tree=$promotion_tree"
   if ! run_pages="$(gh api --paginate --slurp \
     "repos/$repo/actions/workflows/${workflow##*/}/runs?head_sha=$promotion_base&event=workflow_dispatch&branch=main&per_page=100")"; then
     no_proof "could not read every trusted promotion dispatch page"
@@ -123,6 +124,21 @@ if [ "$promotion_candidate" = true ]; then
   [ "$(jq -r .status <<< "$run")" = completed ] || no_proof "promotion proof run is not complete"
   [ "$(jq -r '.run_attempt // 0' <<< "$run")" -gt 0 ] || no_proof "promotion proof run has no current attempt identity"
   id="$(jq -r .id <<< "$run")"
+  title="$(jq -r '.display_title // empty' <<< "$run")"
+  prefix="promotion proof pr=$number head=$head merge="
+  suffix=" base=$promotion_base tree=$promotion_tree"
+  case "$title" in
+    "$prefix"*"$suffix") promotion_merge_sha="${title#"$prefix"}"; promotion_merge_sha="${promotion_merge_sha%"$suffix"}" ;;
+    *) no_proof "promotion run title does not bind PR #$number, head, base and tree" ;;
+  esac
+  [[ "$promotion_merge_sha" =~ ^[0-9a-f]{40}$ ]] || no_proof "promotion run title has an invalid candidate merge SHA"
+  candidate="$(gh api "repos/$repo/git/commits/$promotion_merge_sha")"
+  [ "$(jq -r '.tree.sha // empty' <<< "$candidate")" = "$promotion_tree" ] ||
+    no_proof "the tested synthetic merge SHA has a different tree"
+  jq -e --arg base "$promotion_base" --arg head "$head" \
+    '([.parents[].sha] | sort) == ([$base, $head] | sort)' <<< "$candidate" >/dev/null ||
+    no_proof "the tested synthetic merge SHA has different parents"
+  proof="$prefix$promotion_merge_sha$suffix"
   promotion_jobs_pass "$id" "$proof" || no_proof "promotion run $id lacks successful exact-tuple proof and Linux/Windows full jobs"
   echo "run_id=$id" >> "$out"
   echo "passed=true" >> "$out"

@@ -73,3 +73,9 @@ ${H} (macos-latest)${t}completed${t}failure
 EOF2
 REQUIRED_JOBS="$L" expect "the required job is missing: waits" 2 "" < /dev/null
 expect "no families wanted" 0 "" < /dev/null
+REQUIRED_JOBS=quick expect "experimental quick job passed" 0 "" <<EOF2
+quick${t}completed${t}success
+EOF2
+REQUIRED_JOBS=quick expect "experimental quick job failed" 1 "" <<EOF2
+quick${t}completed${t}failure
+EOF2

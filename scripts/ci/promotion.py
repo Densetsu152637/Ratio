@@ -55,8 +55,15 @@ def same_repo(value: object, expected: str) -> bool:
     return isinstance(value, str) and value.casefold() == expected.casefold()
 
 
-def proof_name(pr: int, head: str, base: str, tree: str) -> str:
-    return f"{PROOF_PREFIX} pr={pr} head={head} base={base} tree={tree}"
+def proof_name(pr: int, head: str, merge: str, base: str, tree: str) -> str:
+    return f"{PROOF_PREFIX} pr={pr} head={head} merge={merge} base={base} tree={tree}"
+
+
+def run_title(inputs: dict[str, str]) -> str:
+    """Bind a dispatch run's API-visible title to every candidate tuple field."""
+    return proof_name(int(inputs["promotion_pr"]), inputs["promotion_head"],
+                      inputs["promotion_merge_sha"], inputs["promotion_base"],
+                      inputs["promotion_tree"])
 
 
 def validate_candidate(pr: dict, repository: str, number: int, head: str, base: str) -> None:
@@ -130,7 +137,7 @@ def prepared_candidate(api: "GitHub", number: int, head: str, base: str) -> dict
 def validate_jobs(jobs: list[dict], inputs: dict) -> None:
     """Require each enabled full-suite job and one exact declarative proof job."""
     expected = proof_name(int(inputs["promotion_pr"]), inputs["promotion_head"],
-                          inputs["promotion_base"], inputs["promotion_tree"])
+                          inputs["promotion_merge_sha"], inputs["promotion_base"], inputs["promotion_tree"])
     for name in (*REQUIRED_JOBS, expected):
         matches = [job for job in jobs if job.get("name") == name]
         require(len(matches) == 1, f"expected one proof job {name!r}, found {len(matches)}")
@@ -141,7 +148,7 @@ def validate_jobs(jobs: list[dict], inputs: dict) -> None:
 def validate_live_proof(api: "GitHub", jobs: list[dict], inputs: dict) -> None:
     """Read and validate the live check run for the tuple-named proof job."""
     proof = proof_name(int(inputs["promotion_pr"]), inputs["promotion_head"],
-                       inputs["promotion_base"], inputs["promotion_tree"])
+                       inputs["promotion_merge_sha"], inputs["promotion_base"], inputs["promotion_tree"])
     proof_job = next(job for job in jobs if job.get("name") == proof)
     check = api.check(proof_job)
     require(check.get("status") == "completed" and check.get("conclusion") == "success",
@@ -228,14 +235,16 @@ class GitHub:
 
 def validate_context(api: GitHub, inputs: dict) -> str:
     """Validate a dispatched tuple before exposing its immutable candidate SHA."""
-    require(all(valid_sha(inputs.get(key)) for key in ("promotion_head", "promotion_base", "promotion_tree")),
+    require(all(valid_sha(inputs.get(key)) for key in
+                ("promotion_head", "promotion_merge_sha", "promotion_base", "promotion_tree")),
             "promotion tuple contains an invalid SHA")
     require(inputs.get("promotion_pr", "").isdigit() and int(inputs["promotion_pr"]) > 0,
             "promotion PR number is invalid")
     number = int(inputs["promotion_pr"])
     pr = api.pr(number)
     validate_candidate(pr, api.repository, number, inputs["promotion_head"], inputs["promotion_base"])
-    candidate = pr["merge_commit_sha"]
+    candidate = inputs["promotion_merge_sha"]
+    require(pr["merge_commit_sha"] == candidate, "promotion synthetic merge candidate SHA changed")
     tree = (api.commit(candidate).get("commit") or {}).get("tree", {}).get("sha")
     validate_tree(inputs["promotion_tree"], tree)
     require(api.branch(EXPERIMENTAL) == inputs["promotion_head"] and api.branch(MAIN) == inputs["promotion_base"],
@@ -254,7 +263,8 @@ def find_successful_run(api: GitHub, started_after: str, source_sha: str, inputs
         matches = []
         for run in api.runs(started_after):
             if (run.get("event") == "workflow_dispatch" and run.get("head_branch") == MAIN and
-                    run.get("head_sha") == source_sha and run.get("path", "").split("@", 1)[0] == CI_PATH):
+                    run.get("head_sha") == source_sha and run.get("path", "").split("@", 1)[0] == CI_PATH and
+                    run.get("display_title") == run_title(inputs)):
                 matches.append(run)
         run = one_dispatch_run(matches)
         if run and run.get("status") == "completed":
@@ -290,6 +300,7 @@ def promote(api: GitHub, source_number: int, source_merge_sha: str) -> None:
     candidate_sha = pr["merge_commit_sha"]
     tree = api.commit(candidate_sha)["commit"]["tree"]["sha"]
     inputs = {"promotion_pr": str(pr["number"]), "promotion_head": head,
+              "promotion_merge_sha": candidate_sha,
               "promotion_base": base, "promotion_tree": tree}
     started_after = dispatch_lower_bound(datetime.now(timezone.utc))
     api.dispatch(inputs)
@@ -322,7 +333,7 @@ def main() -> None:
         require(os.environ.get("GITHUB_REF") == "refs/heads/main",
                 "promotion CI must run from trusted main")
         validate_context(api, {key: os.environ.get(key.upper(), "") for key in
-                               ("promotion_pr", "promotion_head", "promotion_base", "promotion_tree")})
+                               ("promotion_pr", "promotion_head", "promotion_merge_sha", "promotion_base", "promotion_tree")})
     elif sys.argv[1] == "promote":
         source_number = int(os.environ.get("SOURCE_PR", "0"))
         promote(api, source_number, os.environ.get("SOURCE_MERGE_SHA", ""))
