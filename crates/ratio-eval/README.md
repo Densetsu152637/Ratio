@@ -1059,7 +1059,7 @@ dispatched calls (`until`); when the `guard` finds the steps repeating (`looping
 or after `max_steps` model calls (`max_steps`, the last step's calls answered). A host builds the enum
 values engine reads return (`session.info`, `session.plan`, `context.pending`) with
 `Prepared::enum_value`; every prelude enum is in every prepared program. Tests:
-`tests/model_loop.rs` (including Imperium's Aedile harness as a fixture).
+`tests/model_loop.rs` (including a host-neutral task harness fixture).
 
 **Not in this stage:** `think.scratchpad`, `think.note` and `think.notes` arrive with a later stage
 (`Unsupported`). `think.clarify` and the engine reads (`window`, `resolve`, `list`, `current`,
