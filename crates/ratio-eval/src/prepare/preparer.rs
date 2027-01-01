@@ -140,7 +140,8 @@ impl Preparer<'_> {
                 args,
                 order,
                 type_args,
-            } => self.effect(builtin, args, order, type_args),
+                trusted_prompt_result,
+            } => self.effect(builtin, args, order, type_args, *trusted_prompt_result),
             E::Field { object, name } => PKind::Field(self.expr(object), Arc::from(name.as_str())),
             E::OptChain { object, slot, then } => {
                 self.pair_with(object, then, |o, t| PKind::OptChain(o, *slot, t))
@@ -178,7 +179,10 @@ impl Preparer<'_> {
             E::Raise(x) => PKind::Raise(self.expr(x)),
             E::Try { body, catch } => self.try_kind(body, catch),
             E::Closure(f) => PKind::Closure(self.func(f, FuncKind::Closure, Arc::from("closure"))),
-            E::Prompt(parts) => PKind::Prompt(self.prompt(parts)),
+            E::Prompt { parts, trusted } => PKind::Prompt {
+                list: self.prompt(parts),
+                trusted: *trusted,
+            },
             E::Par(xs) => PKind::Par(self.exprs(xs)),
             E::Race(xs) => PKind::Race(self.exprs(xs)),
             E::WithTimeout {

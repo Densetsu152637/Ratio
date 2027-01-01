@@ -71,7 +71,11 @@ pub use models::{
     TokenCount, TokenLogprob, Usage,
 };
 pub(crate) use tools::read_results as tools_read_results;
-pub use tools::{CallOutcome, MAX_TOOL_CALLS, ToolCall, ToolResult, answered_in, tool_calls_in};
+pub use tools::{
+    CallOutcome, MAX_ACTIVE_TOOL_EFFECTS_PER_SESSION, MAX_TOOL_CALLS, MAX_TOOL_COMPLETION_PAGE,
+    ToolAdmissionFailure, ToolCall, ToolCompletion, ToolDeliveryReceipt, ToolResult, ToolRun,
+    ToolStartReceipt, ToolStartRequest, ToolTake, ToolTicket, answered_in, tool_calls_in,
+};
 pub use watch::{LoopAction, LoopDetector, LoopSignal, LoopWatch, Resample};
 
 use crate::frame::FrameCtx;
@@ -84,7 +88,7 @@ use crate::value::Value;
 /// A host asserts the version it was written for at compile time:
 ///
 /// ```
-/// const _: () = assert!(ratio_eval::host::HOST_API_VERSION == 13);
+/// const _: () = assert!(ratio_eval::host::HOST_API_VERSION == 15);
 /// ```
 ///
 /// Version 2 (stage 11b) adds [`Host::wall_clock`] and [`WallClock`], and to what an evaluation
@@ -182,8 +186,17 @@ use crate::value::Value;
 /// Version 13 adds the task scopes and culling of `context.scope_open`, `context.scope_close`,
 /// `context.recall`, `context.cull_candidates` and `context.cull`, asked only of a host that
 /// answers [`Host::offers_scoped_context`], and lets a tape store the image
-/// `tools.browser_screenshot` answers with ([`Value::host_image`]). Every earlier tape replays.
-pub const HOST_API_VERSION: u32 = 13;
+/// `tools.browser_screenshot` answers with ([`Value::host_image`]). Version 14 adds the
+/// default-false [`Host::offers_async_tools`] capability and typed asynchronous tool-run
+/// operations. Version 15 adds typed spawn context in `agents.spawn_as`'s `SpawnOpts.context`:
+/// `SpawnContext::Fresh` explicitly starts with no selected parent messages, while
+/// `SpawnContext::Excerpt { transcript }` carries the exact typed, labelled `Transcript` value
+/// selected by the caller. An omitted field retains the host's legacy eligible-prefix behavior.
+/// The host binds an excerpt to the current frame's own parent conversation and validates the
+/// exact ordered authorized subset, labels, and coherent tool pairs before provider effects; it
+/// never trusts caller-supplied ownership claims. The tape binds the complete typed request and
+/// label shape in a digest only; transcript text is not stored in the tape or diagnostics.
+pub const HOST_API_VERSION: u32 = 15;
 
 /// The longest a `drain`-class tool may declare it runs once started (chapter 10, host
 /// contract): the drain fence waits for no call longer than this.

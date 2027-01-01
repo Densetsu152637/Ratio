@@ -89,9 +89,9 @@ fn projection_schema_replaces_nested_format() {
         [Value::text("Nested instructions")].into(),
     )
     .unwrap();
-    let inner = Value::new_prompt(&heap, vec![format, prose]).unwrap();
+    let inner = Value::new_prompt(&heap, vec![format, prose], false).unwrap();
     let system = Section::new(&heap, SectionKind::System, None, [inner].into()).unwrap();
-    let outer = Value::new_prompt(&heap, vec![system]).unwrap();
+    let outer = Value::new_prompt(&heap, vec![system], false).unwrap();
     let mut ordinary = Renderer::new(&p);
     assert!(ordinary.prompt(&outer).is_err());
 

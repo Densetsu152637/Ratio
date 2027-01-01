@@ -104,6 +104,32 @@ pub fn overlay_text(program: &Program, package: usize) -> Option<String> {
     .flatten()
 }
 
+/// A versioned identity for a checked workflow type list, including complete nested types.
+/// Unlike JSON schemas this also represents opaque types such as `Image` and `TrustedPrompt`.
+pub(crate) fn workflow_type_digest(
+    program: &Program,
+    roots: &[(u32, Option<bool>)],
+) -> Option<[u8; 32]> {
+    let names = Names::of(program);
+    let mut writer = Writer::new(&names, &program.enums, &program.types, 0, 512);
+    writer.out.push_str("ratio-workflow-type 1\n");
+    for (ty, required) in roots {
+        writer.out.push_str(if required.is_some() {
+            "input "
+        } else {
+            "output "
+        });
+        writer.ty(*ty);
+        if let Some(required) = required {
+            writer.out.push(' ');
+            writer.out.push(if *required { '1' } else { '0' });
+        }
+        writer.out.push('\n');
+    }
+    writer.defs();
+    (!writer.too_deep).then(|| ratio_check::sha256(writer.out.as_bytes()))
+}
+
 /// The names the writer needs from modules other than the one being written.
 struct Names {
     modules: Vec<(String, String, Vec<Option<String>>)>,

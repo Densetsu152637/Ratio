@@ -24,6 +24,15 @@ use crate::prepare::{NodeId, PCallee, PKind, PPart, Prepared};
 use crate::value::Layout;
 use crate::value::{Fault, Repr, Value};
 
+struct EffectFinish<'a> {
+    node: NodeId,
+    vals: Vec<Value>,
+    name: &'a Arc<str>,
+    order: &'a [ArgFrom],
+    type_args: &'a [u32],
+    trusted_prompt_result: bool,
+}
+
 impl Machine {
     /// A binary operator on two values, with its charges beyond the node's step.
     pub(super) fn binary(
@@ -167,8 +176,19 @@ impl Machine {
                 name,
                 order,
                 type_args,
+                trusted_prompt_result,
                 ..
-            } => self.finish_effect(p, node, vals, name, order, type_args),
+            } => self.finish_effect(
+                p,
+                EffectFinish {
+                    node,
+                    vals,
+                    name,
+                    order,
+                    type_args,
+                    trusted_prompt_result: *trusted_prompt_result,
+                },
+            ),
             _ => self.finished(Err(raise(
                 p,
                 Kind::Invalid,
@@ -458,15 +478,15 @@ impl Machine {
     }
 
     /// The `Effect` arm of [`Machine::finish`].
-    fn finish_effect(
-        &mut self,
-        p: &Prepared,
-        node: NodeId,
-        vals: Vec<Value>,
-        name: &Arc<str>,
-        order: &[ArgFrom],
-        type_args: &[u32],
-    ) {
+    fn finish_effect(&mut self, p: &Prepared, effect: EffectFinish<'_>) {
+        let EffectFinish {
+            node,
+            vals,
+            name,
+            order,
+            type_args,
+            trusted_prompt_result,
+        } = effect;
         let n = p.node(node);
         let loc = n.loc;
         let args = arrange(order, vals).into_vec();
@@ -531,6 +551,7 @@ impl Machine {
             name,
             &args,
             type_args,
+            trusted_prompt_result,
             node,
             n.site,
             secrets,

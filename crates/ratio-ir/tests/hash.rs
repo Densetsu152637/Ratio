@@ -80,7 +80,7 @@ harness helper(n: Int) -> Int {
 /// The IR hash of `PROGRAM` at `IR_VERSION` 2. It must be the same on every platform; it
 /// changes only when the canonical form does (which bumps `IR_VERSION`) or the program does,
 /// the prelude types it uses included (`BudgetKind` gains `agents` for workflow limits).
-const SNAPSHOT: &str = "43082186a439efb2346eba0c088d07abba9ff3c4c4008412e33269d72436ce82";
+const SNAPSHOT: &str = "b51b77360dab9b10d95b88d444365272e7c8346f16e16ae9bc3242cc9c0775ee";
 
 #[test]
 fn the_hash_is_stable_across_platforms() {

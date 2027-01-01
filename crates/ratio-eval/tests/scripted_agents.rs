@@ -172,6 +172,25 @@ test "spawn and join separately" {
 }
 
 #[test]
+fn selected_context_stays_out_of_the_agent_call_projection() {
+    let r = run(r#"
+test "context is not exposed as report text" {
+  eval.script_agent([{ json: json.encode("ok") }])
+  let conv = context.main()
+  context.append_user(conv, prompt { instruct "PRIVATE_PROJECTION_SENTINEL_6301" })
+  let transcript = context.excerpt(conv, last_turns: 1)
+  let opts: SpawnOpts = { context: SpawnContext.Excerpt { transcript } }
+  let _ = agents.delegate_as::<Str>("inspect the excerpt", opts: opts)
+  let projection = json.encode(eval.agent_calls()[0])
+  assert(json.get(projection, "/context") == none, "agent call projection has no transcript field")
+  assert(json.get(projection, "/brief_digest") != none, "projection keeps only its existing brief digest")
+}
+"#);
+    passes(&r, "context is not exposed as report text");
+    assert!(!r.to_json().contains("PRIVATE_PROJECTION_SENTINEL_6301"));
+}
+
+#[test]
 fn a_report_is_checked_refused_or_left_unfinished() {
     let r = run(r#"
 type Verdict = { ok: Bool }

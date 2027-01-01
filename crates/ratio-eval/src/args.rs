@@ -58,9 +58,7 @@ pub enum ArgumentsError {
     /// The harness is not `pub`, or is an entry (`@turn`, `@task`): `run_harness` reaches only
     /// public harnesses that are not entries.
     NotReachable,
-    /// A parameter's type holds trusted text, or has no JSON form a model could write (an
-    /// `Image`, a prompt, a handle, a function, a range, a secret, or a prelude `Locked`): the
-    /// harness is not runnable by models.
+    /// A parameter's type holds trusted text, or has no JSON form a model could write.
     NotOfferable { param: String },
     /// The text is not one JSON object (or is over a limit while reading it).
     NotAnObject(String),
@@ -120,6 +118,34 @@ impl std::fmt::Display for ArgumentsError {
 }
 
 impl std::error::Error for ArgumentsError {}
+
+/// Why a resolved workflow's JSON arguments were refused.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WorkflowArgumentsError {
+    /// The selected entry has no checked workflow signature.
+    NotAWorkflow,
+    /// A trusted or opaque parameter cannot be constructed from JSON.
+    JsonUnsupported { param: String },
+    /// JSON parsing, parameter validation, or heap accounting failed.
+    Arguments(ArgumentsError),
+}
+
+impl std::fmt::Display for WorkflowArgumentsError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotAWorkflow => f.write_str("not a checked workflow entry"),
+            Self::JsonUnsupported { param } => {
+                write!(
+                    f,
+                    "JSON cannot construct the trusted or opaque parameter `{param}`"
+                )
+            }
+            Self::Arguments(error) => write!(f, "{error}"),
+        }
+    }
+}
+
+impl std::error::Error for WorkflowArgumentsError {}
 
 /// Whether harness `entry` may be run by a model, as the checker's `runnable_by_models` says:
 /// it is `pub` and not an entry, and every parameter type holds no trusted text and has a
@@ -357,7 +383,104 @@ pub(crate) fn decode_object(
     json: &Value,
 ) -> Result<Vec<Value>, ArgumentsError> {
     offerable(p, entry)?;
-    let sig = &p.signatures[&entry.0];
+    decode_workflow_object(p, heap, entry, json)
+}
+
+/// Decodes JSON text against a checked workflow entry's compiled parameter signature.
+///
+/// Unlike [`decode_arguments`], this is a host-side workflow boundary, not model tool
+/// admission: it accepts task and turn entries and does not apply model-offerability rules.
+/// JSON still cannot construct opaque host values, assign trusted provenance, or bypass the
+/// checked signature. Every decoded value carries `labels`, and all parsing and construction
+/// is charged to `heap_limit`.
+///
+/// # Errors
+///
+/// Returns [`WorkflowArgumentsError::NotAWorkflow`] for an entry without a checked workflow
+/// signature, or the ordinary JSON, schema, required/default, repeated-key, and heap errors.
+pub fn decode_workflow_arguments(
+    p: &Prepared,
+    entry: Entry,
+    arguments: &str,
+    labels: Labels,
+    heap_limit: u64,
+) -> Result<Vec<Value>, WorkflowArgumentsError> {
+    if !p.workflow_signatures.contains_key(&entry.0) {
+        return Err(WorkflowArgumentsError::NotAWorkflow);
+    }
+    let signature = p
+        .signatures
+        .get(&entry.0)
+        .ok_or(WorkflowArgumentsError::NotAWorkflow)?;
+    for (name, ty, _) in &signature.params {
+        if crate::control::digest::holds_trusted_text_in_arguments(p, *ty)
+            || !decodable(p, *ty, &[], &mut Vec::new(), 0)
+        {
+            return Err(WorkflowArgumentsError::JsonUnsupported {
+                param: name.clone(),
+            });
+        }
+    }
+    let heap = Heap::with_limit(heap_limit);
+    let json = crate::json::parse(&heap, arguments, labels)
+        .map_err(|f| match f {
+            Fault::Heap => ArgumentsError::Heap,
+            Fault::Invalid(m) => ArgumentsError::NotAnObject(m),
+            other => ArgumentsError::NotAnObject(format!("{other:?}")),
+        })
+        .map_err(WorkflowArgumentsError::Arguments)?;
+    if let Some((index, key)) = repeated_key(arguments) {
+        let signature = p
+            .signatures
+            .get(&entry.0)
+            .ok_or(WorkflowArgumentsError::NotAWorkflow)?;
+        return Err(WorkflowArgumentsError::Arguments(
+            match signature.params.iter().find(|(name, _, _)| *name == key) {
+                Some((name, _, _)) => ArgumentsError::Repeated {
+                    param: name.clone(),
+                },
+                None => ArgumentsError::Unknown { key_index: index },
+            },
+        ));
+    }
+    let values = decode_workflow_object(p, &heap, entry, &json)
+        .map_err(WorkflowArgumentsError::Arguments)?;
+    p.validate_workflow_args(entry, &values).map_err(|_| {
+        WorkflowArgumentsError::Arguments(ArgumentsError::Mismatch {
+            param: "arguments".to_owned(),
+            violations: vec![
+                "decoded values do not match the checked workflow signature".to_owned(),
+            ],
+        })
+    })?;
+    Ok(values)
+}
+
+/// Whether a checked workflow entry's return type has a JSON representation.
+///
+/// This is used before a host serializes a workflow result so unsupported runtime values are
+/// never rendered as the display placeholders used by generic value printing.
+#[must_use]
+pub fn workflow_result_json_supported(p: &Prepared, entry: Entry) -> bool {
+    let Some(signature) = p.workflow_signatures.get(&entry.0) else {
+        return false;
+    };
+    let Some(ty) = signature.output_type else {
+        return false;
+    };
+    decodable(p, ty, &[], &mut Vec::new(), 0)
+}
+
+fn decode_workflow_object(
+    p: &Prepared,
+    heap: &Heap,
+    entry: Entry,
+    json: &Value,
+) -> Result<Vec<Value>, ArgumentsError> {
+    let sig = p
+        .signatures
+        .get(&entry.0)
+        .ok_or(ArgumentsError::NotAHarness)?;
     let Repr::Json(node) = &json.repr else {
         return Err(ArgumentsError::NotAnObject("not JSON".to_owned()));
     };

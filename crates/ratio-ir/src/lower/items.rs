@@ -138,7 +138,7 @@ impl Lowerer<'_> {
             ),
             ast::ItemKind::Harness(d) => (d.name.name.clone(), self.harness_item(d, &item.docs)?),
             ast::ItemKind::Slot(d) => (d.name.name.clone(), self.slot_item(index, d)?),
-            ast::ItemKind::Prompt(d) => (d.name.name.clone(), self.prompt_item(d)?),
+            ast::ItemKind::Prompt(d) => (d.name.name.clone(), self.prompt_item(index, d)?),
             ast::ItemKind::Const(d) => {
                 let (value, slots) = self.value_item(&d.value)?;
                 let ty = self.table().items[index];
@@ -179,6 +179,19 @@ impl Lowerer<'_> {
             | ast::ItemKind::Protocol(_)
             | ast::ItemKind::Obligation(_) => return Ok(None),
         };
+        if item.public && matches!(&item.kind, ast::ItemKind::Fn(_) | ast::ItemKind::Harness(_)) {
+            let required = match &item.kind {
+                ast::ItemKind::Fn(decl) => {
+                    decl.params.iter().map(|p| p.default.is_none()).collect()
+                }
+                ast::ItemKind::Harness(decl) => {
+                    decl.params.iter().map(|p| p.default.is_none()).collect()
+                }
+                _ => Vec::new(),
+            };
+            let signature = self.workflow_signature(index, required)?;
+            self.prog.workflow_signatures.push(signature);
+        }
         Ok(Some(Item {
             name,
             public: item.public,
@@ -186,6 +199,84 @@ impl Lowerer<'_> {
             kind,
             test,
         }))
+    }
+
+    fn workflow_signature(
+        &mut self,
+        index: usize,
+        required: Vec<bool>,
+    ) -> Res_<crate::ir::WorkflowSignature> {
+        let item = crate::ir::ItemId {
+            module: u32::try_from(self.module.0).unwrap_or(u32::MAX),
+            item: u32::try_from(index).unwrap_or(u32::MAX),
+        };
+        let Some(ty) = self.table().items.get(index).copied().flatten() else {
+            return Ok(crate::ir::WorkflowSignature {
+                item,
+                input_digest: None,
+                input_types: Vec::new(),
+                required,
+                output_digest: None,
+                output_type: None,
+                capabilities: Vec::new(),
+                errors: Vec::new(),
+            });
+        };
+        let (params, returns) = match self.checked.types.get(ty) {
+            Ty::Fn(params, returns) | Ty::Harness(params, returns) => (params.clone(), *returns),
+            _ => {
+                return Ok(crate::ir::WorkflowSignature {
+                    item,
+                    input_digest: None,
+                    input_types: Vec::new(),
+                    required,
+                    output_digest: None,
+                    output_type: None,
+                    capabilities: Vec::new(),
+                    errors: Vec::new(),
+                });
+            }
+        };
+        let input_types = params
+            .iter()
+            .map(|param| self.type_index(*param))
+            .collect::<Res_<Vec<_>>>()?;
+        let output_type = self.type_index(returns)?;
+        let input_digest = crate::canon::workflow_type_digest(
+            &self.prog,
+            &input_types
+                .iter()
+                .enumerate()
+                .map(|(index, ty)| (*ty, Some(required.get(index).copied().unwrap_or(false))))
+                .collect::<Vec<_>>(),
+        );
+        let output_digest = crate::canon::workflow_type_digest(&self.prog, &[(output_type, None)]);
+        let mut capabilities = self
+            .checked
+            .summary(self.module, index)
+            .map(|summary| {
+                let mut values = summary
+                    .effects
+                    .names()
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>();
+                values.extend(summary.tools.iter().map(|tool| format!("tool:{tool}")));
+                values
+            })
+            .unwrap_or_default();
+        capabilities.sort();
+        capabilities.dedup();
+        Ok(crate::ir::WorkflowSignature {
+            item,
+            input_digest,
+            input_types,
+            required,
+            output_digest,
+            output_type: Some(output_type),
+            capabilities,
+            errors: Vec::new(),
+        })
     }
 
     /// A harness: the declared configuration is evaluated with the parameters bound, in the
@@ -237,10 +328,14 @@ impl Lowerer<'_> {
         })
     }
 
-    fn prompt_item(&mut self, d: &ast::PromptDecl) -> Res_<ItemKind> {
+    fn prompt_item(&mut self, index: usize, d: &ast::PromptDecl) -> Res_<ItemKind> {
         self.push_frame();
         let params = self.params(&d.params)?;
-        let body = self.prompt_expr(&d.body)?;
+        let trusted = self.table().items[index].is_some_and(|ty| {
+            matches!(self.checked.types.get(ty), Ty::Fn(_, result)
+                if matches!(self.checked.types.get(*result), Ty::TrustedPrompt))
+        });
+        let body = self.prompt_expr(&d.body, trusted)?;
         let frame = self.pop_frame()?;
         Ok(ItemKind::Prompt(Func {
             params,

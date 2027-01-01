@@ -25,12 +25,23 @@ pub fn agent_options(opts: AgentOpts) -> SpawnOpts {
   }
 }
 
-pub fn parallel<T>(fs: [fn() -> T], limit: Int = 4) -> [Result<T>] {
-  par_map_settled(fs, |f| f(), limit: limit)
+pub fn parallel<T>(fs: [fn() -> T], limit: Int? = none) -> [Result<T>] {
+  par_map_settled(fs, |f| f(), limit: fanout_limit(limit, fs.len()))
 }
 
-pub fn pipeline<T>(items: [T], stages: [fn(T) -> T], limit: Int = 4) -> [Result<T>] {
-  par_map_settled(items, |item| list.fold(stages, item, |value, stage| stage(value)), limit: limit)
+pub fn pipeline<T>(items: [T], stages: [fn(T) -> T], limit: Int? = none) -> [Result<T>] {
+  par_map_settled(
+    items,
+    |item| list.fold(stages, item, |value, stage| stage(value)),
+    limit: fanout_limit(limit, items.len()),
+  )
+}
+
+fn fanout_limit(limit: Int?, count: Int) -> Int {
+  let no_work_limit = if count == 0 { 1 } else { count }
+  let width = limit ?? no_work_limit
+  if width < 1 { raise fail("Invalid", "limit must be positive") }
+  width
 }
 
 pub fn phase(run: Str, phase: Str) -> () {
@@ -65,10 +76,8 @@ pub fn agent_finished(opts: AgentOpts, status: Str) -> () {
 }
 
 
-// The limits of a `run` whose caller states none. They are the only copy of these numbers.
-// A frame only narrows its caller's caps, so an explicit value above a default still stays
-// within the enclosing run.
-const DEFAULT_WIDTH = 8
+// The total agent and resource budgets of a `run` whose caller states none.
+// A frame only narrows its caller's caps, so explicit values stay within the enclosing run.
 const DEFAULT_MAX_AGENTS = 64
 const DEFAULT_TOKENS = 2_000_000
 const DEFAULT_WALL: Duration = 4h
@@ -92,7 +101,7 @@ pub fn run<T>(opts: RunOpts, body: fn() -> T) -> T {
       wall: budget.wall ?? DEFAULT_WALL,
       steps: budget.steps, model_calls: budget.model_calls, tool_calls: budget.tool_calls,
     },
-    limits: { width: opts.limit ?? DEFAULT_WIDTH },
+    limits: { width: opts.limit },
     max_agents: opts.max_agents ?? DEFAULT_MAX_AGENTS,
     tools: opts.tools,
     permissions: opts.permissions,
@@ -145,10 +154,14 @@ pub fn adversarial_verify<F>(
   items: [F],
   lenses: [fn([F]) -> [Bool]],
   arbiter: fn([Disagreement<F>]) -> [Bool],
-  limit: Int = 4,
+  limit: Int? = none,
 ) -> [Verdict<F>] {
+  let width = fanout_limit(limit, lenses.len())
   if items.len() == 0 { return [] }
-  let votes = require_rows(par_map_settled(lenses, |lens| lens(items), limit: limit), items.len())
+  let votes = require_rows(
+    par_map_settled(lenses, |lens| lens(items), limit: width),
+    items.len(),
+  )
   let records: [Disagreement<F>] = [
     {item, votes: [row[i] for row in votes]} for (i, item) in list.enumerate(items)
   ]
@@ -177,11 +190,17 @@ fn disagrees(votes: [Bool]) -> Bool {
 pub fn judge_panel<C>(
   candidates: [C],
   judges: [fn([C]) -> [Float]],
-  limit: Int = 4,
+  limit: Int? = none,
 ) -> [Ranked<C>] {
+  let width = fanout_limit(limit, judges.len())
   if candidates.len() == 0 { return [] }
   let scores = require_rows(
-    par_map_settled(judges, |judge| judge(candidates), limit: limit), candidates.len(),
+    par_map_settled(
+      judges,
+      |judge| judge(candidates),
+      limit: width,
+    ),
+    candidates.len(),
   )
   let ranked: [Ranked<C>] = [
     {item, score: math.median([row[i] for row in scores]) ?? 0.0}
@@ -207,7 +226,7 @@ pub fn completeness_critic<F>(
   critic: fn([Str], [Str]) -> [F],
   lenses: [fn([F]) -> [Bool]],
   arbiter: fn([Disagreement<F>]) -> [Bool],
-  limit: Int = 4,
+  limit: Int? = none,
 ) -> [F] {
   let findings = critic(coverage, confirmed_titles)
   let verified = adversarial_verify(findings, lenses, arbiter, limit: limit)
@@ -218,9 +237,9 @@ pub fn multi_modal_sweep<M, F>(
   modes: [M],
   sweep: fn(M) -> [F],
   key: fn(F) -> Str,
-  limit: Int = 4,
+  limit: Int? = none,
 ) -> [F] {
-  let settled = par_map_settled(modes, sweep, limit: limit)
+  let settled = par_map_settled(modes, sweep, limit: fanout_limit(limit, modes.len()))
   let findings = list.flatten([either.or_raise(result) for result in settled])
   list.unique_by(findings, key)
 }

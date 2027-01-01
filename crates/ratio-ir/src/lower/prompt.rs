@@ -9,9 +9,9 @@ use ratio_syntax::Span;
 use ratio_syntax::ast::{self, Arg};
 
 impl Lowerer<'_> {
-    pub(super) fn prompt_expr(&mut self, body: &ast::PromptBody) -> Res_<Expr> {
+    pub(super) fn prompt_expr(&mut self, body: &ast::PromptBody, trusted: bool) -> Res_<Expr> {
         let parts = self.prompt_parts(body)?;
-        Ok(self.expr_of(ExprKind::Prompt(parts), body.span))
+        Ok(self.expr_of(ExprKind::Prompt { parts, trusted }, body.span))
     }
 
     fn prompt_parts(&mut self, body: &ast::PromptBody) -> Res_<Vec<PromptPart>> {
@@ -136,6 +136,9 @@ impl Lowerer<'_> {
                 span.line, span.col
             ));
         };
+        let checked_trusted_examples = info.callee.is_some_and(|callee| {
+            self.checked.builtin_name(callee).as_deref() == Some("model.examples")
+        });
         let receiver = self.expr(pool)?;
         let site = CallSite {
             span,
@@ -144,7 +147,19 @@ impl Lowerer<'_> {
             type_args: &info.type_args,
             sources: &info.args,
         };
-        self.finish_call(&site, Some(receiver), args)
+        let mut call = self.finish_call(&site, Some(receiver), args)?;
+        // The recorded checked callee selects this signature only for an ExamplePool<Str>.
+        if let ExprKind::Effect {
+            builtin,
+            trusted_prompt_result,
+            ..
+        } = &mut call.kind
+            && checked_trusted_examples
+            && builtin == "model.examples"
+        {
+            *trusted_prompt_result = true;
+        }
+        Ok(call)
     }
 
     /// `S priority n`: an `include-inline` of `model.prioritize(prompt { S }, n)`, the call as the
@@ -156,7 +171,13 @@ impl Lowerer<'_> {
         priority: &ast::Priority,
         span: Span,
     ) -> Res_<PromptPart> {
-        let prompt = self.expr_of(ExprKind::Prompt(vec![part]), span);
+        let prompt = self.expr_of(
+            ExprKind::Prompt {
+                parts: vec![part],
+                trusted: false,
+            },
+            span,
+        );
         let level = self.expr(&priority.value)?;
         let call = self.sugar_builtin(priority.at, span, vec![prompt, level])?;
         Ok(PromptPart::Section(SectionKind::IncludeInline, vec![call]))

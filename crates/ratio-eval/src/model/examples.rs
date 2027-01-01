@@ -136,6 +136,13 @@ fn read_examples(c: &Ctx, list: &Value, labels: Labels) -> Result<Vec<Ex>, RtErr
     }
     let mut out = Vec::with_capacity(items.len());
     for (i, e) in items.into_iter().enumerate() {
+        if !matches!(&e.repr, crate::value::Repr::Record(_)) {
+            return Err(invalid(
+                c,
+                &format!("example {i} is not a record"),
+                labels | e.quick(),
+            ));
+        }
         let text = |name: &str| e.field(name).and_then(|v| v.as_text().map(str::to_owned));
         let (Some(input), Some(output)) = (text("input"), text("output")) else {
             return Err(invalid(
@@ -178,6 +185,40 @@ fn read_examples(c: &Ctx, list: &Value, labels: Labels) -> Result<Vec<Ex>, RtErr
         });
     }
     Ok(out)
+}
+
+/// Validate the non-example fields of the structural `ExamplePool<S>` record.
+fn validate_pool_fields(c: &Ctx, pool: &Value, labels: Labels) -> Result<(), RtError> {
+    if !matches!(&pool.repr, crate::value::Repr::Record(_)) {
+        return Err(invalid(
+            c,
+            "an example pool is a record",
+            labels | pool.quick(),
+        ));
+    }
+    if let Some(model) = pool.field("model").filter(|value| !value.is_none())
+        && model.as_text().is_none()
+    {
+        return Err(invalid(
+            c,
+            "an example pool's `model` is text",
+            labels | model.quick(),
+        ));
+    }
+    if let Some(vectors) = pool.field("vectors").filter(|value| !value.is_none())
+        && read_vectors(&vectors).is_none()
+    {
+        return Err(invalid(
+            c,
+            "an example pool's `vectors` is a list of float vectors",
+            labels | vectors.quick(),
+        ));
+    }
+    Ok(())
+}
+
+fn carries_trusted_prompt(framed: bool, checked_result: bool, pool_validated: bool) -> bool {
+    !framed && checked_result && pool_validated
 }
 
 /// A list of vectors, read as floats: `Some(rows)` when it is a list of lists of floats.
@@ -554,6 +595,7 @@ pub(crate) struct Select {
     c: Ctx,
     heap: Heap,
     framed: bool,
+    trusted_result: bool,
     exs: Vec<Ex>,
     /// The pool's vectors, one row per example (`similar` only).
     vectors: Option<Vec<Vec<f64>>>,
@@ -737,7 +779,12 @@ fn load_vectors(
 /// `Invalid`: `k` outside 0..=16; `diversity` outside 0..=1; a pool of no example or more than
 /// 10,000; an example without a passed check report; `similar` on a pool without vectors, or
 /// whose vectors are not one per example or not of one size; `by`, `order` not the enums.
-pub(crate) fn start_select(c: Ctx, heap: &Heap, framed: bool) -> Result<Box<dyn Task>, RtError> {
+pub(crate) fn start_select(
+    c: Ctx,
+    heap: &Heap,
+    framed: bool,
+    trusted_prompt_result: bool,
+) -> Result<Box<dyn Task>, RtError> {
     let labels = util::args_labels(&c.args);
     let (pool, query) = pool_and_query(&c, framed, labels)?;
     let SelectOptions {
@@ -754,6 +801,8 @@ pub(crate) fn start_select(c: Ctx, heap: &Heap, framed: bool) -> Result<Box<dyn 
         .ok_or_else(|| invalid(&c, "a pool without its `examples`", labels))?;
     examined |= list.labels();
     let exs = read_examples(&c, &list, labels)?;
+    validate_pool_fields(&c, &pool, labels)?;
+    let trusted_result = carries_trusted_prompt(framed, trusted_prompt_result, true);
     let n = exs.len();
     let vectors_value = pool.field("vectors").filter(|v| !v.is_none());
     let (vectors, vector_values, charge) =
@@ -781,6 +830,7 @@ pub(crate) fn start_select(c: Ctx, heap: &Heap, framed: bool) -> Result<Box<dyn 
     Ok(Box::new(Select {
         heap: heap.clone(),
         framed,
+        trusted_result,
         exs,
         vectors,
         vector_values,
@@ -968,7 +1018,7 @@ impl Select {
                 sections.push(section(SectionKind::Example, vec![input, output])?);
             }
         }
-        Value::new_prompt(heap, sections).map_err(|f| self.fault(f))
+        Value::new_prompt(heap, sections, self.trusted_result).map_err(|f| self.fault(f))
     }
 
     /// The choice, as the tape records it.

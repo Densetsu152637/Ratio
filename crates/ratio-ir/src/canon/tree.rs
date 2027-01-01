@@ -115,7 +115,8 @@ impl Writer<'_> {
                 args,
                 order,
                 type_args,
-            } => self.effect(builtin, args, order, type_args),
+                trusted_prompt_result,
+            } => self.effect(builtin, args, order, type_args, *trusted_prompt_result),
             ExprKind::Field { object, name } => self.field(object, name),
             ExprKind::OptChain { object, slot, then } => self.opt_chain(object, *slot, then),
             ExprKind::Index { object, index } => self.pair("index", object, index),
@@ -148,7 +149,15 @@ impl Writer<'_> {
             ExprKind::Raise(x) => self.wrap_expr("raise", x),
             ExprKind::Try { body, catch } => self.try_expr(body, catch),
             ExprKind::Closure(f) => self.closure(f),
-            ExprKind::Prompt(parts) => self.prompt_expr(parts),
+            ExprKind::Prompt { parts, trusted } => {
+                if *trusted {
+                    self.out.push_str("(trusted ");
+                }
+                self.prompt_expr(parts);
+                if *trusted {
+                    self.out.push(')');
+                }
+            }
             ExprKind::Par(xs) => self.sequence("par", xs),
             ExprKind::Race(xs) => self.sequence("race", xs),
             ExprKind::WithTimeout {
@@ -364,12 +373,22 @@ impl Writer<'_> {
         self.out.push(')');
     }
 
-    fn effect(&mut self, builtin: &str, args: &mut [Expr], order: &[ArgFrom], type_args: &[u32]) {
+    fn effect(
+        &mut self,
+        builtin: &str,
+        args: &mut [Expr],
+        order: &[ArgFrom],
+        type_args: &[u32],
+        trusted_prompt_result: bool,
+    ) {
         self.used.insert(builtin.to_owned());
         if let Some(report) = &mut self.behavior {
             report.effects.insert(builtin.to_owned());
         }
         let _ = write!(self.out, "(effect {}", quote(builtin));
+        if trusted_prompt_result {
+            self.out.push_str(" trusted-prompt-result");
+        }
         self.args(args, order, type_args);
         self.out.push(')');
     }

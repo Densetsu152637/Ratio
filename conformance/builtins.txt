@@ -13,7 +13,7 @@ agents.reports_available	() -> Bool	engine	-
 agents.await	(tasks: [Task<Report>], timeout: Duration? = none) -> [TaskReport]	delegate, tool:await_tasks	-
 agents.join	(task: Task<Report>, timeout: Duration? = none) -> TaskReport	delegate, tool:await_tasks	-
 agents.delegate	(brief: Untrusted<Str>, package: Str? = none, opts: SpawnOpts = {}) -> TaskReport	delegate, tool:spawn_agent	-
-agents.map	(briefs: [Untrusted<Str>], package: Str? = none, limit: Int = 4, opts: SpawnOpts = {}) -> [TaskReport]	delegate, tool:spawn_agent	-
+agents.map	(briefs: [Untrusted<Str>], package: Str? = none, limit: Int? = none, opts: SpawnOpts = {}) -> [TaskReport]	delegate, tool:spawn_agent	-
 agents.delegate_chunks	(artefact: Artefact, chunk_tokens: Int, brief: Untrusted<Str>, reduce: Untrusted<Str>? = none) -> [Task<Report>]	delegate, tool:delegate_chunks	-
 agents.steer	(task: Task<Report>, text: Untrusted<Str>) -> ()	delegate, tool:steer_agent	-
 agents.queue	(task: Task<Report>, text: Untrusted<Str>) -> ()	delegate, tool:queue_agent	-
@@ -537,6 +537,13 @@ tools.offered	() -> [ToolSchema]	engine	-
 tools.spec	(name: Str) -> ToolSchema?	engine	-
 tools.has	(name: Str) -> Bool	engine	-
 tools.narrow	(set: ToolSet, names: [Str]) -> ToolSet	pure	-
+tools.async_available	() -> Bool	engine	-
+tools.start	(conv: Conversation, calls: [ToolCall]) -> ToolStartReceipt	engine	-
+tools.start_more	(run: ToolRun, deferred: [ToolCall]) -> ToolStartReceipt	engine	-
+tools.take	(run: ToolRun, after: Int, limit: Int = 128) -> ToolTake	engine	-
+tools.await_next	(run: ToolRun, after: Int) -> ToolTake	engine	-
+tools.cancel	(run: ToolRun) -> ToolTake	engine	-
+tools.deliver	(conv: Conversation, run: ToolRun, completions: [ToolCompletion]) -> ToolDeliveryReceipt	engine	-
 tools.skills	() -> [SkillInfo]	engine	-
 tools.plugins	() -> [PluginInfo]	engine	-
 tools.load_skill	(name: Str) -> Untrusted<Str>	tool:load_skill	-

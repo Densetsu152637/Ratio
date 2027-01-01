@@ -21,8 +21,8 @@ what changed at the top of `spec/README.md`.
 
 ## Checks
 
-CI (`.github/workflows/ci.yml`) runs on pull requests, merge groups, nightly and on pushes to
-`train/**` (not on pushes to `main`, `experimental` or a release branch).
+CI (`.github/workflows/ci.yml`) runs on pull requests, merge groups, nightly, pushes to `train/**`,
+and explicit promotion dispatches (not on pushes to `main`, `experimental` or a release branch).
 
 | Job | What it runs |
 | --- | --- |
@@ -33,6 +33,13 @@ CI (`.github/workflows/ci.yml`) runs on pull requests, merge groups, nightly and
 | `license` | `scripts/ci/check-license.py`: `LICENSE` is the AGPL + No AI License and every crate inherits `LicenseRef-AGPL-3.0-No-AI` |
 | `workflows` | actionlint (the image pinned by digest), and the runner-routing guard with its tests |
 | `CI gate` | Requires the checks selected for this run. A full-suite run must pass every OS leg, conformance and MSRV as well as the always-run checks |
+| `CI gate (experimental)` | Requires the Linux quick lane and always-run checks for PRs into `experimental`; no OS Rust legs are scheduled |
+| `promotion proof` | On a promotion dispatch, verifies the exact PR/head/merge/base/tree tuple, full-suite jobs and intentional quick-lane skips |
+
+An experimental merge opens or reuses a same-repository PR into `main`. The promotion writer checks
+the live PR, branch tips, synthetic merge SHA and tree, dispatches the complete main suite for that
+exact candidate, and requests a normal PR merge only after its dynamic `promotion proof` and `CI gate`
+pass. See [promotion details](docs/promotion.md). These dispatches do not enable macOS or phone tests.
 
 ### Dependency updates
 
@@ -49,16 +56,16 @@ in these manifests. Downstream consumers manage their own Ratio pins.
 
 ### Release-train CI
 
-A pull request into a `release/*` branch starts no hosted CI; the release train's own pull request
-into `main` or `experimental` runs the full suite, and so is the gate for every change on the train.
-`train/*` targets run full CI. The `changes` job prints the chosen scope and uses the PR base
-commit's copy of `scripts/ci/train-scope.py`, with full CI when that policy cannot be read.
+A pull request into a `release/*` branch starts no hosted CI. Pull requests targeting `experimental`
+use Linux quick checks only; full Rust/OS suites, conformance and MSRV run on pull requests targeting
+`main` and on trusted main promotion dispatches. Platform-specific release work that does not need
+OS tests remains in the regular release tooling. The `changes` job prints the chosen scope and uses
+the PR base commit's copy of `scripts/ci/train-scope.py`, with full CI when that policy cannot be read.
 
 Name the next train for its target version, such as `release/0.8.1`, and create it from a commit
-that includes the CI policy. The train's aggregate PR runs the full workspace suite on Linux
-and Windows plus conformance and MSRV, and nothing runs on a push to the train branch or `main`. PR label
-changes and retargeting rerun the decision. The release tag workflow requires that run to have passed on both
-systems.
+that includes the CI policy. A train promotion PR into `main` runs the full workspace suite on Linux
+and Windows plus conformance and MSRV. PR label changes and retargeting rerun the decision. The
+release tag workflow requires the corresponding Linux and Windows proof to have passed.
 
 **Platform test pause.** The owner has suspended macOS and phone tests until the owner explicitly
 re-enables them. Ratio has no phone job. Keep the existing macOS stability tag at its last verified
@@ -213,8 +220,10 @@ chapters and headings it tests; the `spec` test fails otherwise. Files are byte-
 
 Releases are tags `vX.Y.Z` on `main`, made only from a commit whose CI is green, with the
 workspace version bumped to match. `.github/workflows/release.yml` runs on every pushed `v*` tag
-and creates the GitHub release only if the tagged commit is on `main`, the release pull request's
-CI run passed on Linux and Windows, and the workspace version equals the tag.
+and creates the GitHub release only if the tagged commit is on `main`, the corresponding release or
+promotion CI proof passed on Linux and Windows, and the workspace version equals the tag. Release
+pull requests retain the strict `release/*` proof. Experimental promotion uses the exact tuple-bound
+main workflow-dispatch proof and does not change the legacy release path.
 
 The maintainer protects tags with a repository ruleset (Settings, Rules, Rulesets): target
 `v*` tags, restrict creation to the maintainer, and block updates and deletions. It is a

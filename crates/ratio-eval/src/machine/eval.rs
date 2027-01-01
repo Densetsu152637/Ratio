@@ -126,7 +126,7 @@ impl Machine {
                 self.ctl.push(K::Try(node));
                 self.mode = Mode::Eval(*body);
             }
-            PKind::Prompt(list) => self.eval_prompt(*list),
+            PKind::Prompt { list, trusted } => self.eval_prompt(*list, *trusted),
             PKind::Race(xs) => self.eval_race(node, loc, xs),
             PKind::Par(xs) => self.eval_par(p, node, loc, xs),
             PKind::Timeout(d, _, _) => {
@@ -222,9 +222,9 @@ impl Machine {
     }
 
     /// The `Prompt` arm of [`Machine::eval`].
-    fn eval_prompt(&mut self, list: u32) {
+    fn eval_prompt(&mut self, list: u32, trusted: bool) {
         self.prompts.push(Vec::new());
-        self.ctl.push(K::PromptRoot);
+        self.ctl.push(K::PromptRoot { trusted });
         self.ctl.push(K::PromptRun { list, idx: 0 });
         self.mode = Mode::Ret(Value::unit());
     }

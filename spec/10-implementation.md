@@ -67,6 +67,53 @@ boxed `Send + 'static` future: the trait is object-safe (a host is held as `Arc<
 future borrows nothing (the interpreter keeps many in flight; a host may spawn them on its
 runtime), and the library needs no async runtime and no `async_trait`.
 
+`HOST_API_VERSION` 15 adds opt-in asynchronous tool runs with session-wide active-effect
+capacity. `Host::offers_async_tools()` defaults
+to `false`; a supporting host implements the typed `start_tools`, `start_more_tools`,
+`take_tools`, `await_tools_next`, `cancel_tools` and `deliver_tools` methods used by
+`tools.start`, `tools.start_more`, `tools.take`, `tools.await_next`, `tools.cancel` and
+`tools.deliver`. These methods carry the frame and effect context and return typed host futures.
+`tools.async_available()` is a side-effect-free preflight. On an unsupported
+host it returns `false`, and the async operations fail with `Unsupported` before any tool effect.
+`tools.dispatch` and `tools.dispatch_all` keep their existing behavior.
+
+A run assigns each accepted call a stable `ToolTicket` with a run-wide ordinal and the model's
+call id and tool name. Admission receipts distinguish accepted tickets from rejected admissions;
+a rejection is a per-call admission failure, not a terminal `ToolResult`, while acceptance never
+fabricates a pending `ToolResult`. A completion carries the ticket and the actual terminal
+`ToolResult`. The host accepts calls into an unbounded session queue. Only running tool effects
+consume the shared session capacity of 256 across the parent agent and every child agent; there
+is no per-agent cap. The host derives and binds session and agent ownership from its own records
+for start, wait, cancellation and delivery; run ids and caller arguments do not choose owners.
+Queued and terminal calls do not consume
+active slots. On a confirmed terminal state, including an acknowledged abort, the host refunds
+the slot exactly once and wakes eligible queued work. Agent creation and wait operations remain
+serviceable while all slots are occupied. `start_more` adds fresh calls from a later model
+response to the same run and ordinal sequence without checking active capacity at queue admission.
+
+`take` is cursor-based and idempotent. `await_next` is waker-driven and waits for an available
+page instead of polling. Delivery pairs actual terminal results with conversation calls;
+repeating an identical delivery is acknowledged as a duplicate, while a mismatched or changed
+delivery is rejected. Cancellation requests abort for abort-class calls and drain for
+drain-class calls. Abort calls count as terminal only after host acknowledgement; drain calls
+remain outstanding until they finish within their bound. The `ToolTake` returned by cancellation
+may have `closed: false`; the caller takes or awaits again for later terminal completions. These
+identities and cursors let a resumed consumer continue without repeating a tool effect or
+appending a result twice. `TapeHost` records these operations through the existing `Operation`/
+`Value` entries. Replay uses the recorded operations and outcomes and does not call the live host
+methods or launch live tools. No tape event or schema fields are added, so `TAPE_VERSION` remains
+10.
+
+The intended continuation is observable in the B-before-A case: start A and B, take and deliver
+B when it finishes first, then let the model continue while A remains active. A later response
+may start C on that run. A final model response leaves A's ticket pending and retained; it neither
+cancels nor reissues it. A single long-running call must not prevent independent work. These
+requirements apply while the session has 256 active effects, after restart, and during explicit
+cancellation. A page returned by `take`, `await_next` or `cancel` is capped at 128 completions;
+that page size does not limit queued work, sessions, agents or active effects.
+The App-owned provider-closed continuation projection may observe pending host tickets for
+display, but it never adds a provisional `ToolResult` to Ratio's canonical conversation or tape.
+
 ```rust
 pub type HostFuture<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;
 
@@ -311,6 +358,26 @@ The interpreter decodes every submission using the report type's refinements and
 `SchemaMismatch` when the last allowed submission is invalid. It withholds feedback on
 labelled reports. Both operations are input-bearing, so complete tape replay provides the
 same submissions and validation decisions without invoking the host operations.
+
+### Typed spawn context (host API version 15)
+
+`SpawnOpts` adds an optional typed `context` selection to the existing spawn request. Omission
+preserves the legacy eligible prefix within the caller's effective scope. `Fresh` selects an
+empty context. `Excerpt { transcript }` passes the existing immutable `Transcript` value from
+`context.excerpt`; it is not converted to a brief string, and the child still owns its `main`
+conversation. There is no full-parent fork option.
+
+This is carried inside the existing `agents.spawn_as` options value, not a new host operation.
+Before provider effects, the host must validate the discriminant and shape, preserve labels, and
+verify that the selected messages are an authorized ordered subset of the current parent
+conversation, with allowed roles, coherent tool-call/result pairs, and no cross-frame or secret
+content. Ownership comes from the parent request; a caller cannot supply owner identifiers to
+widen access. Invalid selections fail closed.
+
+The existing effect record binds the canonical request digest, including the typed context
+selection. Tape version 10 remains sufficient: tapes store that request digest, not the transcript
+text, and replay verifies the same selection without storing or rendering its contents in tape
+diagnostics.
 
 ## What it touches in Imperium
 

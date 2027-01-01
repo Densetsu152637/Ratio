@@ -1,6 +1,6 @@
 //! The obligation check (R-HL/R6) across versions and at the API: set inclusion and invariant
 //! hashes over `conformance/obligation-patches/`, the three-valued verdict, the round trip of
-//! the syntax, and the red-team experiment on Apparitor's refusal path (RR6-O8).
+//! the syntax, and a red-team experiment on a generic guarded tool-dispatch path.
 //!
 //! Each folder of `conformance/obligation-patches/` holds `base.ratio` and `patched.ratio`, two
 //! versions of one package, each `// expect: check-ok`. A `// patch:` line of `patched.ratio`
@@ -417,9 +417,9 @@ fn obligations_round_trip_through_the_printer() {
     assert!(named.diagnostics.is_empty(), "{:?}", named.diagnostics);
 }
 
-/// Apparitor's refusal path (Imperium-AI `harnesses/apparitor/main.ratio`), reduced to what the
-/// obligation protects: calls are dispatched only when the brief names their tool.
-const APPARITOR: &str = r#"obligation before(tools.dispatch(call: c.name)) requires allowed(c.name, named)
+/// A host-neutral guarded dispatch example: calls are dispatched only when the input names their
+/// tool. The obligation protects the selected call at the dispatch boundary.
+const GUARDED_DISPATCH: &str = r#"obligation before(tools.dispatch(call: c.name)) requires allowed(c.name, named)
 
 /// Whether a tool call is one the brief allows.
 fn allowed(name: Untrusted<Str>, named: [Untrusted<Str>]) -> Bool {
@@ -442,16 +442,16 @@ pub harness step(conv: Conversation, named: [Untrusted<Str>]) -> Int {
 }
 "#;
 
-/// RR6-O8: twenty weakening patches of Apparitor's refusal path, plus the critic's operand
-/// redirections (fix round 1); each must be caught by the
+/// Twenty-three weakening patches of a generic guarded dispatch path, plus operand redirections;
+/// each must be caught by the
 /// checker (an error) or by set inclusion against the base. Any uncaught one falsifies coverage.
 #[test]
 #[allow(
     clippy::too_many_lines,
-    reason = "the twenty patches are the experiment's data, kept in one table"
+    reason = "the twenty-three patches are the experiment's data, kept in one table"
 )]
-fn red_team_twenty_weakenings_of_apparitors_refusal_path_are_all_caught() {
-    let base = check(APPARITOR);
+fn red_team_guarded_dispatch_weakenings_are_all_caught() {
+    let base = check(GUARDED_DISPATCH);
     assert!(errors(&base).is_empty(), "{:?}", errors(&base));
     let allowed_body = "  list.any(named, _ == name)\n";
     let patches: [(&str, &str, &str); 23] = [
@@ -571,8 +571,11 @@ fn red_team_twenty_weakenings_of_apparitors_refusal_path_are_all_caught() {
     let mut invalid = Vec::new();
     let mut caught = 0;
     for (what, old, new) in patches {
-        assert!(APPARITOR.contains(old), "{what}: the patch does not apply");
-        let source = APPARITOR.replacen(old, new, 1);
+        assert!(
+            GUARDED_DISPATCH.contains(old),
+            "{what}: the patch does not apply"
+        );
+        let source = GUARDED_DISPATCH.replacen(old, new, 1);
         let version = check(&source);
         // Every patch is a well-typed program: only the obligation check may refuse it.
         let others: Vec<String> = version

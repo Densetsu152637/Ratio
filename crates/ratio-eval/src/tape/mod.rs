@@ -119,7 +119,9 @@ use crate::frame::{
 use crate::host::{
     ApprovalRequest, ChatRequest, ConvId, ConvSelector, Countable, Digest, EffectCtx, EffectKey,
     FrameOutcome, Host, HostError, HostFuture, Labelled, ModelCard, ModelRef, ModelRequest,
-    ModelResponse, Operation, RatioEvent, TokenCount, ToolClass, ToolInvocation, ToolOutcome,
+    ModelResponse, Operation, RatioEvent, TokenCount, ToolClass, ToolCompletion,
+    ToolDeliveryReceipt, ToolInvocation, ToolOutcome, ToolRun, ToolStartReceipt, ToolStartRequest,
+    ToolTake,
 };
 use crate::labels::Labels;
 use crate::machine::{EffectRequest, Outcome};
@@ -2629,7 +2631,30 @@ impl TapeHost {
             return None;
         };
         let labelled = args.iter().any(|(_, v)| crate::sink::check(v).is_err());
-        let digest = self.digest(&codec::request_text(builtin, args), labelled);
+        let request = if builtin == "agents.spawn_as" && codec::has_spawn_context(args) {
+            let Some(program) = self.program_of() else {
+                self.diverge(
+                    "the spawn context request has no prepared program for its digest".to_owned(),
+                );
+                return Some(Err(HostError::Invalid {
+                    message: "replay diverged".to_owned(),
+                }));
+            };
+            match codec::spawn_request_text(builtin, args, &program) {
+                Ok(request) => request,
+                Err(error) => {
+                    self.diverge(format!(
+                        "the spawn context request cannot be digested: {error}"
+                    ));
+                    return Some(Err(HostError::Invalid {
+                        message: "replay diverged".to_owned(),
+                    }));
+                }
+            }
+        } else {
+            codec::request_text(builtin, args)
+        };
+        let digest = self.digest(&request, labelled);
         if digest != e.req {
             if !lenient {
                 self.diverge(format!(
@@ -2808,7 +2833,213 @@ fn offered(
     Arc::clone(host).operate(frame, cx, op)
 }
 
+fn async_tape_arg(op: &Operation, name: &str) -> Result<Value, HostError> {
+    op.args
+        .iter()
+        .find(|(key, _)| &**key == name)
+        .map(|(_, value)| value.clone())
+        .ok_or_else(|| HostError::Invalid {
+            message: format!("`{}` has no `{name}`", op.builtin),
+        })
+}
+
+fn async_tape_run(op: &Operation) -> Result<ToolRun, HostError> {
+    ToolRun::from_value(&async_tape_arg(op, "run")?)
+}
+
+fn async_tape_conv(op: &Operation) -> Result<ConvId, HostError> {
+    let n = async_tape_arg(op, "conv")?
+        .as_int()
+        .ok_or_else(|| HostError::Invalid {
+            message: "`conv` is not an integer".to_owned(),
+        })?;
+    u64::try_from(n)
+        .map(ConvId)
+        .map_err(|_| HostError::Invalid {
+            message: "`conv` is negative".to_owned(),
+        })
+}
+
+fn async_tape_after(op: &Operation) -> Result<u64, HostError> {
+    async_tape_arg(op, "after")?
+        .as_int()
+        .and_then(|n| u64::try_from(n).ok())
+        .ok_or_else(|| HostError::Invalid {
+            message: "`after` is negative or not an integer".to_owned(),
+        })
+}
+
+fn async_tape_request(op: &Operation) -> Result<ToolStartRequest, HostError> {
+    ToolStartRequest::from_value(&async_tape_arg(op, "request")?)
+}
+
+fn async_tape_rejected(error: HostError) -> HostFuture<Result<Value, HostError>> {
+    Box::pin(async move { Err(error) })
+}
+
+fn async_tape_available(host: Arc<dyn Host>) -> HostFuture<Result<Value, HostError>> {
+    Box::pin(async move { Ok(Value::bool(host.offers_async_tools())) })
+}
+
+fn async_tape_start(
+    host: Arc<dyn Host>,
+    frame: FrameCtx,
+    cx: EffectCtx,
+    op: &Operation,
+) -> HostFuture<Result<Value, HostError>> {
+    let (conv, request) = match (async_tape_conv(op), async_tape_request(op)) {
+        (Ok(conv), Ok(request)) => (conv, request),
+        (Err(error), _) | (_, Err(error)) => return async_tape_rejected(error),
+    };
+    Box::pin(async move {
+        host.start_tools(frame, cx, conv, request)
+            .await
+            .map(ToolStartReceipt::into_value)
+    })
+}
+
+fn async_tape_start_more(
+    host: Arc<dyn Host>,
+    frame: FrameCtx,
+    cx: EffectCtx,
+    op: &Operation,
+) -> HostFuture<Result<Value, HostError>> {
+    let run = match async_tape_run(op) {
+        Ok(run) => run,
+        Err(error) => return async_tape_rejected(error),
+    };
+    let request = match async_tape_request(op) {
+        Ok(request) => request,
+        Err(error) => return async_tape_rejected(error),
+    };
+    Box::pin(async move {
+        host.start_more_tools(frame, cx, run, request)
+            .await
+            .map(ToolStartReceipt::into_value)
+    })
+}
+
+fn async_tape_take(
+    host: Arc<dyn Host>,
+    frame: FrameCtx,
+    cx: EffectCtx,
+    op: &Operation,
+) -> HostFuture<Result<Value, HostError>> {
+    let run = match async_tape_run(op) {
+        Ok(run) => run,
+        Err(error) => return async_tape_rejected(error),
+    };
+    let after = match async_tape_after(op) {
+        Ok(after) => after,
+        Err(error) => return async_tape_rejected(error),
+    };
+    let limit = op
+        .args
+        .iter()
+        .find(|(key, _)| &**key == "limit")
+        .and_then(|(_, value)| value.as_int())
+        .and_then(|n| usize::try_from(n).ok())
+        .unwrap_or(128);
+    Box::pin(async move {
+        host.take_tools(frame, cx, run, after, limit)
+            .await
+            .map(ToolTake::into_value)
+    })
+}
+
+fn async_tape_await_next(
+    host: Arc<dyn Host>,
+    frame: FrameCtx,
+    cx: EffectCtx,
+    op: &Operation,
+) -> HostFuture<Result<Value, HostError>> {
+    let run = match async_tape_run(op) {
+        Ok(run) => run,
+        Err(error) => return async_tape_rejected(error),
+    };
+    let after = match async_tape_after(op) {
+        Ok(after) => after,
+        Err(error) => return async_tape_rejected(error),
+    };
+    Box::pin(async move {
+        host.await_tools_next(frame, cx, run, after)
+            .await
+            .map(ToolTake::into_value)
+    })
+}
+
+fn async_tape_cancel(
+    host: Arc<dyn Host>,
+    frame: FrameCtx,
+    cx: EffectCtx,
+    op: &Operation,
+) -> HostFuture<Result<Value, HostError>> {
+    let run = match async_tape_run(op) {
+        Ok(run) => run,
+        Err(error) => return async_tape_rejected(error),
+    };
+    Box::pin(async move {
+        host.cancel_tools(frame, cx, run)
+            .await
+            .map(ToolTake::into_value)
+    })
+}
+
+fn async_tape_deliver(
+    host: Arc<dyn Host>,
+    frame: FrameCtx,
+    cx: EffectCtx,
+    op: &Operation,
+) -> HostFuture<Result<Value, HostError>> {
+    let conv = match async_tape_conv(op) {
+        Ok(conv) => conv,
+        Err(error) => return async_tape_rejected(error),
+    };
+    let run = match async_tape_run(op) {
+        Ok(run) => run,
+        Err(error) => return async_tape_rejected(error),
+    };
+    let completions = match async_tape_arg(op, "completions")
+        .and_then(|value| {
+            value.elements().ok_or_else(|| HostError::Invalid {
+                message: "`completions` is not a list".to_owned(),
+            })
+        })
+        .and_then(|values| values.iter().map(ToolCompletion::from_value).collect())
+    {
+        Ok(completions) => completions,
+        Err(error) => return async_tape_rejected(error),
+    };
+    Box::pin(async move {
+        host.deliver_tools(frame, cx, conv, run, completions)
+            .await
+            .map(ToolDeliveryReceipt::into_value)
+    })
+}
+
+fn async_tape_operation(
+    host: Arc<dyn Host>,
+    frame: &FrameCtx,
+    cx: &EffectCtx,
+    op: &Operation,
+) -> Option<HostFuture<Result<Value, HostError>>> {
+    Some(match &*op.builtin {
+        "tools.async_available" => async_tape_available(host),
+        "tools.start" => async_tape_start(host, frame.clone(), cx.clone(), op),
+        "tools.start_more" => async_tape_start_more(host, frame.clone(), cx.clone(), op),
+        "tools.take" => async_tape_take(host, frame.clone(), cx.clone(), op),
+        "tools.await_next" => async_tape_await_next(host, frame.clone(), cx.clone(), op),
+        "tools.cancel" => async_tape_cancel(host, frame.clone(), cx.clone(), op),
+        "tools.deliver" => async_tape_deliver(host, frame.clone(), cx.clone(), op),
+        _ => return None,
+    })
+}
+
 impl Host for TapeHost {
+    fn offers_async_tools(&self) -> bool {
+        self.replaying() || self.resolved_host().offers_async_tools()
+    }
+
     fn supports_images(&self, frame: &FrameCtx, model: &ModelRef) -> bool {
         self.replaying() || self.resolved_host().supports_images(frame, model)
     }
@@ -3151,6 +3382,22 @@ impl Host for TapeHost {
         if refinement::private_operation(&op) {
             return Box::pin(async { Err(refinement::private_operation_error()) });
         }
+        if !self.live() && &*op.builtin == "agents.spawn_as" && codec::has_spawn_context(&op.args) {
+            let Some(program) = self.program_of() else {
+                return Box::pin(async {
+                    Err(HostError::Invalid {
+                        message: "spawn context cannot be safely recorded or replayed".to_owned(),
+                    })
+                });
+            };
+            if codec::spawn_request_text(&op.builtin, &op.args, &program).is_err() {
+                return Box::pin(async {
+                    Err(HostError::Invalid {
+                        message: "spawn context cannot be safely recorded or replayed".to_owned(),
+                    })
+                });
+            }
+        }
         // The person's answers (`@user`: `session.ask`) are never taken from a tape: a crafted
         // tape could forge trusted user text. A replay asks live, under its own session's
         // rules (unattended, the host's recommendations).
@@ -3193,7 +3440,9 @@ impl Host for TapeHost {
                 ))
             });
         }
-        offered(self.resolved_host(), frame, cx, op)
+        let host = self.resolved_host();
+        async_tape_operation(Arc::clone(&host), &frame, &cx, &op)
+            .unwrap_or_else(|| offered(&host, frame, cx, op))
     }
 
     fn operate_refinement(
@@ -3979,7 +4228,18 @@ impl Tape for TapeHost {
         let o = self.options();
         let (builtin, args) = digest_args(req, &o.redaction_key);
         let labelled = args.iter().any(|(_, v)| crate::sink::check(v).is_err());
-        let q = self.digest(&codec::request_text(&builtin, &args), labelled);
+        let request = if builtin == "agents.spawn_as" && codec::has_spawn_context(&args) {
+            let Some(program) = self.program_of() else {
+                return Err(
+                    "the spawn context request has no prepared program for its digest".to_owned(),
+                );
+            };
+            codec::spawn_request_text(&builtin, &args, &program)
+                .map_err(|error| format!("the spawn context request cannot be digested: {error}"))?
+        } else {
+            codec::request_text(&builtin, &args)
+        };
+        let q = self.digest(&request, labelled);
         let key = req.key().to_string();
         let mut m = vec![
             ("e".to_owned(), J::Str(key.clone())),

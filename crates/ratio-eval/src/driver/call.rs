@@ -18,13 +18,210 @@ use crate::frame::{Amounts, FrameCtx, Reservation};
 use crate::host::bridge::{self, Call};
 use crate::host::{
     CancelClass, ChatRequest, ConvId, Countable, EffectCtx, EffectKey, Guard, Host, HostError,
-    HostFuture, MAX_DRAIN, ModelRequest, ToolClass, Usage,
+    HostFuture, MAX_DRAIN, MAX_TOOL_COMPLETION_PAGE, ModelRequest, ToolCall, ToolClass,
+    ToolCompletion, ToolInvocation, ToolRun, ToolStartRequest, Usage,
 };
 use crate::machine::{CancelToken, EffectRequest};
 use crate::tape::Event;
 use crate::value::Value;
 
 mod agents;
+
+fn async_tool_builtin(name: &str) -> bool {
+    matches!(
+        name,
+        "tools.start"
+            | "tools.start_more"
+            | "tools.take"
+            | "tools.await_next"
+            | "tools.cancel"
+            | "tools.deliver"
+    )
+}
+
+fn op_arg(op: &crate::host::Operation, name: &str) -> Result<Value, HostError> {
+    op.args
+        .iter()
+        .find(|(key, _)| &**key == name)
+        .map(|(_, value)| value.clone())
+        .ok_or_else(|| HostError::Invalid {
+            message: format!("`{}` has no `{name}`", op.builtin),
+        })
+}
+
+fn op_calls(op: &crate::host::Operation, field: &str) -> Result<Vec<ToolCall>, HostError> {
+    let value = op_arg(op, field)?;
+    let elements = value.elements().ok_or_else(|| HostError::Invalid {
+        message: format!("`{field}` is not a list"),
+    })?;
+    elements
+        .iter()
+        .map(|value| {
+            let args = vec![(Arc::from("call"), value.clone())];
+            ToolInvocation {
+                tool: Arc::from(""),
+                builtin: Arc::from("tools.dispatch"),
+                args,
+                secret: false,
+                in_defer: false,
+            }
+            .tool_calls()
+            .map(|mut calls| calls.remove(0))
+        })
+        .collect()
+}
+
+fn async_tool_conv(op: &crate::host::Operation) -> Result<ConvId, HostError> {
+    let value = op_arg(op, "conv")?;
+    let value = value.as_int().ok_or_else(|| HostError::Invalid {
+        message: "`conv` is not an integer".to_owned(),
+    })?;
+    u64::try_from(value)
+        .map(ConvId)
+        .map_err(|_| HostError::Invalid {
+            message: "`conv` is negative".to_owned(),
+        })
+}
+
+fn async_tool_run(op: &crate::host::Operation) -> Result<ToolRun, HostError> {
+    ToolRun::from_value(&op_arg(op, "run")?)
+}
+
+fn async_tool_after(op: &crate::host::Operation) -> Result<u64, HostError> {
+    let value = op_arg(op, "after")?;
+    let value = value.as_int().ok_or_else(|| HostError::Invalid {
+        message: "`after` is not an integer".to_owned(),
+    })?;
+    u64::try_from(value).map_err(|_| HostError::Invalid {
+        message: "`after` is negative".to_owned(),
+    })
+}
+
+fn async_tool_limit(op: &crate::host::Operation) -> usize {
+    op.args
+        .iter()
+        .find(|(key, _)| &**key == "limit")
+        .and_then(|(_, value)| value.as_int())
+        .and_then(|n| usize::try_from(n).ok())
+        .unwrap_or(MAX_TOOL_COMPLETION_PAGE)
+}
+
+fn async_tool_start(
+    host: Arc<Guard>,
+    frame: FrameCtx,
+    cx: EffectCtx,
+    op: &crate::host::Operation,
+) -> Result<HostFuture<Answer>, HostError> {
+    let conv = async_tool_conv(op)?;
+    let calls = op_calls(op, "calls")?;
+    let eligible_indices = (0..calls.len()).map(|index| index as u64).collect();
+    let request = ToolStartRequest {
+        calls,
+        eligible_indices,
+    };
+    Ok(answer(
+        host.start_tools(frame, cx, conv, request),
+        |receipt| (receipt.into_value(), Amounts::default()),
+    ))
+}
+
+fn async_tool_start_more(
+    host: Arc<Guard>,
+    frame: FrameCtx,
+    cx: EffectCtx,
+    op: &crate::host::Operation,
+) -> Result<HostFuture<Answer>, HostError> {
+    let run = async_tool_run(op)?;
+    let calls = op_calls(op, "deferred")?;
+    let eligible_indices = (0..calls.len()).map(|index| index as u64).collect();
+    let request = ToolStartRequest {
+        calls,
+        eligible_indices,
+    };
+    Ok(answer(
+        host.start_more_tools(frame, cx, run, request),
+        |receipt| (receipt.into_value(), Amounts::default()),
+    ))
+}
+
+fn async_tool_take(
+    host: Arc<Guard>,
+    frame: FrameCtx,
+    cx: EffectCtx,
+    op: &crate::host::Operation,
+) -> Result<HostFuture<Answer>, HostError> {
+    let run = async_tool_run(op)?;
+    let after = async_tool_after(op)?;
+    Ok(answer(
+        host.take_tools(frame, cx, run, after, async_tool_limit(op)),
+        |take| (take.into_value(), Amounts::default()),
+    ))
+}
+
+fn async_tool_await_next(
+    host: Arc<Guard>,
+    frame: FrameCtx,
+    cx: EffectCtx,
+    op: &crate::host::Operation,
+) -> Result<HostFuture<Answer>, HostError> {
+    let run = async_tool_run(op)?;
+    let after = async_tool_after(op)?;
+    Ok(answer(
+        host.await_tools_next(frame, cx, run, after),
+        |take| (take.into_value(), Amounts::default()),
+    ))
+}
+
+fn async_tool_cancel(
+    host: Arc<Guard>,
+    frame: FrameCtx,
+    cx: EffectCtx,
+    op: &crate::host::Operation,
+) -> Result<HostFuture<Answer>, HostError> {
+    let run = async_tool_run(op)?;
+    Ok(answer(host.cancel_tools(frame, cx, run), |take| {
+        (take.into_value(), Amounts::default())
+    }))
+}
+
+fn async_tool_deliver(
+    host: Arc<Guard>,
+    frame: FrameCtx,
+    cx: EffectCtx,
+    op: &crate::host::Operation,
+) -> Result<HostFuture<Answer>, HostError> {
+    let conv = async_tool_conv(op)?;
+    let run = async_tool_run(op)?;
+    let completions = op_arg(op, "completions")?
+        .elements()
+        .ok_or_else(|| HostError::Invalid {
+            message: "`completions` is not a list".to_owned(),
+        })?
+        .iter()
+        .map(ToolCompletion::from_value)
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(answer(
+        host.deliver_tools(frame, cx, conv, run, completions),
+        |receipt| (receipt.into_value(), Amounts::default()),
+    ))
+}
+
+fn async_tool_future(
+    host: Arc<Guard>,
+    frame: FrameCtx,
+    cx: EffectCtx,
+    op: crate::host::Operation,
+) -> Result<HostFuture<Answer>, HostError> {
+    match &*op.builtin {
+        "tools.start" => async_tool_start(host, frame, cx, &op),
+        "tools.start_more" => async_tool_start_more(host, frame, cx, &op),
+        "tools.take" => async_tool_take(host, frame, cx, &op),
+        "tools.await_next" => async_tool_await_next(host, frame, cx, &op),
+        "tools.cancel" => async_tool_cancel(host, frame, cx, &op),
+        "tools.deliver" => async_tool_deliver(host, frame, cx, &op),
+        _ => unreachable!(),
+    }
+}
 
 /// A call after the guard's screen: it goes on, or is already settled without a host.
 enum Screened {
@@ -750,6 +947,17 @@ impl Scheduler {
                         actual: Amounts::default(),
                     }
                 })
+            }
+            Call::Op(o) if async_tool_builtin(&o.builtin) => {
+                match async_tool_future(host, frame, ecx, o) {
+                    Ok(future) => future,
+                    Err(error) => Box::pin(async move {
+                        Answer {
+                            result: Err(error),
+                            actual: Amounts::default(),
+                        }
+                    }),
+                }
             }
             Call::Op(o) if refinement::is_operation(&o.builtin) => {
                 answer(host.operate_refinement(frame, ecx, o), |v| {

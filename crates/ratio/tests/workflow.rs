@@ -54,6 +54,9 @@ fn start(count: Int) -> Int {
   }
   count
 }
+fn default_agents_parallel() -> [Result<Int>] {
+  workflow.run({}, || workflow.parallel([|| start(33), || start(33)]))
+}
 fn default_agents() -> [Result<Int>] {
   workflow.run({}, || workflow.parallel([|| start(65)]))
 }
@@ -247,7 +250,7 @@ fn dry_rounds_must_be_consecutive_and_the_run_opens_a_finite_scope() {
     let frame = ratio::interp::to_json_text(&p, &run(&p, "budget", &host));
     assert!(
         frame.contains(r#""wall":"4h""#)
-            && frame.contains(r#""width":8"#)
+            && frame.contains(r#""width":16"#)
             && frame.contains(r#""tokens":2000000"#),
         "{frame}"
     );
@@ -276,7 +279,7 @@ fn run_limits_take_an_explicit_value_within_the_enclosing_run() {
         ("raised", r#""wall":"5h""#),
         ("nested_raise", r#""tokens":2000000"#),
         ("nested_raise", r#""wall":"4h""#),
-        ("nested_raise", r#""width":8"#),
+        ("nested_raise", r#""width":16"#),
     ] {
         let host = Arc::new(ScriptedHost::new("turn", Scope::session()));
         let limits = ratio::interp::to_json_text(&p, &run(&p, entry, &host));
@@ -305,7 +308,11 @@ fn run_starts_the_ninth_ready_branch_only_after_one_ends() {
 #[test]
 fn run_refuses_the_agent_start_past_its_total() {
     let p = prepared();
-    for (entry, total) in [("default_agents", 64), ("lower_agents", 2)] {
+    for (entry, total) in [
+        ("default_agents", 64),
+        ("default_agents_parallel", 64),
+        ("lower_agents", 2),
+    ] {
         let host = Arc::new(ScriptedHost::new("turn", Scope::session()));
         for index in 0..total {
             host.op("agents.spawn", Ok(Value::text(&format!("task-{index}"))));

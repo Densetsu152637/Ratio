@@ -97,7 +97,12 @@ impl Lowerer<'_> {
             K::With { config, body } => self.with_expr(config, body)?,
             K::Closure { params, body } => self.closure_expr(params, body)?,
             K::FnExpr { params, body, .. } => self.fn_expr(params, body)?,
-            K::Prompt(body) => return self.prompt_expr(body),
+            K::Prompt(body) => {
+                let trusted = self
+                    .type_at(e.span)
+                    .is_some_and(|ty| matches!(self.checked.types.get(ty), Ty::TrustedPrompt));
+                return self.prompt_expr(body, trusted);
+            }
             K::Return(x) => ExprKind::Return(self.opt(x.as_deref())?),
             K::Break(x) => ExprKind::Break(self.opt(x.as_deref())?),
             K::Continue => ExprKind::Continue,

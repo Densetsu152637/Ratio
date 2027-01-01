@@ -405,6 +405,7 @@ impl Section {
 pub(crate) struct PromptData {
     pub sections: Box<[Section]>,
     pub meta: Meta,
+    pub trusted: bool,
     _charge: Charge,
 }
 
@@ -759,13 +760,18 @@ impl Value {
         }))))
     }
 
-    pub(crate) fn new_prompt(heap: &Heap, sections: Vec<Section>) -> Result<Value, Fault> {
+    pub(crate) fn new_prompt(
+        heap: &Heap,
+        sections: Vec<Section>,
+        trusted: bool,
+    ) -> Result<Value, Fault> {
         let meta = Meta::of(sections.iter().flat_map(|s| s.values.iter())).check()?;
         // Each section carries its own charge.
         let charge = heap.alloc(cost::AGG)?;
         Ok(plain(Repr::Prompt(Arc::new(PromptData {
             sections: sections.into_boxed_slice(),
             meta,
+            trusted,
             _charge: charge,
         }))))
     }
@@ -1098,7 +1104,7 @@ impl Value {
                     section.kept = s.kept;
                     sections.push(section);
                 }
-                Value::new_prompt(heap, sections)?
+                Value::new_prompt(heap, sections, p.trusted)?
             }
             _ => self.clone(),
         };

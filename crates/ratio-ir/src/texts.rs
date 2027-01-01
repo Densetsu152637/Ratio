@@ -124,7 +124,7 @@ pub fn constant_texts(program: &Program, package: usize) -> Vec<ConstText> {
                     }
                 }
                 ItemKind::Prompt(func) => {
-                    if let ExprKind::Prompt(parts) = &func.body.kind {
+                    if let ExprKind::Prompt { parts, .. } = &func.body.kind {
                         let mut n = 0;
                         walk(parts, &mut |kind, text| {
                             out.push(ConstText {

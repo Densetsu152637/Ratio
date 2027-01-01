@@ -6296,3 +6296,20 @@ types/warn-shadows-module.ratio tokens=02afdcb5da3204d4 tree=f6fc75a430890a74 du
 types/warn-shadows-module.ratio@1/3 tokens=7e00150457991d5f tree=5e56dbdc86a4a133 dump=a6fa309a4bc144db print=cbf29ce484222325
 types/warn-shadows-module.ratio@2/3 tokens=180d295ef5e5dd5a tree=8f7e7fa0125dfb9b dump=535aeb4e324c8c3a print=b43cb73066f989ec
   parse P0001 Span { start: 53, end: 53, line: 3, col: 15, end_line: 3, end_col: 15 } expected `{` starting a block, found the end of the file
+workflow-library/task.ratio tokens=ab420adfb0360355 tree=2aa8801799175a65 dump=c6966360762c455e print=1a6b06bb2ae23492
+workflow-library/task.ratio@1/3 tokens=a7e0e5a89da47f5b tree=ac94ff50d1900872 dump=ff856b15e2e647de print=034128982dce694c
+  parse P0001 Span { start: 71, end: 71, line: 3, col: 46, end_line: 3, end_col: 46 } expected `{` starting a block, found the end of the file
+workflow-library/task.ratio@2/3 tokens=8aebd241cbe4d3ce tree=73695db639a4f16b dump=65e75a7ad0a18abb print=e60d7c5d3e907ef6
+  lex L0014 Span { start: 97, end: 97, line: 5, col: 1, end_line: 5, end_col: 1 } `{` is never closed
+  parse L0014 Span { start: 97, end: 97, line: 5, col: 1, end_line: 5, end_col: 1 } `{` is never closed
+workflow-library/turn.ratio tokens=b1092baaabe1c036 tree=5144937d97c934aa dump=3e252cb66a7abb8e print=483b9ce1c8fd3d02
+workflow-library/turn.ratio@1/3 tokens=44c5364d0f40c7eb tree=c3778571d42c775d dump=cf0ff83a7d15e1d2 print=7b91d639c61efa16
+  parse P0001 Span { start: 68, end: 68, line: 4, col: 2, end_line: 4, end_col: 2 } expected `{` starting a block, found the end of the file
+workflow-library/turn.ratio@2/3 tokens=a70c45c673c8fbef tree=e1ff2dbbcdad4ed6 dump=1a57c8e6bef344fd print=e239a82684f61b0e
+  lex L0014 Span { start: 92, end: 92, line: 5, col: 1, end_line: 5, end_col: 1 } `{` is never closed
+  parse L0014 Span { start: 92, end: 92, line: 5, col: 1, end_line: 5, end_col: 1 } `{` is never closed
+workflow-library/verify.ratio tokens=af49c55a808ee85a tree=bb7c8335d38310ab dump=a1cdb6e05d216670 print=c39f1d38076b3d6d
+workflow-library/verify.ratio@1/3 tokens=403496f69a6ff45a tree=831681d807e85f40 dump=a6fa309a4bc144db print=cbf29ce484222325
+  parse P0001 Span { start: 24, end: 24, line: 2, col: 5, end_line: 2, end_col: 5 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found the end of the file
+workflow-library/verify.ratio@2/3 tokens=1f86e8d62ad522f0 tree=1c44494e3060a193 dump=d88d4397e51a70cc print=a36786cff3024e6e
+  parse P0001 Span { start: 49, end: 49, line: 2, col: 30, end_line: 2, end_col: 30 } expected `{` starting a block, found the end of the file

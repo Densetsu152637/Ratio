@@ -91,6 +91,21 @@ test "compare recorded text" {
     assert!(checked.is_clean(), "{:?}", checked.diagnostics);
 }
 
+#[test]
+fn a_spawn_excerpt_cannot_be_flattened_to_trusted_text() {
+    let source = r#"
+fn flatten(opts: SpawnOpts) -> Str {
+  match opts.context ?? SpawnContext.Fresh {
+    SpawnContext.Fresh => "",
+    SpawnContext.Excerpt { transcript } => transcript,
+  }
+}
+"#;
+    let (_, checked) = check(source);
+    let codes: Vec<_> = checked.diagnostics.iter().map(|d| d.code).collect();
+    assert_eq!(codes, [Code::Mismatch], "{:?}", checked.diagnostics);
+}
+
 /// The type a top-level `type` alias of the entry module names.
 fn alias(loaded: &Loaded, checked: &Checked, name: &str) -> TypeId {
     let module = &loaded.modules[0];

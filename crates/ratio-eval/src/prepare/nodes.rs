@@ -137,6 +137,8 @@ pub(crate) enum PKind {
         /// The type arguments, by index into the program's types (`cached::<T>` keys its
         /// entries by `T`'s digest; `state.*` works at the package's state type).
         type_args: Box<[u32]>,
+        /// Whether lowering proved this effect's result is a `TrustedPrompt`.
+        trusted_prompt_result: bool,
     },
     Field(NodeId, Arc<str>),
     OptChain(NodeId, u32, NodeId),
@@ -166,7 +168,10 @@ pub(crate) enum PKind {
     Raise(NodeId),
     Try(NodeId, PCatch),
     Closure(u32),
-    Prompt(u32),
+    Prompt {
+        list: u32,
+        trusted: bool,
+    },
     Par(Box<[NodeId]>),
     Race(Box<[NodeId]>),
     /// A construct that needs a later stage (frames, the scheduler, a host): raises

@@ -1,8 +1,8 @@
 //! `meta.harness` over the packages a host declares when it prepares a turn.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
-use ratio::frame::Scope;
+use ratio::frame::{FrameCtx, Scope};
 use ratio::interp::Labels;
 use ratio::interp::host::{Host, HostError};
 use ratio::interp::scripted::ScriptedHost;
@@ -497,6 +497,96 @@ fn ask() -> Untrusted<Str> {
   }
 }
 "#;
+
+const CATCH_HARNESS_ERROR: &str = r#"
+fn ask() -> Untrusted<Str> {
+  try {
+    let h = meta.harness::<harness(Untrusted<Str>) -> Untrusted<Str>>("candidate")
+    h("in")
+  } catch e {
+    "caught"
+  }
+}
+"#;
+
+/// Runs an entry and captures the public ledger context delivered with its host operation.
+fn run_with_ledger(p: &Arc<Prepared>, answer: Option<Value>, refuse: bool) -> (String, FrameCtx) {
+    let live = host(p, None);
+    let observed = Arc::new(Mutex::new(None));
+    let capture = Arc::clone(&observed);
+    let response = answer;
+    live.operation_handler(move |frame, op| {
+        if &*op.builtin != "meta.harness" {
+            return None;
+        }
+        *capture.lock().expect("ledger observation lock") = Some(frame.clone());
+        if refuse {
+            Some(Err(HostError::NotFound {
+                message: "host refused harness request".to_owned(),
+            }))
+        } else {
+            response.clone().map(Ok)
+        }
+    });
+    let entry = p.find_root("main.ratio", "ask").expect("an entry");
+    let effects: Arc<dyn Host> = Arc::clone(&live) as Arc<dyn Host>;
+    let eval = interp::evaluate_with(
+        Arc::clone(p),
+        entry,
+        Vec::new(),
+        Limits::default(),
+        CancelToken::new(),
+        &live.session(),
+        effects,
+    )
+    .expect("starts");
+    let out = match &interp::block_on(eval).outcome {
+        Outcome::Returned(value) => interp::to_json_text(p, value),
+        Outcome::Raised(error) => {
+            format!(
+                "raise {} {}",
+                error.kind(p),
+                error.message().unwrap_or_default()
+            )
+        }
+    };
+    let frame = observed
+        .lock()
+        .expect("ledger observation lock")
+        .clone()
+        .expect("meta.harness reached the host");
+    (out, frame)
+}
+
+fn catch_program() -> Arc<Prepared> {
+    let caller = load(Source::User, "app", CATCH_HARNESS_ERROR);
+    let package = load(SESSION, "candidate", CANDIDATE);
+    prepare_with_host_packages(&caller, &[&package], LoadLimits::default()).expect("prepares")
+}
+
+#[test]
+fn invalid_unknown_and_refused_harness_requests_are_catchable_without_model_or_tool_cost() {
+    let p = catch_program();
+    for (answer, refuse) in [
+        (Some(Value::text("candidate")), false),
+        (Some(choice(CHOSEN, "absent")), false),
+        (None, true),
+    ] {
+        let (out, frame) = run_with_ledger(&p, answer, refuse);
+        assert_eq!(out, "\"caught\"");
+        let spent = frame.ledgers.spent(frame.node);
+        assert_eq!(
+            (
+                spent.tokens,
+                spent.cost,
+                spent.model_calls,
+                spent.tool_calls
+            ),
+            (0, 0, 0, 0),
+            "caught harness lookup errors must have no model or tool cost"
+        );
+    }
+}
 
 #[test]
 fn a_recorded_load_of_a_package_no_longer_declared_is_not_caught() {

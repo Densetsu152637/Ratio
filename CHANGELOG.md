@@ -3,6 +3,23 @@
 Notable changes to the `ratio-lang` crates. Each slice's details are in `spec/README.md`
 (the draft notes) and the crates' READMEs.
 
+## 0.12.9-experimental (unreleased)
+
+### Added
+
+- CI-RATIO-PROMOTE: Add tested-promotion workflows that validate candidate source, branch tips, merge tree, current CI attempt, and required jobs; stale or failed evidence blocks promotion, and release eligibility requires Linux and Windows proof for the tested tree.
+- RLIB-ASYNC: Specify opt-in asynchronous tool runs with bounded admission, terminal-result delivery, stable resume cursors, cancellation semantics, and tape v10 replay compatibility. The streaming default lets the model react to an all-rejected addition while earlier calls remain active; reactions remain bounded by `max_steps`.
+- RLIB-CONTRACT: Add source-qualified, version- and digest-pinned workflow library exports for task, turn, and verifier entries, with checked selection and invocation/result contract helpers.
+- RLIB-JSON: Add checked JSON argument decoding and result encoding on resolved workflow exports, retaining labels and declared failures while enforcing heap and signature limits.
+- RLIB-STD: Expose the embedded standard packages as source-qualified, version- and closure-pinned workflow libraries with checked named exports.
+- RLIB-SPAWN-CONTEXT: Add typed child-context selection for spawned tasks, including fresh context and validated transcript excerpts bound into spawn requests.
+
+### Changed
+
+- RLIB-AGENT-WAITS: Queue accepted asynchronous tool requests without per-agent or queue caps; hosts limit active effects to 256 across the session and promote queued requests as capacity opens, while completion pages remain capped at 128.
+- RLIB-HOST-POLICY: The evaluation lab now accepts host-owned canary requirements and validates evidence against the exact pinned digest and fixture set. Ratio no longer includes product-specific canary fixtures or scoring; trusted embedding hosts supply those and use the generic isolated fixture runner.
+- RLIB-WORKFLOW-LIMIT: Remove default fan-out caps; omitted limits use the available branch or input count within frame and host limits, and agents.map leaves concurrency to the host.
+
 ## 0.12.0
 
 Spec draft 0.56. `HOST_API_VERSION` goes from 12 to 13; `TAPE_VERSION` 10 and `IR_VERSION` 2 are

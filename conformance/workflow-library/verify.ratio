@@ -1,0 +1,4 @@
+// expect: check-ok
+pub fn verify(report: Report) -> Bool {
+  report.ok
+}

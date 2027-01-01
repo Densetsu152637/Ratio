@@ -38,6 +38,8 @@ pub struct Prepared {
     pub(crate) closures: Vec<LoadedPackage>,
     /// Each harness's signature, by its item index ([`Entry`]).
     pub(crate) signatures: HashMap<u32, ir::Signature>,
+    /// Checked callable signatures for public workflow exports, by prepared item index.
+    pub(crate) workflow_signatures: HashMap<u32, ir::WorkflowSignature>,
     /// The program's Ratio tools (R-HL/S1), by the name a model calls them by.
     pub(crate) tools: std::collections::BTreeMap<Arc<str>, crate::ratio_tools::PTool>,
     /// The authored packages of the program, by name (from their source, chapter 07).
@@ -90,6 +92,313 @@ pub struct LoadedProgram {
 }
 
 impl Prepared {
+    /// Checks actual positional values against the compiled workflow entry signature.
+    ///
+    /// This must run before starting the entry: host effects can occur as soon as its body
+    /// executes.
+    ///
+    /// # Errors
+    ///
+    /// Returns `WorkflowValueError` if the entry has no checked signature, arguments are
+    /// missing or extra, or any supplied value does not match its declared type.
+    pub fn validate_workflow_args(
+        &self,
+        entry: Entry,
+        args: &[Value],
+    ) -> Result<(), WorkflowValueError> {
+        let signature = self
+            .workflow_signatures
+            .get(&entry.0)
+            .ok_or(WorkflowValueError)?;
+        if args.len() > signature.input_types.len()
+            || signature
+                .required
+                .iter()
+                .enumerate()
+                .any(|(i, required)| *required && i >= args.len())
+        {
+            return Err(WorkflowValueError);
+        }
+        let heap = crate::heap::Heap::unmetered();
+        for (value, ty) in args.iter().zip(&signature.input_types) {
+            self.validate_workflow_value(&heap, value, *ty)?;
+        }
+        Ok(())
+    }
+
+    /// Checks an actual returned value against the compiled workflow output type.
+    ///
+    /// # Errors
+    ///
+    /// Returns `WorkflowValueError` if the entry has no checked output signature or the value
+    /// does not match it.
+    pub fn validate_workflow_result(
+        &self,
+        entry: Entry,
+        value: &Value,
+    ) -> Result<(), WorkflowValueError> {
+        let signature = self
+            .workflow_signatures
+            .get(&entry.0)
+            .ok_or(WorkflowValueError)?;
+        let ty = signature.output_type.ok_or(WorkflowValueError)?;
+        let heap = crate::heap::Heap::unmetered();
+        self.validate_workflow_value(&heap, value, ty)
+    }
+
+    fn validate_workflow_value(
+        &self,
+        heap: &crate::Heap,
+        value: &Value,
+        ty: u32,
+    ) -> Result<(), WorkflowValueError> {
+        let has_opaque = self.workflow_type_has_opaque(
+            ty,
+            &HashMap::new(),
+            &mut std::collections::HashSet::new(),
+        );
+        if has_opaque {
+            return self.validate_opaque_workflow_value(heap, value, ty, &HashMap::new(), 0);
+        }
+        self.validate_json_workflow_value(heap, value, ty)
+    }
+
+    fn validate_json_workflow_value(
+        &self,
+        heap: &crate::Heap,
+        value: &Value,
+        ty: u32,
+    ) -> Result<(), WorkflowValueError> {
+        let encoded =
+            crate::json::encode(self, heap, value, ty, &[], 0).map_err(|_| WorkflowValueError)?;
+        match crate::json::decode(self, heap, &encoded, ty).map_err(|_| WorkflowValueError)? {
+            Ok(_) => Ok(()),
+            Err(_) => Err(WorkflowValueError),
+        }
+    }
+
+    fn workflow_type_has_opaque(
+        &self,
+        ty: u32,
+        params: &HashMap<String, u32>,
+        seen: &mut std::collections::HashSet<u32>,
+    ) -> bool {
+        let Some(kind) = self.types.get(ty as usize) else {
+            return true;
+        };
+        if !seen.insert(ty) {
+            return false;
+        }
+        let found = match kind {
+            ir::Type::Image | ir::Type::TrustedPrompt => true,
+            ir::Type::Option(inner)
+            | ir::Type::List(inner)
+            | ir::Type::Untrusted(inner)
+            | ir::Type::Secret(inner)
+            | ir::Type::Task(inner)
+            | ir::Type::Computed(inner) => self.workflow_type_has_opaque(*inner, params, seen),
+            ir::Type::Map(key, value) => {
+                self.workflow_type_has_opaque(*key, params, seen)
+                    || self.workflow_type_has_opaque(*value, params, seen)
+            }
+            ir::Type::Tuple(items) => items
+                .iter()
+                .any(|item| self.workflow_type_has_opaque(*item, params, seen)),
+            ir::Type::Fn(items, result) | ir::Type::Harness(items, result) => {
+                items
+                    .iter()
+                    .any(|item| self.workflow_type_has_opaque(*item, params, seen))
+                    || self.workflow_type_has_opaque(*result, params, seen)
+            }
+            ir::Type::Record(fields) => fields
+                .iter()
+                .any(|field| self.workflow_type_has_opaque(field.ty, params, seen)),
+            ir::Type::Enum(enum_, args) => {
+                let Some(def) = self.enums.get(*enum_ as usize) else {
+                    return true;
+                };
+                let bindings = def
+                    .params
+                    .iter()
+                    .cloned()
+                    .zip(args.iter().copied())
+                    .collect::<HashMap<_, _>>();
+                args.iter()
+                    .any(|arg| self.workflow_type_has_opaque(*arg, params, seen))
+                    || def
+                        .variants
+                        .iter()
+                        .filter_map(|variant| variant.payload_ty)
+                        .any(|payload| self.workflow_type_has_opaque(payload, &bindings, seen))
+            }
+            ir::Type::Param(name) => params
+                .get(name)
+                .is_some_and(|ty| self.workflow_type_has_opaque(*ty, params, seen)),
+            _ => false,
+        };
+        seen.remove(&ty);
+        found
+    }
+
+    fn validate_opaque_workflow_value(
+        &self,
+        heap: &crate::Heap,
+        value: &Value,
+        ty: u32,
+        params: &HashMap<String, u32>,
+        depth: usize,
+    ) -> Result<(), WorkflowValueError> {
+        if depth > 256 {
+            return Err(WorkflowValueError);
+        }
+        let kind = self.types.get(ty as usize).ok_or(WorkflowValueError)?;
+        match kind {
+            ir::Type::Image => matches!(&value.repr, crate::value::Repr::Image(_))
+                .then_some(())
+                .ok_or(WorkflowValueError),
+            ir::Type::TrustedPrompt => matches!(
+                &value.repr,
+                crate::value::Repr::Prompt(prompt) if prompt.trusted
+            )
+            .then_some(())
+            .ok_or(WorkflowValueError),
+            ir::Type::Option(inner) => {
+                if value.is_none() {
+                    Ok(())
+                } else {
+                    self.validate_nested_workflow_value(heap, value, *inner, params, depth + 1)
+                }
+            }
+            ir::Type::Untrusted(inner) | ir::Type::Secret(inner) => {
+                self.validate_nested_workflow_value(heap, value, *inner, params, depth + 1)
+            }
+            ir::Type::List(inner) => value
+                .elements()
+                .ok_or(WorkflowValueError)?
+                .iter()
+                .try_for_each(|item| {
+                    self.validate_nested_workflow_value(heap, item, *inner, params, depth + 1)
+                }),
+            ir::Type::Tuple(items) => {
+                let parts = value.parts().ok_or(WorkflowValueError)?;
+                if parts.len() != items.len() {
+                    return Err(WorkflowValueError);
+                }
+                items.iter().zip(&parts).try_for_each(|(inner, item)| {
+                    self.validate_nested_workflow_value(heap, item, *inner, params, depth + 1)
+                })
+            }
+            ir::Type::Record(fields) => {
+                let crate::value::Repr::Record(record) = &value.repr else {
+                    return Err(WorkflowValueError);
+                };
+                if record.layout.names.iter().any(|name| {
+                    !fields
+                        .iter()
+                        .any(|field| field.name.as_str() == name.as_ref())
+                }) {
+                    return Err(WorkflowValueError);
+                }
+                fields
+                    .iter()
+                    .try_for_each(|field| match value.field(&field.name) {
+                        Some(item) => self.validate_nested_workflow_value(
+                            heap,
+                            &item,
+                            field.ty,
+                            params,
+                            depth + 1,
+                        ),
+                        None if field.optional => Ok(()),
+                        None => Err(WorkflowValueError),
+                    })
+            }
+            ir::Type::Map(key, item) => value
+                .entries()
+                .ok_or(WorkflowValueError)?
+                .iter()
+                .try_for_each(|(k, v)| {
+                    self.validate_nested_workflow_value(heap, k, *key, params, depth + 1)?;
+                    self.validate_nested_workflow_value(heap, v, *item, params, depth + 1)
+                }),
+            ir::Type::Enum(enum_, args) => {
+                self.validate_opaque_enum_value(heap, value, *enum_, args, depth)
+            }
+            ir::Type::Param(name) => params
+                .get(name)
+                .copied()
+                .ok_or(WorkflowValueError)
+                .and_then(|inner| {
+                    self.validate_nested_workflow_value(heap, value, inner, params, depth + 1)
+                }),
+            _ => self.validate_json_workflow_value(heap, value, ty),
+        }
+    }
+
+    fn validate_opaque_enum_value(
+        &self,
+        heap: &crate::Heap,
+        value: &Value,
+        enum_: u32,
+        args: &[u32],
+        depth: usize,
+    ) -> Result<(), WorkflowValueError> {
+        let (found_enum, index, payload) = match &value.repr {
+            crate::value::Repr::Variant(found, index, _) => (*found, *index, None),
+            crate::value::Repr::VariantP(variant) => {
+                (variant.enum_, variant.index, Some(&variant.payload))
+            }
+            _ => return Err(WorkflowValueError),
+        };
+        if found_enum != enum_ {
+            return Err(WorkflowValueError);
+        }
+        let def = self.enums.get(enum_ as usize).ok_or(WorkflowValueError)?;
+        let payload_ty = self.enum_payload_type(enum_, index)?;
+        match (payload_ty, payload) {
+            (Some(payload_ty), Some(payload)) => {
+                let bindings = def
+                    .params
+                    .iter()
+                    .cloned()
+                    .zip(args.iter().copied())
+                    .collect::<HashMap<_, _>>();
+                self.validate_nested_workflow_value(heap, payload, payload_ty, &bindings, depth + 1)
+            }
+            (None, None) => Ok(()),
+            _ => Err(WorkflowValueError),
+        }
+    }
+
+    fn validate_nested_workflow_value(
+        &self,
+        heap: &crate::Heap,
+        value: &Value,
+        ty: u32,
+        params: &HashMap<String, u32>,
+        depth: usize,
+    ) -> Result<(), WorkflowValueError> {
+        if self.workflow_type_has_opaque(ty, params, &mut std::collections::HashSet::new()) {
+            self.validate_opaque_workflow_value(heap, value, ty, params, depth)
+        } else {
+            self.validate_json_workflow_value(heap, value, ty)
+        }
+    }
+
+    fn enum_payload_type(
+        &self,
+        enum_: u32,
+        variant: u32,
+    ) -> Result<Option<u32>, WorkflowValueError> {
+        // The Prepared enum table retains payload types and variant ordering.
+        // Unit variants map to `Ok(None)`; a missing enum or variant is an error.
+        self.enums
+            .get(enum_ as usize)
+            .and_then(|definition| definition.variants.get(variant as usize))
+            .map(|variant| variant.payload_ty)
+            .ok_or(WorkflowValueError)
+    }
+
     pub(crate) fn needs_typed_agent_reports(&self) -> bool {
         self.nodes.iter().any(|node| {
             matches!(&node.kind, PKind::Effect { name, .. } if crate::model::agent_reports::uses_reports(name))
@@ -408,6 +717,18 @@ impl Prepared {
 /// An item to start an evaluation at (see [`Prepared::find`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Entry(pub(crate) u32);
+
+/// A workflow argument or result did not satisfy its compiled signature.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WorkflowValueError;
+
+impl std::fmt::Display for WorkflowValueError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("workflow value does not match its checked signature")
+    }
+}
+
+impl std::error::Error for WorkflowValueError {}
 
 /// The Lite flag of module `module` in `flags`; a module outside the table is Lite (fail closed).
 fn lite_flag(flags: &[bool], module: usize) -> bool {

@@ -165,7 +165,7 @@ pub(super) fn prioritize(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError>
         c.kept = s.kept;
         sections.push(c);
     }
-    Value::new_prompt(cx.heap, sections)
+    Value::new_prompt(cx.heap, sections, pd.trusted)
         .map(|v| v.with_labels(p.labels() | n.quick()))
         .map_err(|f| cx.fault(f, labels))
 }

@@ -644,17 +644,15 @@ fn the_result_carries_the_labels_of_replies_tool_results_and_until() {
     }
 }
 
-/// Imperium's Aedile worker harness (`harnesses/aedile/main.ratio` of Imperium-AI at
-/// `origin/experimental` 1adef9b3, copied as a fixture): a general brief runs its `model.loop`
-/// to a complete report with one tool call on the way, through the testing host.
-const AEDILE: &str = include_str!("fixtures/aedile/main.ratio");
+/// A host-neutral task harness appends its input, runs `model.loop`, dispatches one tool call,
+/// and returns the model's complete report through the testing host.
+const NEUTRAL_LOOP: &str = include_str!("fixtures/neutral_loop/main.ratio");
 
 #[test]
-fn the_aedile_harness_runs_a_trivial_task_through_model_loop() {
-    use ratio_eval::frame::FrameOrigin;
-    let p = support::prepared(AEDILE);
+fn a_host_neutral_task_loop_runs_a_tool_and_returns_a_complete_report() {
+    let p = support::prepared(NEUTRAL_LOOP);
     let read = vec![call("k1", "read_file", r#"{"path":"notes.md"}"#)];
-    let report = "Done: wrote the summary.\nVerified: read notes.md back.\nNot done: nothing.";
+    let report = "Done: read the notes.\nVerified: read notes.md back.\nNot done: nothing.";
     let h = host(
         vec![
             with_calls("", read.clone()),
@@ -662,68 +660,43 @@ fn the_aedile_harness_runs_a_trivial_task_through_model_loop() {
         ],
         vec![ran(&read)],
     );
-    h.op("context.main", Ok(Value::int(5)));
-    h.op("context.append_task", Ok(Value::unit()));
     h.op("eval.label", Ok(Value::unit()));
     h.op(
         "session.info",
         Ok(Value::record(vec![("max_steps", Value::int(10))]).expect("a record")),
     );
-    h.load(&p);
-    let origin = p
-        .loaded()
-        .harnesses
-        .iter()
-        .find(|o| matches!(o, FrameOrigin::Harness { key, .. } if key.ends_with("::task")))
-        .cloned()
-        .expect("the task harness");
-    let FrameOrigin::Harness {
-        package,
-        entry_hash,
-        key,
-    } = origin
-    else {
-        panic!("a harness")
-    };
-    h.start_entry(FrameOrigin::Entry {
-        package,
-        entry_hash,
-        key,
-    });
-    let task = Value::record(vec![
-        (
-            "brief",
-            Value::text("Write a summary of the meeting notes in notes.md for the team."),
-        ),
-        ("title", Value::text("Summarise the notes")),
-        (
-            "access",
-            p.enum_value("Access", "write", None).expect("builds"),
-        ),
-        ("follow_up", Value::bool(false)),
-    ])
-    .expect("a record");
-    let session = h.session();
-    let entry = p.find("main.ratio", "task").expect("the entry");
-    let eval = ratio_eval::evaluate_with(
-        Arc::clone(&p),
-        entry,
-        vec![task],
-        Limits::default(),
-        CancelToken::new(),
-        &session,
-        Arc::clone(&h) as Arc<dyn Host>,
-    )
-    .expect("starts");
-    let f = support::with_timeout(move || ratio_eval::block_on(eval));
+    let f = run_task(&p, &h);
     let got = shown(&p, &f);
     assert!(
-        got.contains(r#""ok":true"#)
-            && got.contains("Status: ready")
-            && got.contains("Done: wrote"),
+        got.contains(r#""ok":true"#) && got.contains("Status: ready") && got.contains("Done: read"),
         "{got}"
     );
     assert_eq!(h.chats().len(), 2, "two steps of the loop");
+    assert_eq!(dispatched(&h), [vec!["k1".to_owned()]]);
+}
+
+#[test]
+fn a_host_neutral_task_loop_reports_the_step_limit_as_unfinished() {
+    let p = support::prepared(NEUTRAL_LOOP);
+    let read = vec![call("k1", "read_file", r#"{"path":"notes.md"}"#)];
+    let h = host(
+        vec![with_calls("Working on the notes.", read.clone())],
+        vec![ran(&read)],
+    );
+    h.op("eval.label", Ok(Value::unit()));
+    h.op(
+        "session.info",
+        Ok(Value::record(vec![("max_steps", Value::int(1))]).expect("a record")),
+    );
+    let f = run_task(&p, &h);
+    let got = shown(&p, &f);
+    assert!(
+        got.contains(r#""ok":false"#)
+            && got.contains("Status: partial")
+            && got.contains("Not done: stopped at the step limit."),
+        "{got}"
+    );
+    assert_eq!(h.chats().len(), 1, "the task stopped at one model call");
     assert_eq!(dispatched(&h), [vec!["k1".to_owned()]]);
 }
 
@@ -974,15 +947,16 @@ fn a_looping_subagent_is_stopped_by_the_guard_alone() {
     assert_eq!(h.chats().len(), 3, "the guard's three repeats, not a cap");
 }
 
-/// A subagent whose model still calls tools at the step cap reports itself unfinished, and one
-/// that ends before the cap does not: `std:default`'s `@task` entry (its cap is the session's)
-/// and the conformance file's (its cap is 20).
+/// A task whose model still calls tools at the step cap reports itself unfinished, and one that
+/// ends before the cap does not: `std:default`, the host-neutral loop fixture, and the conformance
+/// file.
 #[test]
-fn a_task_entry_reports_unfinished_only_at_its_step_cap() {
+fn task_entries_report_unfinished_only_at_their_step_cap() {
     const DEFAULT: &str = include_str!("../../../std/default/main.ratio");
     const CONFORMANCE: &str =
         include_str!("../../../conformance/types/ok-s7-taskreport-unfinished.ratio");
-    for (source, cap) in [(DEFAULT, 4), (CONFORMANCE, 20)] {
+    const NEUTRAL: &str = include_str!("fixtures/neutral_loop/main.ratio");
+    for (source, cap) in [(DEFAULT, 4), (CONFORMANCE, 20), (NEUTRAL, 4)] {
         let p = support::prepared(source);
         // `working` replies with calls `steps` times, then once without.
         for (steps, unfinished) in [(cap + 5, true), (cap, true), (cap - 1, false)] {
@@ -991,7 +965,10 @@ fn a_task_entry_reports_unfinished_only_at_its_step_cap() {
                 |i| format!(r#"{{"path":"{i}"}}"#),
                 |_| "same".to_owned(),
             );
-            if source == DEFAULT {
+            if source == NEUTRAL {
+                h.op("eval.label", Ok(Value::unit()));
+            }
+            if source == DEFAULT || source == NEUTRAL {
                 let cap = i64::try_from(cap).expect("a small cap");
                 h.op(
                     "session.info",

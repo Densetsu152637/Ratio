@@ -63,6 +63,13 @@ type Message = { role: Role, text: Untrusted<Str>, images: [Image], tool_calls: 
 enum Role { system, user, assistant, tool }
 type ToolCall = { id: Untrusted<Str>, name: Untrusted<Str>, arguments: Json }
 type ToolResult = { call_id: Untrusted<Str>, name: Untrusted<Str>, outcome: Outcome, text: Untrusted<Str> }
+type ToolRun = { id: Str }
+type ToolTicket = { run: ToolRun, ordinal: Int, input_index: Int, call_id: Untrusted<Str>, name: Untrusted<Str> }
+type ToolAdmissionFailure = { input_index: Int, call_id: Untrusted<Str>, name: Untrusted<Str>, reason: Untrusted<Str> }
+type ToolStartReceipt = { run: ToolRun, accepted: [ToolTicket], rejected: [ToolAdmissionFailure] }
+type ToolCompletion = { ticket: ToolTicket, result: ToolResult }
+type ToolTake = { completions: [ToolCompletion], cursor: Int, closed: Bool }
+type ToolDeliveryReceipt = { delivered: Int, duplicate: Int, rejected: [ToolAdmissionFailure] }
 enum Outcome { ok, failed, Denied { by: DeniedBy }, Blocked { hook: Str }, Refused { reason: Str } }
 enum DeniedBy { rule, mode, floor, user, hook, profile, attenuation, unattended, secrecy, sees }
 type ModelReply = { text: Untrusted<Str>, tool_calls: [ToolCall], usage: Usage, finish: Finish }
@@ -315,7 +322,7 @@ type TaskReport = {
 type SpawnOpts = {
   agent?: Str, model?: ModelRef, tier?: Tier, location?: Location, tags?: [Str],
   effort?: Effort, access?: Access, knowledge?: Str, title?: Str, single_call?: Bool,
-  budget?: Budget,
+  budget?: Budget, context?: SpawnContext,
 }
 type AgentSummary = {
   id: Str, title: Untrusted<Str>, model: Str, status: AgentStatus, turns: Int, usage: Spent,
@@ -515,3 +522,6 @@ type ContextPolicy = {
 enum LoopPolicy { force_answer, resample, nudge }
 type LoopSignal = { n: Int, repeats: Int }
 type Watched<T> = { value: Untrusted<T>, signal?: LoopSignal }
+// Explicit child context selection for SpawnOpts. Keep this enum last so prior prelude enum
+// discriminants stay stable.
+enum SpawnContext { Fresh, Excerpt { transcript: Transcript } }

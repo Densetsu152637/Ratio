@@ -23,6 +23,13 @@ pub(crate) const RESULTS_FIELD: &str = "tool_results";
 /// (`ModelFailed`), so a reply and its tape entry are bounded.
 pub const MAX_TOOL_CALLS: usize = 1024;
 
+/// Maximum running asynchronous tool effects for one host-owned session, shared by its parent
+/// agent and every child agent. Queued and terminal calls do not consume this allowance.
+pub const MAX_ACTIVE_TOOL_EFFECTS_PER_SESSION: usize = 256;
+
+/// Maximum completions returned by one asynchronous tool page.
+pub const MAX_TOOL_COMPLETION_PAGE: usize = 128;
+
 /// A tool call a model requested: its id (what its result answers), the tool's name and the
 /// arguments, a JSON object as the model wrote it, with their secrecy labels.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -37,6 +44,408 @@ pub struct ToolCall {
     pub arguments: Labelled<String>,
 }
 
+/// An opaque handle to one host-owned asynchronous tool run.
+///
+/// Hosts bind a run to the creating turn, frame, conversation, effect identity and host-owned
+/// agent owner. The text identifier is a lookup key only and grants no authority on its own.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ToolRun {
+    /// Opaque, host-issued run identifier.
+    pub id: Arc<str>,
+}
+
+impl ToolRun {
+    /// Encodes the opaque run handle for a typed built-in result.
+    #[must_use]
+    pub fn into_value(self) -> Value {
+        Value::record(vec![("id", Value::text(self.id.as_ref()))]).unwrap_or_default()
+    }
+
+    /// Reads an opaque run handle from a typed built-in argument.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Invalid` when the value does not contain a text `id`.
+    pub fn from_value(value: &Value) -> Result<Self, HostError> {
+        value
+            .field("id")
+            .and_then(|value| value.as_text().map(|id| Self { id: Arc::from(id) }))
+            .ok_or_else(|| HostError::Invalid {
+                message: "a tool run has no text `id`".to_owned(),
+            })
+    }
+}
+
+/// Stable identity for one provider-requested call within a run.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ToolTicket {
+    /// The run that owns this call.
+    pub run: ToolRun,
+    /// Run-global ordinal, assigned once and never reused.
+    pub ordinal: u64,
+    /// Position in the specific `start` or `start_more` input batch.
+    pub input_index: u64,
+    /// Original provider call id.
+    pub call_id: Arc<str>,
+    /// Original provider tool name.
+    pub name: Arc<str>,
+}
+
+impl ToolTicket {
+    /// Encodes a stable ticket for a typed built-in result.
+    #[must_use]
+    pub fn into_value(self) -> Value {
+        Value::record(vec![
+            ("run", self.run.into_value()),
+            (
+                "ordinal",
+                Value::int(i64::try_from(self.ordinal).unwrap_or(i64::MAX)),
+            ),
+            (
+                "input_index",
+                Value::int(i64::try_from(self.input_index).unwrap_or(i64::MAX)),
+            ),
+            ("call_id", Value::text(self.call_id.as_ref())),
+            ("name", Value::text(self.name.as_ref())),
+        ])
+        .unwrap_or_default()
+    }
+
+    pub(crate) fn from_value(value: &Value) -> Result<Self, HostError> {
+        let run = value
+            .field("run")
+            .ok_or_else(|| HostError::Invalid {
+                message: "a tool ticket has no `run`".to_owned(),
+            })
+            .and_then(|value| ToolRun::from_value(&value))?;
+        let ordinal = value
+            .field("ordinal")
+            .and_then(|value| value.as_int())
+            .and_then(|n| u64::try_from(n).ok())
+            .ok_or_else(|| HostError::Invalid {
+                message: "a tool ticket has no nonnegative `ordinal`".to_owned(),
+            })?;
+        let input_index = value
+            .field("input_index")
+            .and_then(|value| value.as_int())
+            .and_then(|n| u64::try_from(n).ok())
+            .ok_or_else(|| HostError::Invalid {
+                message: "a tool ticket has no nonnegative `input_index`".to_owned(),
+            })?;
+        let text = |field: &str| {
+            value
+                .field(field)
+                .and_then(|value| value.as_text().map(Arc::from))
+                .ok_or_else(|| HostError::Invalid {
+                    message: format!("a tool ticket has no text `{field}`"),
+                })
+        };
+        Ok(Self {
+            run,
+            ordinal,
+            input_index,
+            call_id: text("call_id")?,
+            name: text("name")?,
+        })
+    }
+}
+
+/// A per-call refusal to admit a requested asynchronous tool.
+///
+/// This is not a [`ToolResult`]: no call ran and it is not a terminal provider result.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToolAdmissionFailure {
+    /// Position in the specific `start` or `start_more` input batch, or the delivery completion batch.
+    pub input_index: u64,
+    /// Original provider call id.
+    pub call_id: Arc<str>,
+    /// Original provider tool name.
+    pub name: Arc<str>,
+    /// Safe host explanation of why this call was not admitted.
+    pub reason: Arc<str>,
+}
+
+impl ToolAdmissionFailure {
+    fn into_value(self) -> Value {
+        Value::record(vec![
+            (
+                "input_index",
+                Value::int(i64::try_from(self.input_index).unwrap_or(i64::MAX)),
+            ),
+            ("call_id", Value::text(self.call_id.as_ref())),
+            ("name", Value::text(self.name.as_ref())),
+            ("reason", Value::text(self.reason.as_ref())),
+        ])
+        .unwrap_or_default()
+    }
+
+    fn from_value(value: &Value) -> Result<Self, HostError> {
+        let text = |field: &str| {
+            value
+                .field(field)
+                .and_then(|value| value.as_text().map(Arc::from))
+                .ok_or_else(|| HostError::Invalid {
+                    message: format!("an admission failure has no text `{field}`"),
+                })
+        };
+        let input_index = value
+            .field("input_index")
+            .and_then(|value| value.as_int())
+            .and_then(|n| u64::try_from(n).ok())
+            .ok_or_else(|| HostError::Invalid {
+                message: "an admission failure has no nonnegative `input_index`".to_owned(),
+            })?;
+        Ok(Self {
+            input_index,
+            call_id: text("call_id")?,
+            name: text("name")?,
+            reason: text("reason")?,
+        })
+    }
+}
+
+/// The result of admitting a batch of calls into a shared asynchronous run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToolStartReceipt {
+    /// The run that owns accepted calls.
+    pub run: ToolRun,
+    /// Calls accepted for execution, in stable run-global ordinal order.
+    pub accepted: Vec<ToolTicket>,
+    /// Calls refused individually by host policy. These are not terminal results.
+    pub rejected: Vec<ToolAdmissionFailure>,
+}
+
+impl ToolStartReceipt {
+    /// Encodes the admission receipt. Rejections remain separate from terminal `ToolResult`s.
+    #[must_use]
+    pub fn into_value(self) -> Value {
+        let accepted = Value::list(
+            self.accepted
+                .into_iter()
+                .map(ToolTicket::into_value)
+                .collect(),
+        )
+        .unwrap_or_default();
+        let rejected = Value::list(
+            self.rejected
+                .into_iter()
+                .map(ToolAdmissionFailure::into_value)
+                .collect(),
+        )
+        .unwrap_or_default();
+        Value::record(vec![
+            ("run", self.run.into_value()),
+            ("accepted", accepted),
+            ("rejected", rejected),
+        ])
+        .unwrap_or_default()
+    }
+
+    pub(crate) fn from_value(value: &Value) -> Result<Self, HostError> {
+        let run = value
+            .field("run")
+            .ok_or_else(|| HostError::Invalid {
+                message: "a start receipt has no `run`".to_owned(),
+            })
+            .and_then(|v| ToolRun::from_value(&v))?;
+        let read_list = |field: &str| {
+            value
+                .field(field)
+                .and_then(|v| v.elements())
+                .ok_or_else(|| HostError::Invalid {
+                    message: format!("a start receipt has no list `{field}`"),
+                })
+        };
+        let accepted = read_list("accepted")?
+            .iter()
+            .map(ToolTicket::from_value)
+            .collect::<Result<Vec<_>, _>>()?;
+        let rejected = read_list("rejected")?
+            .iter()
+            .map(ToolAdmissionFailure::from_value)
+            .collect::<Result<Vec<_>, _>>()?;
+        if accepted.iter().any(|ticket| ticket.run != run) {
+            return Err(HostError::Invalid {
+                message: "a start receipt contains a ticket for another run".to_owned(),
+            });
+        }
+        Ok(Self {
+            run,
+            accepted,
+            rejected,
+        })
+    }
+}
+
+/// One confirmed terminal tool result, bound to its original ticket.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToolCompletion {
+    /// Stable owner and provider identity for the completed call.
+    pub ticket: ToolTicket,
+    /// The actual terminal result reported by the tool.
+    pub result: ToolResult,
+}
+
+impl ToolCompletion {
+    /// Encodes a confirmed terminal result bound to its ticket.
+    #[must_use]
+    pub fn into_value(self) -> Value {
+        Value::record(vec![
+            ("ticket", self.ticket.into_value()),
+            ("result", self.result.value()),
+        ])
+        .unwrap_or_default()
+    }
+
+    pub(crate) fn from_value(value: &Value) -> Result<Self, HostError> {
+        let ticket = value
+            .field("ticket")
+            .ok_or_else(|| HostError::Invalid {
+                message: "a completion has no `ticket`".to_owned(),
+            })
+            .and_then(|v| ToolTicket::from_value(&v))?;
+        let result = value
+            .field("result")
+            .ok_or_else(|| HostError::Invalid {
+                message: "a completion has no `result`".to_owned(),
+            })
+            .and_then(|v| ToolResult::read(&v).map_err(|message| HostError::Invalid { message }))?;
+        if result.call_id != ticket.call_id || result.name != ticket.name {
+            return Err(HostError::Invalid {
+                message: "a completion result does not match its ticket".to_owned(),
+            });
+        }
+        Ok(Self { ticket, result })
+    }
+}
+
+/// A page of terminal completions after a run cursor.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToolTake {
+    /// Confirmed completions after the requested cursor.
+    pub completions: Vec<ToolCompletion>,
+    /// Monotonic cursor for the last completion in this page, or the input cursor when empty.
+    pub cursor: u64,
+    /// True only after the run is closed and all accepted calls have confirmed terminal states.
+    pub closed: bool,
+}
+
+impl ToolTake {
+    /// Encodes a completion page and its monotonic cursor.
+    #[must_use]
+    pub fn into_value(self) -> Value {
+        let completions = Value::list(
+            self.completions
+                .into_iter()
+                .map(ToolCompletion::into_value)
+                .collect(),
+        )
+        .unwrap_or_default();
+        Value::record(vec![
+            ("completions", completions),
+            (
+                "cursor",
+                Value::int(i64::try_from(self.cursor).unwrap_or(i64::MAX)),
+            ),
+            ("closed", Value::bool(self.closed)),
+        ])
+        .unwrap_or_default()
+    }
+
+    pub(crate) fn from_value(value: &Value) -> Result<Self, HostError> {
+        let completions = value
+            .field("completions")
+            .and_then(|v| v.elements())
+            .ok_or_else(|| HostError::Invalid {
+                message: "a take has no completion list".to_owned(),
+            })?
+            .iter()
+            .map(ToolCompletion::from_value)
+            .collect::<Result<Vec<_>, _>>()?;
+        let cursor = value
+            .field("cursor")
+            .and_then(|value| value.as_int())
+            .and_then(|n| u64::try_from(n).ok())
+            .ok_or_else(|| HostError::Invalid {
+                message: "a take has no nonnegative cursor".to_owned(),
+            })?;
+        let closed = value
+            .field("closed")
+            .and_then(|value| value.as_bool())
+            .ok_or_else(|| HostError::Invalid {
+                message: "a take has no closed flag".to_owned(),
+            })?;
+        Ok(Self {
+            completions,
+            cursor,
+            closed,
+        })
+    }
+}
+
+/// The result of idempotently delivering terminal completions to a conversation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToolDeliveryReceipt {
+    /// Number of new completion notices written.
+    pub delivered: u64,
+    /// Number of already delivered notices that were safely recognized as duplicates.
+    pub duplicate: u64,
+    /// Completion deliveries refused by the host, with their original identity.
+    pub rejected: Vec<ToolAdmissionFailure>,
+}
+
+impl ToolDeliveryReceipt {
+    /// Encodes the idempotent delivery counts and per-completion refusals.
+    #[must_use]
+    pub fn into_value(self) -> Value {
+        let rejected = Value::list(
+            self.rejected
+                .into_iter()
+                .map(ToolAdmissionFailure::into_value)
+                .collect(),
+        )
+        .unwrap_or_default();
+        Value::record(vec![
+            (
+                "delivered",
+                Value::int(i64::try_from(self.delivered).unwrap_or(i64::MAX)),
+            ),
+            (
+                "duplicate",
+                Value::int(i64::try_from(self.duplicate).unwrap_or(i64::MAX)),
+            ),
+            ("rejected", rejected),
+        ])
+        .unwrap_or_default()
+    }
+
+    pub(crate) fn from_value(value: &Value) -> Result<Self, HostError> {
+        let count = |field: &str| {
+            value
+                .field(field)
+                .and_then(|value| value.as_int())
+                .and_then(|n| u64::try_from(n).ok())
+                .ok_or_else(|| HostError::Invalid {
+                    message: format!("a delivery receipt has no nonnegative `{field}`"),
+                })
+        };
+        let rejected = value
+            .field("rejected")
+            .and_then(|v| v.elements())
+            .ok_or_else(|| HostError::Invalid {
+                message: "a delivery receipt has no rejected list".to_owned(),
+            })?
+            .iter()
+            .map(ToolAdmissionFailure::from_value)
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Self {
+            delivered: count("delivered")?,
+            duplicate: count("duplicate")?,
+            rejected,
+        })
+    }
+}
+
 impl ToolCall {
     /// A call to the tool `name` with `arguments`, identified by `id`.
     #[must_use]
@@ -46,6 +455,118 @@ impl ToolCall {
             name: Arc::from(name),
             arguments,
         }
+    }
+
+    /// Encodes the provider call for an existing typed operation tape entry.
+    #[must_use]
+    pub fn into_value(self) -> Value {
+        Value::record(vec![
+            ("id", Value::text(self.id.as_ref())),
+            ("name", Value::text(self.name.as_ref())),
+            (
+                "arguments",
+                Value::text(&self.arguments.value).with_labels(self.arguments.labels),
+            ),
+        ])
+        .unwrap_or_default()
+    }
+
+    pub(crate) fn from_value(value: &Value) -> Result<Self, HostError> {
+        let get_text = |field: &str| {
+            value
+                .field(field)
+                .and_then(|value| value.as_text().map(Arc::from))
+                .ok_or_else(|| HostError::Invalid {
+                    message: format!("a tool call has no text `{field}`"),
+                })
+        };
+        let arguments = value.field("arguments").ok_or_else(|| HostError::Invalid {
+            message: "a tool call has no `arguments`".to_owned(),
+        })?;
+        let json = arguments.as_text().ok_or_else(|| HostError::Invalid {
+            message: "tool call arguments are not JSON text".to_owned(),
+        })?;
+        Ok(Self {
+            id: get_text("id")?,
+            name: get_text("name")?,
+            arguments: Labelled::new(json.to_owned(), arguments.quick()),
+        })
+    }
+}
+
+/// The original start batch plus the indices allowed by Ratio's Guard.
+///
+/// The host fingerprints all calls and this eligibility list, but starts only eligible calls.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToolStartRequest {
+    /// Calls in original input order, including preflight refusals.
+    pub calls: Vec<ToolCall>,
+    /// Original input positions that passed Guard preflight.
+    pub eligible_indices: Vec<u64>,
+}
+
+impl ToolStartRequest {
+    /// Encodes the full request fingerprint and the eligible subset.
+    #[must_use]
+    pub fn into_value(self) -> Value {
+        let calls = Value::list(self.calls.into_iter().map(ToolCall::into_value).collect())
+            .unwrap_or_default();
+        let eligible = Value::list(
+            self.eligible_indices
+                .into_iter()
+                .map(|index| Value::int(i64::try_from(index).unwrap_or(i64::MAX)))
+                .collect(),
+        )
+        .unwrap_or_default();
+        Value::record(vec![("calls", calls), ("eligible_indices", eligible)]).unwrap_or_default()
+    }
+
+    pub(crate) fn from_value(value: &Value) -> Result<Self, HostError> {
+        let calls = value
+            .field("calls")
+            .and_then(|value| value.elements())
+            .ok_or_else(|| HostError::Invalid {
+                message: "an asynchronous start request has no calls".to_owned(),
+            })?
+            .iter()
+            .map(ToolCall::from_value)
+            .collect::<Result<Vec<_>, _>>()?;
+        let eligible_indices = value
+            .field("eligible_indices")
+            .and_then(|value| value.elements())
+            .ok_or_else(|| HostError::Invalid {
+                message: "an asynchronous start request has no eligible indices".to_owned(),
+            })?
+            .iter()
+            .map(|value| {
+                value
+                    .as_int()
+                    .and_then(|n| u64::try_from(n).ok())
+                    .ok_or_else(|| HostError::Invalid {
+                        message: "an asynchronous eligible index is negative or not an integer"
+                            .to_owned(),
+                    })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut seen = vec![false; calls.len()];
+        for index in &eligible_indices {
+            let position = usize::try_from(*index).map_err(|_| HostError::Invalid {
+                message: "an asynchronous eligible index is out of range".to_owned(),
+            })?;
+            let slot = seen.get_mut(position).ok_or_else(|| HostError::Invalid {
+                message: "an asynchronous eligible index is out of range".to_owned(),
+            })?;
+            if *slot {
+                return Err(HostError::Invalid {
+                    message: "an asynchronous eligible index is duplicated".to_owned(),
+                });
+            }
+            *slot = true;
+        }
+        Ok(Self {
+            calls,
+            eligible_indices,
+        })
     }
 }
 
@@ -150,7 +671,7 @@ impl ToolResult {
 
     /// The tape's form of one result: `{ call_id, name, outcome, by?, hook?, reason?, text }`,
     /// the outcome by name.
-    fn value(&self) -> Value {
+    pub(crate) fn value(&self) -> Value {
         let mut fields = vec![
             ("call_id", Value::text(&self.call_id)),
             ("name", Value::text(&self.name)),
@@ -170,7 +691,7 @@ impl ToolResult {
     }
 
     /// A result read back from [`ToolResult::value`]'s form.
-    fn read(v: &Value) -> Result<ToolResult, String> {
+    pub(crate) fn read(v: &Value) -> Result<ToolResult, String> {
         let text_field = |name: &str| {
             v.field(name)
                 .and_then(|x| x.as_text().map(str::to_owned))

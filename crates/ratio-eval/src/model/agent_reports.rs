@@ -170,6 +170,9 @@ impl ReportTask {
         if args[2].is_none() {
             args[2] = Some(Value::record(vec![]).map_err(|e| fault(&self.c, e, self.labels))?);
         }
+        // Preserve `opts` as one typed Value. `opts.context` may contain
+        // `SpawnContext::Fresh` or an exact Excerpt(Transcript); neither the enum nor the
+        // transcript's per-message labels may be reconstructed from a lossy projection.
         args[3] = Some(Value::int(self.repairs));
         args.push(Some(self.schema.clone()));
         self.state = State::Spawn;
@@ -292,6 +295,7 @@ impl ReportTask {
             &Arc::from("model.extract"),
             &[Some(report.with_labels(self.labels)), None, Some(opts)],
             &[self.ty],
+            false,
             self.c.node,
             self.c.site,
             self.c.secrets,

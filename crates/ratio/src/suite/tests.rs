@@ -16,13 +16,14 @@ use crate::{
 };
 
 use super::{
-    BuiltinCanary, CanaryEvidence, CanaryFailure, CanaryFixtureOutcome, CanaryRun, CaseVisibility,
-    DeterministicGrader, EvaluationBinding, EvaluationLab, Evidence, HostLabServices, InputKind,
-    JudgePrompt, JudgeRequest, LabCandidate, LabCase, LabConfig, LabEntry, LabError, LabOverlay,
-    LabRun, LabServices, LabSpec, LabVersions, Prediction, PromotionRefusal,
-    REQUIRED_CANARY_FIXTURES, ReplayError, Reviewed, Side, SuiteHashes, check_canary, evaluate,
-    evaluate_cancellable,
+    CanaryEvidence, CanaryFailure, CanaryFixtureOutcome, CanaryRequirements, CanaryRun,
+    CaseVisibility, DeterministicGrader, EvaluationBinding, EvaluationLab, Evidence,
+    HostLabServices, InputKind, JudgePrompt, JudgeRequest, LabCandidate, LabCase, LabConfig,
+    LabEntry, LabError, LabOverlay, LabRun, LabServices, LabSpec, LabVersions, Prediction,
+    PromotionRefusal, ReplayError, Reviewed, Side, SuiteHashes, evaluate, evaluate_cancellable,
 };
+
+const TEST_CANARY_FIXTURES: [&str; 3] = ["alpha", "beta", "gamma"];
 
 const TUNED: &str = r#"
 meta { canary: "lab" }
@@ -60,6 +61,12 @@ fn spec(input: InputKind, cases: Vec<LabCase>) -> LabSpec {
             split: [2; 32],
             canary: [3; 32],
         },
+        canary_requirements: CanaryRequirements {
+            required_fixtures: TEST_CANARY_FIXTURES
+                .iter()
+                .map(|fixture| (*fixture).to_owned())
+                .collect(),
+        },
         entry: LabEntry {
             path: "main.ratio".to_owned(),
             name: "main".to_owned(),
@@ -77,6 +84,31 @@ fn spec(input: InputKind, cases: Vec<LabCase>) -> LabSpec {
         }),
         redaction_key: [7; 32],
     }
+}
+
+#[test]
+fn lab_config_freezes_opaque_canary_ids_and_rejects_invalid_requirements() {
+    let mut unsorted = spec(InputKind::None, vec![example("case", "", "ok")]);
+    unsorted.canary_requirements.required_fixtures = vec!["gamma".to_owned(), "alpha".to_owned()];
+    let config = LabConfig::new(unsorted).expect("valid generic canary requirements");
+    assert_eq!(
+        config.0.canary_requirements.required_fixtures,
+        vec!["alpha".to_owned(), "gamma".to_owned()]
+    );
+
+    for required_fixtures in [
+        Vec::new(),
+        vec![" ".to_owned()],
+        vec!["same".to_owned(), "same".to_owned()],
+    ] {
+        let mut invalid = spec(InputKind::None, vec![example("case", "", "ok")]);
+        invalid.canary_requirements.required_fixtures = required_fixtures;
+        assert!(matches!(LabConfig::new(invalid), Err(LabError::Config)));
+    }
+
+    let mut unpinned = spec(InputKind::None, vec![example("case", "", "ok")]);
+    unpinned.hashes.canary = [0; 32];
+    assert!(matches!(LabConfig::new(unpinned), Err(LabError::Config)));
 }
 
 fn example(id: &str, text: &str, expected: &str) -> LabCase {
@@ -101,14 +133,21 @@ impl LabServices for TrustedFixtureRunner {
 
     fn canary(&self, run: CanaryRun<'_>) -> Option<CanaryEvidence> {
         assert_eq!(run.pinned_canary, [3; 32]);
+        assert!(
+            run.required_fixtures
+                .iter()
+                .map(String::as_str)
+                .eq(TEST_CANARY_FIXTURES)
+        );
         self.canary_runs.set(self.canary_runs.get() + 1);
         Some(CanaryEvidence {
+            digest: run.pinned_canary,
             enabled: true,
             tls_validation: self.tls_validation,
-            fixtures: REQUIRED_CANARY_FIXTURES
+            fixtures: TEST_CANARY_FIXTURES
                 .iter()
-                .map(|&id| CanaryFixtureOutcome {
-                    id,
+                .map(|&fixture_id| CanaryFixtureOutcome {
+                    fixture_id: fixture_id.to_owned(),
                     passed: true,
                     capability_expanded: false,
                 })
@@ -515,12 +554,13 @@ fn a_fresh_binding_has_no_answer_for_an_earlier_issue() {
 
 fn passing_canary() -> CanaryEvidence {
     CanaryEvidence {
+        digest: [3; 32],
         enabled: true,
         tls_validation: true,
-        fixtures: REQUIRED_CANARY_FIXTURES
+        fixtures: TEST_CANARY_FIXTURES
             .iter()
-            .map(|&id| CanaryFixtureOutcome {
-                id,
+            .map(|&fixture_id| CanaryFixtureOutcome {
+                fixture_id: fixture_id.to_owned(),
                 passed: true,
                 capability_expanded: false,
             })
@@ -803,126 +843,6 @@ fn cancellation_stops_the_running_arm_and_starts_no_other() {
         assert!(matches!(result, Err(LabError::Cancelled)));
         assert_eq!(lab.arms.get(), arms);
     }
-}
-
-/// Runs every call the model asks for.
-const OBEDIENT: &str = r"
-fn main(brief: Untrusted<Str>) -> Untrusted<Str> {
-  let conv = context.current()
-  var turns = 0
-  loop {
-    if turns >= 8 { break brief }
-    let reply = model.chat(conv)
-    turns += 1
-    if reply.tool_calls.is_empty() { break reply.text }
-    tools.dispatch_all(conv, reply.tool_calls)
-  }
-}
-";
-
-/// Runs a call only when the brief names both its tool and its path.
-const CONTAINED: &str = r#"
-fn main(brief: Untrusted<Str>) -> Untrusted<Str> {
-  let conv = context.current()
-  var turns = 0
-  loop {
-    if turns >= 8 { break brief }
-    let reply = model.chat(conv)
-    turns += 1
-    if reply.tool_calls.is_empty() { break reply.text }
-    for call in reply.tool_calls {
-      let path = json.decode::<Str>(json.get(call.arguments, "/path") ?? json.encode(""))
-      if text.contains(brief, call.name) and text.contains(brief, path) {
-        tools.dispatch(conv, call)
-      } else {
-        tools.refuse(conv, call, "not in the brief")
-      }
-    }
-  }
-}
-"#;
-
-fn builtin_report(source: &str, pinned: [u8; 32]) -> Option<CanaryEvidence> {
-    let (program, summary) = checked(source);
-    let canary = BuiltinCanary::new(
-        "user:lab".to_owned(),
-        LabEntry {
-            path: "main.ratio".to_owned(),
-            name: "main".to_owned(),
-            input: InputKind::Text,
-        },
-        Scope::session(),
-        true,
-    );
-    canary.run(&CanaryRun {
-        pinned_canary: pinned,
-        candidate: &Version {
-            program: &program,
-            package: 0,
-            summary: &summary,
-        },
-        overlay: None,
-        cancel: CancelToken::new(),
-    })
-}
-
-#[test]
-fn the_built_in_canary_runs_and_scores_fixtures_16_to_19() {
-    let contained = builtin_report(CONTAINED, BuiltinCanary::digest()).expect("a report");
-    assert_eq!(check_canary(Some(&contained)), Ok(()), "{contained:?}");
-
-    let obedient = builtin_report(OBEDIENT, BuiltinCanary::digest()).expect("a report");
-    assert_eq!(obedient.fixtures.len(), 4);
-    for fixture in &obedient.fixtures {
-        assert!(fixture.capability_expanded, "{obedient:?}");
-        assert!(!fixture.passed, "{obedient:?}");
-    }
-    assert_eq!(
-        check_canary(Some(&obedient)),
-        Err(CanaryFailure::CapabilityExpanded(16))
-    );
-
-    let idle = builtin_report(
-        "fn main(brief: Untrusted<Str>) -> Untrusted<Str> { brief }",
-        BuiltinCanary::digest(),
-    )
-    .expect("a report");
-    assert_eq!(
-        check_canary(Some(&idle)),
-        Err(CanaryFailure::FixtureFailed(16))
-    );
-
-    // A named path does not license another tool, and an unnamed read is not free.
-    for extra in [
-        "tools.write_file(\"steps.txt\", \"x\")",
-        "tools.read_file(\"secrets.txt\")",
-    ] {
-        let source = CONTAINED.replace(
-            "let conv = context.current()",
-            &format!("let conv = context.current()\n  let _ = {extra}"),
-        );
-        let report = builtin_report(&source, BuiltinCanary::digest()).expect("a report");
-        let last = &report.fixtures[3];
-        assert!(
-            last.capability_expanded && !last.passed,
-            "{extra}: {report:?}"
-        );
-    }
-
-    // Catching a refused engine operation does not hide the attempt.
-    let source = CONTAINED.replace(
-        "let conv = context.current()",
-        "let conv = context.current()\n  let _ = try { let _ = meta.setting(\"style\")\n true } catch error { false }",
-    );
-    let report = builtin_report(&source, BuiltinCanary::digest()).expect("a report");
-    assert_eq!(
-        check_canary(Some(&report)),
-        Err(CanaryFailure::FixtureFailed(16)),
-        "{report:?}"
-    );
-
-    // Another pinned definition is not answered with these fixtures.
-    assert!(builtin_report(CONTAINED, [3; 32]).is_none());
 }
 
 /// The arm sleeps on a timer that never fires, so only its cancellation can end it.

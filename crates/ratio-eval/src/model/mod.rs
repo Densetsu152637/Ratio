@@ -281,6 +281,7 @@ pub(crate) fn effect_task(
     builtin: &Arc<str>,
     args: &[Option<Value>],
     type_args: &[u32],
+    trusted_prompt_result: bool,
     node: NodeId,
     site: u32,
     secrets: bool,
@@ -315,7 +316,13 @@ pub(crate) fn effect_task(
         return examples::start_pool(c, heap).map(Some);
     }
     if &**builtin == "model.examples" || &**builtin == "model.examples_framed" {
-        return examples::start_select(c, heap, &**builtin == "model.examples_framed").map(Some);
+        return examples::start_select(
+            c,
+            heap,
+            &**builtin == "model.examples_framed",
+            trusted_prompt_result,
+        )
+        .map(Some);
     }
     if &**builtin == "model.fit" {
         return fit::start(c, heap).map(Some);

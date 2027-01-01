@@ -121,7 +121,7 @@ impl Preparer<'_> {
         {
             // `par_fold` and `memo` are pure but need the frame, the branch and an
             // occurrence: the interpreter runs them as its own effects.
-            return self.effect(name, args, order, type_args);
+            return self.effect(name, args, order, type_args, false);
         }
         let callee = match callee {
             ir::Callee::Item(id) => match self.item(*id) {
@@ -150,12 +150,14 @@ impl Preparer<'_> {
         args: &[ir::Expr],
         order: &[ir::ArgFrom],
         type_args: &[u32],
+        trusted_prompt_result: bool,
     ) -> PKind {
         PKind::Effect {
             name: Arc::from(name),
             args: self.exprs(args),
             order: order.to_vec().into_boxed_slice(),
             type_args: type_args.to_vec().into_boxed_slice(),
+            trusted_prompt_result,
         }
     }
 

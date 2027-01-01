@@ -401,6 +401,13 @@ fn once<T>(key: Str, f: fn() -> T) -> T {}
 @effect(network) @tool("mcp__*") @secrecy_sink fn mcp_call(server: Str, tool: Str, arguments: Json) -> Untrusted<McpResult> {}
 @effect(any_tool) @secrecy_sink fn call_tool(name: Str, arguments: Json) -> Untrusted<ToolResult> {}
 @effect(any_tool) fn dispatch(conv: Conversation, call: ToolCall) -> ToolResult {}
+@effect(any_tool) fn async_available() -> Bool {}
+@effect(any_tool) fn start(conv: Conversation, calls: [ToolCall]) -> ToolStartReceipt {}
+@effect(any_tool) fn start_more(run: ToolRun, deferred: [ToolCall]) -> ToolStartReceipt {}
+@effect(any_tool) fn take(run: ToolRun, after: Int, limit: Int = 128) -> ToolTake {}
+@effect(any_tool) fn await_next(run: ToolRun, after: Int) -> ToolTake {}
+@effect(any_tool) fn cancel(run: ToolRun) -> ToolTake {}
+@effect(any_tool) fn deliver(conv: Conversation, run: ToolRun, completions: [ToolCompletion]) -> ToolDeliveryReceipt {}
 @tool(list_dir) @local fn list_dir(path: Untrusted<Str>, offset: Int = 0) -> Untrusted<Listing> {}
 @tool(glob) @local fn glob(pattern: Str, path: Untrusted<Str>? = none, max_results: Int = 100, offset: Int = 0, include_ignored: Bool = false) -> Untrusted<Globbed> {}
 @tool(grep) @local fn grep(pattern: Str, path: Untrusted<Str>? = none, glob: Str? = none, case_insensitive: Bool = false, context: Int = 0, max_results: Int = 100, offset: Int = 0, include_ignored: Bool = false) -> Untrusted<Grepped> {}
@@ -557,7 +564,7 @@ fn store(text: Untrusted<Str>, name: Str? = none) -> Artefact {}
 @effect(delegate) @tool(await_tasks) fn await(tasks: [Task<Report>], timeout: Duration? = none) -> [TaskReport] {}
 @effect(delegate) @tool(await_tasks) fn join(task: Task<Report>, timeout: Duration? = none) -> TaskReport {}
 @effect(delegate) @tool(spawn_agent) @secrecy_sink fn delegate(brief: Untrusted<Str>, package: Str? = none, opts: SpawnOpts = {}) -> TaskReport {}
-@effect(delegate) @tool(spawn_agent) @secrecy_sink fn map(briefs: [Untrusted<Str>], package: Str? = none, limit: Int = 4, opts: SpawnOpts = {}) -> [TaskReport] {}
+@effect(delegate) @tool(spawn_agent) @secrecy_sink fn map(briefs: [Untrusted<Str>], package: Str? = none, limit: Int? = none, opts: SpawnOpts = {}) -> [TaskReport] {}
 @effect(delegate) @tool(delegate_chunks) @secrecy_sink fn delegate_chunks(artefact: Artefact, chunk_tokens: Int, brief: Untrusted<Str>, reduce: Untrusted<Str>? = none) -> [Task<Report>] {}
 @effect(delegate) @tool(resume_agent) @secrecy_sink fn resume(task: Task<Report>, text: Untrusted<Str>) -> Task<Report> {}
 @effect(delegate) @tool(resume_agent) fn cancel(task: Task<Report>) -> () {}
