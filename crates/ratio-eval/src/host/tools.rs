@@ -23,7 +23,8 @@ pub(crate) const RESULTS_FIELD: &str = "tool_results";
 /// (`ModelFailed`), so a reply and its tape entry are bounded.
 pub const MAX_TOOL_CALLS: usize = 1024;
 
-/// Maximum aggregate active asynchronous tool calls across every run in one shared runtime.
+/// Maximum active asynchronous tool calls for one host-owned agent runtime/frame lineage,
+/// shared across that owner's runs. Parent and child agents each have their own allowance.
 pub const MAX_ASYNC_TOOL_CALLS: usize = 128;
 
 /// A tool call a model requested: its id (what its result answers), the tool's name and the
@@ -42,8 +43,8 @@ pub struct ToolCall {
 
 /// An opaque handle to one host-owned asynchronous tool run.
 ///
-/// Hosts bind a run to the creating turn, frame, conversation and effect identity. The text
-/// identifier is a lookup key only and grants no authority on its own.
+/// Hosts bind a run to the creating turn, frame, conversation, effect identity and host-owned
+/// agent owner. The text identifier is a lookup key only and grants no authority on its own.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ToolRun {
     /// Opaque, host-issued run identifier.

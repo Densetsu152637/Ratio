@@ -250,17 +250,17 @@ fn tool_call_value(id: &str) -> Value {
 }
 
 #[test]
-fn aggregate_128_active_calls_accept_and_129th_addition_is_atomic() {
+fn owner_limit_is_128_across_runs_and_independent_owners() {
     let program = prepared();
-    let fixture = AsyncHost::new();
+    let owner_128 = AsyncHost::new();
     let calls = (0..127)
         .map(|index| {
-            let id = format!("held-{index}");
-            fixture.hold(&id);
+            let id = format!("owner-128-{index}");
+            owner_128.hold(&id);
             tool_call_value(&id)
         })
         .collect::<Vec<_>>();
-    let host = fixture.host_for(&program);
+    let host = owner_128.host_for(&program);
     let first = ratio::evaluate_with(
         Arc::clone(&program),
         program.find_root("main.ratio", "start_many").unwrap(),
@@ -278,21 +278,27 @@ fn aggregate_128_active_calls_accept_and_129th_addition_is_atomic() {
         receipt.field("accepted").unwrap().elements().unwrap().len(),
         127
     );
+    assert_eq!(owner_128.starts().len(), 1);
+    assert_eq!(
+        owner_128.starts()[0]
+            .accepted
+            .iter()
+            .map(|ticket| ticket.input_index)
+            .collect::<Vec<_>>(),
+        (0..127).collect::<Vec<_>>(),
+        "accepted indices preserve the owning agent's original batch positions",
+    );
     let run = receipt.field("run").unwrap();
-    fixture.hold("overflow-a");
-    fixture.hold("overflow-b");
-    fixture.hold("overflow");
+    owner_128.hold("overflow-a");
+    owner_128.hold("overflow-b");
     let second = ratio::evaluate_with(
         Arc::clone(&program),
-        program.find_root("main.ratio", "start_more").unwrap(),
-        vec![
-            run.clone(),
-            Value::list(vec![
-                tool_call_value("overflow-a"),
-                tool_call_value("overflow-b"),
-            ])
-            .unwrap(),
-        ],
+        program.find_root("main.ratio", "start_many").unwrap(),
+        vec![Value::list(vec![
+            tool_call_value("overflow-a"),
+            tool_call_value("overflow-b"),
+        ])
+        .unwrap()],
         Limits::default(),
         CancelToken::new(),
         &host.scripted().session(),
@@ -301,13 +307,13 @@ fn aggregate_128_active_calls_accept_and_129th_addition_is_atomic() {
     .unwrap();
     assert!(
         matches!(ratio::block_on(second).outcome, Outcome::Raised(_)),
-        "the whole two-call addition is refused"
+        "the owner's second run is refused as one atomic two-call admission"
     );
-    let starts = fixture.starts();
+    let starts = owner_128.starts();
     assert_eq!(
         starts.len(),
         1,
-        "both calls in the over-cap addition are rejected before any effect"
+        "both calls in the over-cap run are rejected before any effect"
     );
     assert_eq!(
         starts[0].accepted.len(),
@@ -325,14 +331,14 @@ fn aggregate_128_active_calls_accept_and_129th_addition_is_atomic() {
     );
     let run_id = run.field("id").and_then(Value::as_text).unwrap();
     assert!(
-        fixture
+        owner_128
             .ready(&ratio::host::ToolRun {
                 id: Arc::from(run_id)
             })
             .is_empty()
     );
 
-    fixture.hold("last-slot");
+    owner_128.hold("last-slot");
     let fill = ratio::evaluate_with(
         Arc::clone(&program),
         program.find_root("main.ratio", "start_more").unwrap(),
@@ -353,13 +359,41 @@ fn aggregate_128_active_calls_accept_and_129th_addition_is_atomic() {
         filled.field("accepted").unwrap().elements().unwrap().len(),
         1
     );
-    let starts = fixture.starts();
+    let starts = owner_128.starts();
     assert_eq!(starts.len(), 2);
     assert_eq!(starts[1].ordinals, [128]);
     assert_eq!(
         starts[1].accepted[0].input_index, 0,
         "start_more indices restart within its own input batch"
     );
+
+    let owner_b = AsyncHost::new();
+    let owner_b_calls = (0..128)
+        .map(|index| {
+            let id = format!("owner-b-{index}");
+            owner_b.hold(&id);
+            tool_call_value(&id)
+        })
+        .collect::<Vec<_>>();
+    let host_b = owner_b.host_for(&program);
+    let owner_b_start = ratio::evaluate_with(
+        Arc::clone(&program),
+        program.find_root("main.ratio", "start_many").unwrap(),
+        vec![Value::list(owner_b_calls).unwrap()],
+        Limits::default(),
+        CancelToken::new(),
+        &host_b.scripted().session(),
+        Arc::clone(&host_b) as Arc<dyn Host>,
+    )
+    .unwrap();
+    let Outcome::Returned(owner_b_receipt) = ratio::block_on(owner_b_start).outcome else {
+        panic!("a separate owner gets an independent 128-call budget");
+    };
+    assert_eq!(
+        owner_b_receipt.field("accepted").unwrap().elements().unwrap().len(),
+        128,
+    );
+    assert_eq!(owner_b.starts().len(), 1);
 }
 
 #[test]

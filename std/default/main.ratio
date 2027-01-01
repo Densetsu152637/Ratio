@@ -115,17 +115,12 @@ fn run_streaming(conv: Conversation, max_steps: Int) -> LoopEnd {
     if not first.completions.is_empty() {
       tools.deliver(conv, receipt.run, first.completions)
       live -= first.completions.len()
-    } else if accepted == 0 and not first.closed {
-      // No call from this reaction was admitted, so wait for existing work instead of asking
-      // the model to repeat a reaction without a new observation.
-      let page = tools.await_next(receipt.run, first.cursor)
-      cursor = page.cursor
-      if not page.completions.is_empty() {
-        tools.deliver(conv, receipt.run, page.completions)
-        live -= page.completions.len()
-      }
     } else if first.closed {
       live = 0
+    } else {
+      // Keep older tickets active while the model reacts to this admission receipt. Each
+      // reaction consumes a step, so repeated refusals stop at max_steps instead of waiting
+      // behind older calls or spinning without a bound.
     }
   }
 }

@@ -135,8 +135,8 @@ The existing `std:default` `turn` is unchanged; this interface is used by the op
 | Built-in | Signature | Semantics | Fails with | Needs |
 | --- | --- | --- | --- | --- |
 | `tools.async_available` | `() -> Bool` | Whether the host offers the async tool-run contract; no host call or side effect | — | `engine` |
-| `tools.start` | `(conv: Conversation, calls: [ToolCall]) -> ToolStartReceipt` | Creates a run and starts the submitted calls asynchronously. Returns accepted tickets and admission failures for rejected calls; acceptance is not a `ToolResult` and does not mean the call has completed | `Unsupported`, `Invalid` | `engine` |
-| `tools.start_more` | `(run: ToolRun, deferred: [ToolCall]) -> ToolStartReceipt` | Starts fresh calls from a later model response in the same run, assigning new run-wide ordinals. The aggregate cap applies across all starts | `Unsupported`, `Invalid` | `engine` |
+| `tools.start` | `(conv: Conversation, calls: [ToolCall]) -> ToolStartReceipt` | Creates a run and returns admission decisions without waiting for provider completion. Starts accepted calls asynchronously; returns accepted tickets and admission failures for rejected calls. Acceptance is not a `ToolResult` and does not mean the call has completed | `Unsupported`, `Invalid` | `engine` |
+| `tools.start_more` | `(run: ToolRun, deferred: [ToolCall]) -> ToolStartReceipt` | Returns admission decisions without waiting for provider completion. Starts fresh accepted calls from a later model response in the same run, assigning new run-wide ordinals. The aggregate cap applies across all starts | `Unsupported`, `Invalid` | `engine` |
 | `tools.take` | `(run: ToolRun, after: Int, limit: Int = 128) -> ToolTake` | Nonblocking, idempotently reads terminal completions after the cursor, up to the limit; returns the next cursor and whether the run is closed | `Unsupported`, `Invalid` | `engine` |
 | `tools.await_next` | `(run: ToolRun, after: Int) -> ToolTake` | When no completion is ready after the cursor, waits on a host waker until a page is available and returns that page with its cursor. It does not poll or repeatedly wake while nothing is ready | `Unsupported`, `Invalid` | `engine` |
 | `tools.cancel` | `(run: ToolRun) -> ToolTake` | Requests cancellation, asks active calls to abort or drain under their cancellation classes, and returns only confirmed terminal completions. The result may remain open while drain-class calls finish; take or await again to observe later terminal results | `Unsupported`, `Invalid` | `engine` |
@@ -170,6 +170,13 @@ them. On explicit cancellation, abort-class calls are asked to stop and count as
 after the host acknowledges; drain-class calls remain active until they finish within their
 declared bound. The returned snapshot can remain open, so the consumer takes or awaits again for
 later terminal results before the run closes.
+
+An all-rejected `start_more` does not require waiting for older active calls before the model can
+react or request unrelated work. A streaming harness may continue to the model, with each
+reaction counting against its existing step limit. Admission observations are not delivered as
+tool results; a host that wants the model to react to a refusal projects it as provider-closed
+pending state. `await_next` waits only for the caller that requested it and must not block other
+tasks in the evaluation or other active runs.
 
 ## Skills, plugins and the app's configuration
 
