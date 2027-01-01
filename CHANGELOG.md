@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.12.2
+
+### Added
+
+- Export the embedded standard packages as pinned workflow libraries with checked named exports.
+- Add source-qualified, version- and digest-pinned workflow library exports for task, turn and verifier entries, with checked selection and invocation/result helpers.
 Notable changes to the `ratio-lang` crates. Each slice's details are in `spec/README.md`
 (the draft notes) and the crates' READMEs.
 
