@@ -214,3 +214,34 @@ fn reply_digest() -> Untrusted<Str> { hash.blake3("ok:true") }
     );
     assert_eq!(tape.divergence(), None);
 }
+
+#[test]
+fn legacy_spawn_without_context_replays_from_a_v10_tape() {
+    let program = support::prepared(
+        r#"
+type Report = { title: Str }
+fn main() -> Untrusted<Report> {
+  agents.delegate_as::<Report>("legacy request", opts: { title: "review" })
+}
+"#,
+    );
+    let original = host();
+    original.op(SPAWN, Ok(Value::text("legacy-task")));
+    original.op(
+        "agents.join_as",
+        Ok(Value::json_from_str(r#"{"title":"legacy"}"#, ratio_eval::Labels::NONE).unwrap()),
+    );
+    let recording = record(&original);
+    let expected = evaluate(&program, &original, &recording);
+    assert!(matches!(expected, Outcome::Returned(value) if value.field("title").and_then(|v| v.as_text().map(str::to_owned)).as_deref() == Some("legacy")));
+    let text = recording.tape();
+    assert!(text.starts_with(r#"{"tape":10,"#));
+    assert!(!text.contains("legacy request"), "spawn brief remains redacted");
+
+    let fresh = host();
+    let tape = replay(&fresh, &text);
+    let replayed = evaluate(&program, &fresh, &tape);
+    assert!(matches!(replayed, Outcome::Returned(_)));
+    assert_eq!(tape.divergence(), None);
+    assert!(fresh.operations().is_empty(), "legacy replay launches no live agent");
+}
