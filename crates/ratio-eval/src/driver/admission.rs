@@ -44,6 +44,10 @@ fn replayed_calls(t: &dyn Tape, key: &str, call: &Call) -> Option<u64> {
         // A tape recorded before `context.safe_point` was admitted has no admission for it.
         Call::Op(o) if is_safe_point(o) => t.admission_named(key).map(|_| 1),
         Call::Tool(_, n) => Some(*n),
+        Call::Op(o) if matches!(&*o.builtin, "tools.start" | "tools.start_more") => {
+            let field = if &*o.builtin == "tools.start" { "calls" } else { "deferred" };
+            Some(o.args.iter().find(|(name, _)| &**name == field).and_then(|(_, value)| value.elements()).map_or(0, |items| items.len() as u64))
+        }
         Call::Model(_) | Call::Stream(_) | Call::Chat(..) => Some(1),
         Call::Embed(texts, _) => Some(embed_calls(texts.len())),
         Call::Op(o) if is_compaction(o) => Some(1),
@@ -83,6 +87,11 @@ impl Scheduler {
         }
         let reservations = match call {
             Call::Tool(_, n) => self.admit_tools(&a, *n),
+            Call::Op(o) if matches!(&*o.builtin, "tools.start" | "tools.start_more") => {
+                let field = if &*o.builtin == "tools.start" { "calls" } else { "deferred" };
+                let count = o.args.iter().find(|(name, _)| &**name == field).and_then(|(_, value)| value.elements()).map_or(0, |items| items.len() as u64);
+                self.admit_tools(&a, count)
+            }
             // An embedding is ⌈n / 16⌉ model calls (chapter 06, `model.embed`), each admitted
             // for its share of the input and one output token. A compaction (`context.compact`,
             // `model ×1..6`) is admitted for the one model call it always makes, on the

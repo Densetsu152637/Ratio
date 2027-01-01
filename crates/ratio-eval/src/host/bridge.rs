@@ -346,7 +346,9 @@ fn tool_name(builtin: &str, args: &[(Arc<str>, Value)]) -> Option<String> {
         // A model's calls dispatched on a conversation: tool calls, of whatever they name.
         "dispatch" | "dispatch_all" => "dispatch".to_owned(),
         // Engine reads: operations, not tool calls.
-        "mcp_servers" | "offered" | "spec" | "has" | "skills" | "plugins" | "refuse" => {
+        "mcp_servers" | "offered" | "spec" | "has" | "skills" | "plugins" | "refuse"
+        | "async_available" | "start" | "start_more" | "take" | "await_next" | "cancel"
+        | "deliver" => {
             return None;
         }
         other => other.to_owned(),
