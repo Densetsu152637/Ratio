@@ -196,9 +196,11 @@ impl AsyncHost {
         let mut immediate = Vec::new();
         let mut ids = Vec::new();
         let mut ordinals = Vec::new();
-        for call in calls {
+        for (input_index, call) in calls.into_iter().enumerate() {
+            let input_index = u64::try_from(input_index).unwrap_or(u64::MAX);
             if let Some(reason) = rejected_by_tool.get(&*call.name) {
                 rejected.push(ToolAdmissionFailure {
+                    input_index,
                     call_id: Arc::clone(&call.id),
                     name: Arc::clone(&call.name),
                     reason: Arc::from(reason.as_str()),
@@ -209,6 +211,7 @@ impl AsyncHost {
             let ticket = ToolTicket {
                 run: ToolRun { id: Arc::clone(&run.id) },
                 ordinal: run_state.next_ordinal,
+                input_index,
                 call_id: Arc::clone(&call.id),
                 name: Arc::clone(&call.name),
             };
@@ -376,11 +379,21 @@ impl Host for AsyncHost {
         let mut state = lock(&self.state);
         let mut delivered = 0_u64;
         let mut duplicate = 0_u64;
-        for completion in completions {
+        let mut rejected = Vec::new();
+        for (input_index, completion) in completions.into_iter().enumerate() {
+            if completion.ticket.run != run {
+                rejected.push(ToolAdmissionFailure {
+                    input_index: u64::try_from(input_index).unwrap_or(u64::MAX),
+                    call_id: Arc::clone(&completion.ticket.call_id),
+                    name: Arc::clone(&completion.ticket.name),
+                    reason: Arc::from("completion ticket belongs to a different run"),
+                });
+                continue;
+            }
             let key = (run.id.to_string(), completion.ticket.ordinal);
             if state.delivered.insert(key) { delivered += 1; } else { duplicate += 1; }
         }
-        let receipt = ToolDeliveryReceipt { delivered, duplicate, rejected: Vec::new() };
+        let receipt = ToolDeliveryReceipt { delivered, duplicate, rejected };
         state.deliveries.push(receipt.clone());
         Box::pin(async move { Ok(receipt) })
     }
