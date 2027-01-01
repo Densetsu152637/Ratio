@@ -163,6 +163,28 @@ fn returned_value(
     value
 }
 
+fn task_with_instructions(prepared: &ratio::Prepared, instructions: Value) -> Value {
+    Value::record(vec![
+        ("brief", Value::text("Review")),
+        ("title", Value::text("Review")),
+        (
+            "access",
+            prepared.enum_value("Access", "read", None).unwrap(),
+        ),
+        (
+            "profile",
+            Value::record(vec![
+                ("name", Value::text("reviewer")),
+                ("file_instructions", instructions),
+            ])
+            .unwrap(),
+        ),
+        ("follow_up", Value::bool(false)),
+        ("keys", Value::list(Vec::new()).unwrap()),
+    ])
+    .unwrap()
+}
+
 #[test]
 fn workflow_opaque_input_types_validate_task_prompts_and_turn_images() {
     let program = program();
@@ -207,45 +229,9 @@ fn workflow_opaque_input_types_validate_task_prompts_and_turn_images() {
     );
     assert_eq!(equality.as_bool(), Some(false));
 
-    let task = Value::record(vec![
-        ("brief", Value::text("Review")),
-        ("title", Value::text("Review")),
-        (
-            "access",
-            prepared.enum_value("Access", "read", None).unwrap(),
-        ),
-        (
-            "profile",
-            Value::record(vec![
-                ("name", Value::text("reviewer")),
-                ("file_instructions", trusted.clone()),
-            ])
-            .unwrap(),
-        ),
-        ("follow_up", Value::bool(false)),
-        ("keys", Value::list(Vec::new()).unwrap()),
-    ])
-    .unwrap();
+    let task = task_with_instructions(&prepared, trusted.clone());
     assert!(prepared.validate_workflow_args(task_entry, &[task]).is_ok());
-    let untrusted = Value::record(vec![
-        ("brief", Value::text("Review")),
-        ("title", Value::text("Review")),
-        (
-            "access",
-            prepared.enum_value("Access", "read", None).unwrap(),
-        ),
-        (
-            "profile",
-            Value::record(vec![
-                ("name", Value::text("reviewer")),
-                ("file_instructions", plain),
-            ])
-            .unwrap(),
-        ),
-        ("follow_up", Value::bool(false)),
-        ("keys", Value::list(Vec::new()).unwrap()),
-    ])
-    .unwrap();
+    let untrusted = task_with_instructions(&prepared, plain);
     assert!(
         prepared
             .validate_workflow_args(task_entry, &[untrusted])
