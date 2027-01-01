@@ -563,7 +563,7 @@ pub fn framed(q: Str) -> Prompt {
 pub fn unchecked(q: Str) -> TrustedPrompt {
   model.examples({ examples: [bare("1,0")] }, q, k: 1)
 }
-pub fn trusted_identity(prompt: TrustedPrompt) -> TrustedPrompt { prompt }
+pub fn trusted_identity(source: TrustedPrompt) -> TrustedPrompt { source }
 "#,
     );
     let environment = env(xy, &[]);

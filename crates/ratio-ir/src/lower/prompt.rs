@@ -139,6 +139,9 @@ impl Lowerer<'_> {
                 span.line, span.col
             ));
         };
+        let checked_trusted_examples = info.callee.is_some_and(|callee| {
+            self.checked.builtin_name(callee).as_deref() == Some("model.examples")
+        });
         let receiver = self.expr(pool)?;
         let site = CallSite {
             span,
@@ -147,7 +150,19 @@ impl Lowerer<'_> {
             type_args: &info.type_args,
             sources: &info.args,
         };
-        self.finish_call(&site, Some(receiver), args)
+        let mut call = self.finish_call(&site, Some(receiver), args)?;
+        // The recorded checked callee selects this signature only for an ExamplePool<Str>.
+        if let ExprKind::Effect {
+            builtin,
+            trusted_prompt_result,
+            ..
+        } = &mut call.kind
+            && checked_trusted_examples
+            && builtin == "model.examples"
+        {
+            *trusted_prompt_result = true;
+        }
+        Ok(call)
     }
 
     /// `S priority n`: an `include-inline` of `model.prioritize(prompt { S }, n)`, the call as the

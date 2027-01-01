@@ -165,26 +165,21 @@ fn returned_value(
     value
 }
 
-fn task_with_instructions(prepared: &ratio::Prepared, instructions: Value) -> Value {
-    Value::record(vec![
+fn task_with_profile(prepared: &ratio::Prepared, profile: Option<Value>) -> Value {
+    let mut fields = vec![
         ("brief", Value::text("Review")),
         ("title", Value::text("Review")),
         (
             "access",
             prepared.enum_value("Access", "read", None).unwrap(),
         ),
-        (
-            "profile",
-            Value::record(vec![
-                ("name", Value::text("reviewer")),
-                ("file_instructions", instructions),
-            ])
-            .unwrap(),
-        ),
         ("follow_up", Value::bool(false)),
         ("keys", Value::list(Vec::new()).unwrap()),
-    ])
-    .unwrap()
+    ];
+    if let Some(profile) = profile {
+        fields.push(("profile", profile));
+    }
+    Value::record(fields).unwrap()
 }
 
 #[test]
@@ -231,9 +226,37 @@ fn workflow_opaque_input_types_validate_task_prompts_and_turn_images() {
     );
     assert_eq!(equality.as_bool(), Some(false));
 
-    let task = task_with_instructions(&prepared, trusted.clone());
-    assert!(prepared.validate_workflow_args(task_entry, &[task]).is_ok());
-    let untrusted = task_with_instructions(&prepared, plain);
+    let base_task = task_with_profile(&prepared, None);
+    let base_validation = prepared.validate_workflow_args(task_entry, &[base_task]);
+    assert!(
+        base_validation.is_ok(),
+        "base TaskInput: {base_validation:?}"
+    );
+    let name_only_profile = Value::record(vec![("name", Value::text("reviewer"))]).unwrap();
+    let name_validation = prepared.validate_workflow_args(
+        task_entry,
+        &[task_with_profile(&prepared, Some(name_only_profile))],
+    );
+    assert!(name_validation.is_ok(), "profile.name: {name_validation:?}");
+    let trusted_profile = Value::record(vec![
+        ("name", Value::text("reviewer")),
+        ("file_instructions", trusted),
+    ])
+    .unwrap();
+    let trusted_validation = prepared.validate_workflow_args(
+        task_entry,
+        &[task_with_profile(&prepared, Some(trusted_profile))],
+    );
+    assert!(
+        trusted_validation.is_ok(),
+        "profile.file_instructions TrustedPrompt: {trusted_validation:?}"
+    );
+    let plain_profile = Value::record(vec![
+        ("name", Value::text("reviewer")),
+        ("file_instructions", plain),
+    ])
+    .unwrap();
+    let untrusted = task_with_profile(&prepared, Some(plain_profile));
     assert!(
         prepared
             .validate_workflow_args(task_entry, &[untrusted])
@@ -497,14 +520,9 @@ fn recorded_host_effects_replay_without_repeating_effects() {
         .iter()
         .cloned()
         .collect::<BTreeSet<_>>();
-    let calls = Arc::new(AtomicUsize::new(0));
     let host = Arc::new(ScriptedHost::new("workflow-library", Scope::session()));
     host.op("context.main", Ok(Value::int(5)));
-    let recorded_calls = Arc::clone(&calls);
-    host.operation_handler(move |_, _| {
-        recorded_calls.fetch_add(1, Ordering::SeqCst);
-        Some(Ok(Value::unit()))
-    });
+    host.op("context.append_task", Ok(Value::unit()));
     host.load(&prepared);
     let recording = Arc::new(TapeHost::record(
         Arc::clone(&host) as Arc<dyn Host>,
@@ -522,19 +540,21 @@ fn recorded_host_effects_replay_without_repeating_effects() {
     }))
     .unwrap()
     .outcome;
+    let recorded_ops = host.ops_seen();
     assert!(
-        calls.load(Ordering::SeqCst) > 0,
-        "the recording observed host effects"
+        recorded_ops.iter().any(|(name, _)| name == "context.main"),
+        "the recording reached context.main; outcome: {first:?}; ops: {recorded_ops:?}"
+    );
+    assert!(
+        recorded_ops
+            .iter()
+            .any(|(name, _)| name == "context.append_task"),
+        "the recording reached context.append_task; outcome: {first:?}; ops: {recorded_ops:?}"
     );
 
-    let replay_calls = Arc::new(AtomicUsize::new(0));
     let replay_host = Arc::new(ScriptedHost::new("workflow-library", Scope::session()));
     replay_host.op("context.main", Ok(Value::int(5)));
-    let observed = Arc::clone(&replay_calls);
-    replay_host.operation_handler(move |_, _| {
-        observed.fetch_add(1, Ordering::SeqCst);
-        Some(Ok(Value::unit()))
-    });
+    replay_host.op("context.append_task", Ok(Value::unit()));
     replay_host.load(&prepared);
     let replay = Arc::new(
         TapeHost::replay(
@@ -558,10 +578,9 @@ fn recorded_host_effects_replay_without_repeating_effects() {
     .outcome;
     assert_eq!(format!("{first:?}"), format!("{second:?}"));
     assert_eq!(replay.divergence(), None);
-    assert_eq!(
-        replay_calls.load(Ordering::SeqCst),
-        0,
-        "replay consumes recorded observations"
+    assert!(
+        replay_host.ops_seen().is_empty(),
+        "replay consumes recorded observations without live host operations"
     );
     assert!(matches!(first, Outcome::Returned(_)));
 }
@@ -588,18 +607,12 @@ fn recorded_host_failures_replay_without_repeating_effects() {
         .iter()
         .cloned()
         .collect::<BTreeSet<_>>();
-    let failing_calls = Arc::new(AtomicUsize::new(0));
     let failing_host = Arc::new(ScriptedHost::new("workflow-library", Scope::session()));
     failing_host.op("context.main", Ok(Value::int(5)));
     failing_host.op(
         "context.append_task",
         Err("recorded host failure".to_owned()),
     );
-    let observed = Arc::clone(&failing_calls);
-    failing_host.operation_handler(move |_, _| {
-        observed.fetch_add(1, Ordering::SeqCst);
-        Some(Ok(Value::unit()))
-    });
     failing_host.load(&prepared);
     let failure_recording = Arc::new(TapeHost::record(
         Arc::clone(&failing_host) as Arc<dyn Host>,
@@ -618,17 +631,17 @@ fn recorded_host_failures_replay_without_repeating_effects() {
     .unwrap()
     .outcome;
     assert!(matches!(failed, Outcome::Raised(_)));
-    assert!(failing_calls.load(Ordering::SeqCst) > 0);
+    let failure_ops = failing_host.ops_seen();
+    assert!(
+        failure_ops
+            .iter()
+            .any(|(name, _)| name == "context.append_task"),
+        "the failing host was reached; outcome: {failed:?}; ops: {failure_ops:?}"
+    );
 
-    let failure_replay_calls = Arc::new(AtomicUsize::new(0));
     let failure_replay_host = Arc::new(ScriptedHost::new("workflow-library", Scope::session()));
     failure_replay_host.op("context.main", Ok(Value::int(5)));
     failure_replay_host.op("context.append_task", Ok(Value::unit()));
-    let observed = Arc::clone(&failure_replay_calls);
-    failure_replay_host.operation_handler(move |_, _| {
-        observed.fetch_add(1, Ordering::SeqCst);
-        Some(Ok(Value::unit()))
-    });
     failure_replay_host.load(&prepared);
     let failure_replay = Arc::new(
         TapeHost::replay(
@@ -653,7 +666,10 @@ fn recorded_host_failures_replay_without_repeating_effects() {
     assert!(matches!(replayed_failure, Outcome::Raised(_)));
     assert_eq!(format!("{failed:?}"), format!("{replayed_failure:?}"));
     assert_eq!(failure_replay.divergence(), None);
-    assert_eq!(failure_replay_calls.load(Ordering::SeqCst), 0);
+    assert!(
+        failure_replay_host.ops_seen().is_empty(),
+        "failure replay consumes recorded observations without live host operations"
+    );
 }
 
 #[test]

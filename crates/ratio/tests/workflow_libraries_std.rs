@@ -30,6 +30,7 @@ fn every_embedded_standard_package_has_pinned_named_exports() {
         "import std:workflow\n",
     ));
     let libraries = std_workflow_libraries(&program).unwrap();
+    let prepared = ratio::prepare(&program).expect("all embedded standard packages prepare");
     assert_eq!(libraries.len(), ratio::std_packages().len());
     assert_eq!(
         libraries
@@ -41,6 +42,42 @@ fn every_embedded_standard_package_has_pinned_named_exports() {
             .map(ratio::StdPackage::qualified_name)
             .collect::<BTreeSet<_>>()
     );
+
+    for library in &libraries {
+        for export in library.exports() {
+            let has_matching_item = program.modules.iter().any(|module| {
+                module.package == library.source()
+                    && module.path == export.path
+                    && module.items.iter().flatten().any(|item| {
+                        item.public
+                            && item.name == export.name
+                            && match export.kind {
+                                WorkflowKind::Task => item.attrs.iter().any(|attr| attr == "task"),
+                                WorkflowKind::Turn => item.attrs.iter().any(|attr| attr == "turn"),
+                                WorkflowKind::Verify => {
+                                    matches!(&item.kind, ratio::ir::ItemKind::Fn(_))
+                                }
+                            }
+                    })
+            });
+            assert!(
+                has_matching_item,
+                "missing checked {:?} export {}:{}",
+                export.kind,
+                library.source(),
+                export.name
+            );
+            assert!(
+                prepared
+                    .find_in(library.source(), &export.path, &export.name)
+                    .is_some(),
+                "prepared entry missing for {:?} export {}:{}",
+                export.kind,
+                library.source(),
+                export.name
+            );
+        }
+    }
 
     let expected = [
         ("std:default", WorkflowKind::Task, "task"),
