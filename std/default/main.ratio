@@ -57,7 +57,9 @@ fn run_streaming(conv: Conversation, max_steps: Int) -> LoopEnd {
   var last: Untrusted<Str> = ""
   var run: ToolRun? = none
   var cursor = 0
-  var live = 0
+  // Outstanding includes accepted queued tickets as well as effects currently running in the
+  // host. The Host owns the session-wide active-effect cap and promotes queued tickets.
+  var outstanding = 0
   loop {
     if steps >= max_steps {
       break { text: last, stopped: LoopStop.max_steps }
@@ -69,7 +71,7 @@ fn run_streaming(conv: Conversation, max_steps: Int) -> LoopEnd {
       if context.pending(conv).any(_.kind is steering) {
         continue
       }
-      if live == 0 {
+      if outstanding == 0 {
         // The runtime owns any tickets still pending after the final model response.
         break { text: reply.text, stopped: LoopStop.done }
       }
@@ -85,9 +87,9 @@ fn run_streaming(conv: Conversation, max_steps: Int) -> LoopEnd {
         cursor = page.cursor
         if not page.completions.is_empty() {
           tools.deliver(conv, active, page.completions)
-          live -= page.completions.len()
+          outstanding -= page.completions.len()
         } else if page.closed {
-          live = 0
+          outstanding = 0
         }
       } else {
         break { text: reply.text, stopped: LoopStop.done }
@@ -102,11 +104,11 @@ fn run_streaming(conv: Conversation, max_steps: Int) -> LoopEnd {
     }
     run = receipt.run
     let accepted = receipt.accepted.len()
-    live += accepted
+    outstanding += accepted
 
     // Rejections are admission observations, not ToolResults. Continue to the model once after
     // admission so it can start independent work while accepted tickets remain pending.
-    if live == 0 {
+    if outstanding == 0 {
       continue
     }
 
@@ -114,9 +116,9 @@ fn run_streaming(conv: Conversation, max_steps: Int) -> LoopEnd {
     cursor = first.cursor
     if not first.completions.is_empty() {
       tools.deliver(conv, receipt.run, first.completions)
-      live -= first.completions.len()
+      outstanding -= first.completions.len()
     } else if first.closed {
-      live = 0
+      outstanding = 0
     } else {
       // Keep older tickets active while the model reacts to this admission receipt. Each
       // reaction consumes a step, so repeated refusals stop at max_steps instead of waiting
