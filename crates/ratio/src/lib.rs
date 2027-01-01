@@ -74,6 +74,7 @@ pub use ratio_eval::{
     CancelToken, Evaluation, Finished, Image, Labels, Limits, Outcome, Prepared, RtError, Value,
     block_on, evaluate, prepare,
 };
+pub use ratio_eval::args::WorkflowArgumentsError;
 
 /// This library's version (the `ratio-lang` package's), as `ratio --version` prints it.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -119,7 +120,7 @@ pub use ratio_eval::{evaluate_with, fork, rng, scripted};
 pub mod workflow_library;
 pub use workflow_library::{
     ResolvedWorkflow, WorkflowCatalog, WorkflowContract, WorkflowExport, WorkflowInvocation,
-    WorkflowKind, WorkflowLibrary, WorkflowLibraryError,
+    WorkflowJsonOutcome, WorkflowKind, WorkflowLibrary, WorkflowLibraryError,
 };
 
 /// Release-pinned manifests for the embedded standard workflow libraries.

@@ -96,6 +96,10 @@ pub enum WorkflowLibraryError {
     UndeclaredError,
     /// Ratio could not start the checked entry.
     Invocation,
+    /// JSON encoding exceeded the output heap budget or maximum string size.
+    Heap,
+    /// The checked workflow output type has no JSON representation.
+    JsonUnsupported,
 }
 
 impl std::fmt::Display for WorkflowLibraryError {
@@ -112,6 +116,8 @@ impl std::fmt::Display for WorkflowLibraryError {
             Self::Capability => "workflow host lacks a required capability",
             Self::UndeclaredError => "workflow returned an undeclared error",
             Self::Invocation => "workflow invocation could not start",
+            Self::Heap => "workflow JSON result is over the heap limit",
+            Self::JsonUnsupported => "workflow result type has no JSON representation",
         };
         f.write_str(message)
     }
@@ -240,6 +246,22 @@ pub struct WorkflowInvocation<'a> {
     pub tape: Option<Arc<dyn crate::tape::Tape>>,
 }
 
+/// A checked workflow result encoded for a host JSON boundary.
+///
+/// Labels are the union of every label in the returned value or error. Callers must check
+/// them before exposing the JSON or error message outside the authorized trust boundary.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WorkflowJsonOutcome {
+    /// The checked return value as compact JSON with its aggregate labels.
+    Returned { json: String, labels: crate::Labels },
+    /// A declared raised error, retained as an error rather than converted into a result.
+    Raised {
+        kind: String,
+        message: Option<String>,
+        labels: crate::Labels,
+    },
+}
+
 /// An export selected from a fully checked catalog.
 #[derive(Clone)]
 pub struct ResolvedWorkflow<'a> {
@@ -260,6 +282,86 @@ impl<'a> ResolvedWorkflow<'a> {
     #[must_use]
     pub fn export(&self) -> &'a WorkflowExport {
         self.export
+    }
+
+    /// Decodes a JSON object against this export's checked input signature.
+    ///
+    /// The supplied labels are attached to every decoded value. Parsing and value construction
+    /// share `heap_limit`; JSON cannot construct opaque host values or trusted provenance.
+    /// Unlike model `run_harness` decoding, this host boundary admits task and turn entries plus
+    /// checked verify functions. It rejects JSON for any trusted or opaque input type.
+    ///
+    /// # Errors
+    ///
+    /// Rejects malformed JSON, duplicate or unknown keys, missing required arguments, schema
+    /// mismatches, non-workflow entries, unsupported trusted/opaque inputs and heap exhaustion.
+    pub fn decode_arguments_json(
+        &self,
+        source: &str,
+        labels: crate::Labels,
+        heap_limit: u64,
+    ) -> Result<Vec<crate::Value>, crate::interp::args::WorkflowArgumentsError> {
+        crate::interp::args::decode_workflow_arguments(
+            &self.prepared,
+            self.entry,
+            source,
+            labels,
+            heap_limit,
+        )
+    }
+
+    /// Validates and encodes a finished result for a JSON host boundary.
+    ///
+    /// The checked signature and declared error set are revalidated. The encoded output's byte
+    /// length must fit `heap_limit` and Ratio's maximum string size. Aggregate secrecy labels
+    /// remain attached to either result variant for the caller to enforce at its boundary.
+    ///
+    /// # Errors
+    ///
+    /// Rejects an invalid return type, an undeclared raised error, or an output over the heap
+    /// or string limit.
+    pub fn encode_result_json(
+        &self,
+        finished: &Finished,
+        heap_limit: u64,
+    ) -> Result<WorkflowJsonOutcome, WorkflowLibraryError> {
+        match &finished.outcome {
+            Outcome::Returned(value) => {
+                if !crate::interp::args::workflow_result_json_supported(
+                    &self.prepared,
+                    self.entry,
+                ) {
+                    return Err(WorkflowLibraryError::JsonUnsupported);
+                }
+                self.prepared
+                    .validate_workflow_result(self.entry, value)
+                    .map_err(|_| WorkflowLibraryError::Contract)?;
+                self.validate_result(Ok(self.export.contract.output))?;
+                let json = crate::interp::to_json_text(&self.prepared, value);
+                if json.len() > crate::interp::MAX_STR_BYTES || json.len() as u64 > heap_limit {
+                    return Err(WorkflowLibraryError::Heap);
+                }
+                Ok(WorkflowJsonOutcome::Returned {
+                    json,
+                    labels: value.scan(),
+                })
+            }
+            Outcome::Raised(error) => {
+                let kind = error.kind(&self.prepared);
+                self.validate_result(Err(&kind))?;
+                let message = error.message();
+                if message.as_ref().is_some_and(|text| {
+                    text.len() > crate::interp::MAX_STR_BYTES || text.len() as u64 > heap_limit
+                }) {
+                    return Err(WorkflowLibraryError::Heap);
+                }
+                Ok(WorkflowJsonOutcome::Raised {
+                    kind,
+                    message,
+                    labels: error.value().scan(),
+                })
+            }
+        }
     }
 
     /// Checks the declared input contract and host capabilities before invocation.
