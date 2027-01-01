@@ -3,11 +3,12 @@
 Import `std:workflow` to run a barrier or a pipeline, report progress, or repeat bounded
 rounds. The package runs under the caller's Ratio frame and its host's permissions.
 
-- `parallel(fs, limit: 4)` runs functions concurrently and yields `Result` values in source
+- `parallel(fs, limit?)` runs functions concurrently and yields `Result` values in source
   order after the barrier. A branch error leaves sibling work running.
-- `pipeline(items, stages, limit: 4)` runs each item through its stages in order. Other items
+- `pipeline(items, stages, limit?)` runs each item through its stages in order. Other items
   can finish their own earlier stages independently. Results are returned in item order.
-- `run(opts, body)` opens a frame with the run limits below. `max_agents` bounds direct agent
+- `run(opts, body)` opens a frame with the run limits below. An omitted width inherits the
+  enclosing frame's effective width. `max_agents` bounds direct agent
   starts in the run and its descendants. Every spawn debits all enclosing limits before
   reaching the host. A chunk delegation with an unknown number of agents is refused in a
   capped scope.
@@ -44,29 +45,53 @@ and log events add `text`. Agent events carry `phase`, `label` and `profile`, wi
 `status` on finish. The host receives each event with its Ratio effect key, including its
 branch path and occurrence.
 
+```ratio
+import std:workflow
+
+fn fanout() -> [Result<Int>] {
+  with { limits: { width: 2 } } {
+    // The omitted helper limit submits all branches to the frame scheduler.
+    workflow.parallel([|| 1, || 2, || 3])
+  }
+}
+
+fn serial_fanout() -> [Result<Int>] {
+  workflow.parallel([|| 1, || 2, || 3], limit: 1)
+}
+```
+
+The helper `limit` controls how many branches it submits concurrently; an explicit value can
+narrow that helper's work, and the frame width can narrow it further. This is Ratio's branch
+admission. A host can separately limit how many unjoined agent tasks it starts or runs. An omitted
+`agents.map` limit leaves that request-local policy to the host; it does not remove the frame's
+total-agent budget. Host scheduling does not widen Ratio's frame width, and frame width does not
+set the host's policy for unjoined tasks.
+
 ## Run limits
 
 A `run` whose caller states no value uses these:
 
 | Limit | `RunOpts` field | Default |
 | --- | --- | --- |
-| Agents running at once (width) | `limit` | 8 |
+| Agents running at once (width) | `limit` | Enclosing frame's effective width |
 | Agent starts in total | `max_agents` | 64 |
 | Tokens | `budget.tokens` | 2,000,000 |
 | Wall clock | `budget.wall` | 4 hours |
 
 An explicit value replaces the default, lower or higher. The frame still only narrows: the
 effective limit is never above what the enclosing run, frame or session allows, and a higher
-request is cut to that without an error. A nested `run` that states no value gets the defaults
-again, within the enclosing run's. `cost`, `steps`, `model_calls` and `tool_calls` have no
-default. The per-call `limit` of `parallel`, `pipeline` and the patterns below stays 4 and
-applies within the run's width.
+request is cut to that without an error. An omitted `RunOpts.limit` does not add a width overlay;
+the enclosing frame's effective width remains in force. A nested `run` that omits a width inherits
+that enclosing width. `cost`, `steps`, `model_calls` and `tool_calls` have no default. For
+`parallel`, `pipeline` and the pattern helpers, an omitted per-call `limit` uses the number of
+branches or inputs as its local bound, so the enclosing frame and host determine effective
+concurrency. An explicit per-call limit remains an additional upper bound.
 
 Ratio alone does not guarantee two things; both depend on the host:
 
-- **Unjoined spawns.** `agents.spawn` tasks that no branch is waiting for can run more than 8
-  at once. Ratio bounds only their number (`max_agents`); a limit on how many run together is
-  the host's.
+- **Unjoined spawns.** `agents.spawn` tasks that no branch is waiting for do not consume a
+  branch-width slot. Ratio bounds their total number (`max_agents`); how many the host runs at
+  once follows the host's concurrency policy.
 - **Subagent tokens.** The 2,000,000 tokens do not include what subagents spend unless the host
   charges it against the frame's budget.
 

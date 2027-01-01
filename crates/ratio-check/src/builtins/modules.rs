@@ -564,7 +564,7 @@ fn store(text: Untrusted<Str>, name: Str? = none) -> Artefact {}
 @effect(delegate) @tool(await_tasks) fn await(tasks: [Task<Report>], timeout: Duration? = none) -> [TaskReport] {}
 @effect(delegate) @tool(await_tasks) fn join(task: Task<Report>, timeout: Duration? = none) -> TaskReport {}
 @effect(delegate) @tool(spawn_agent) @secrecy_sink fn delegate(brief: Untrusted<Str>, package: Str? = none, opts: SpawnOpts = {}) -> TaskReport {}
-@effect(delegate) @tool(spawn_agent) @secrecy_sink fn map(briefs: [Untrusted<Str>], package: Str? = none, limit: Int = 4, opts: SpawnOpts = {}) -> [TaskReport] {}
+@effect(delegate) @tool(spawn_agent) @secrecy_sink fn map(briefs: [Untrusted<Str>], package: Str? = none, limit: Int? = none, opts: SpawnOpts = {}) -> [TaskReport] {}
 @effect(delegate) @tool(delegate_chunks) @secrecy_sink fn delegate_chunks(artefact: Artefact, chunk_tokens: Int, brief: Untrusted<Str>, reduce: Untrusted<Str>? = none) -> [Task<Report>] {}
 @effect(delegate) @tool(resume_agent) @secrecy_sink fn resume(task: Task<Report>, text: Untrusted<Str>) -> Task<Report> {}
 @effect(delegate) @tool(resume_agent) fn cancel(task: Task<Report>) -> () {}
