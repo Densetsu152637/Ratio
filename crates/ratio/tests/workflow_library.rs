@@ -146,16 +146,18 @@ fn returned_value(
     args: Vec<Value>,
     expected: &str,
 ) -> Value {
-    let outcome = ratio::block_on(ratio::evaluate_with(
-        Arc::clone(prepared),
-        entry,
-        args,
-        Limits::default(),
-        CancelToken::new(),
-        &host.session(),
-        Arc::clone(host) as Arc<dyn Host>,
-    ))
-    .unwrap()
+    let outcome = ratio::block_on(
+        ratio::evaluate_with(
+            Arc::clone(prepared),
+            entry,
+            args,
+            Limits::default(),
+            CancelToken::new(),
+            &host.session(),
+            Arc::clone(host) as Arc<dyn Host>,
+        )
+        .unwrap(),
+    )
     .outcome;
     let Outcome::Returned(value) = outcome else {
         panic!("{expected}, got {outcome:?}");
