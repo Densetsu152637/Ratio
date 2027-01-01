@@ -1,3 +1,4 @@
+// expect: check-ok
 @turn
 pub harness on_turn(turn: Turn) -> Reply
   with { context: main }

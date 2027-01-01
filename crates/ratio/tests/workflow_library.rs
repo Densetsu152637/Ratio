@@ -255,13 +255,15 @@ fn pinned_export_replays_recorded_host_effect_once_and_keeps_output() {
             "shared",
         )
         .unwrap();
-    let prepared = Arc::new(ratio::prepare(&program).unwrap());
+    let prepared = ratio::prepare(&program).unwrap();
     let entry = prepared
         .find_in("user:first", "main.ratio", "shared")
         .unwrap();
-    assert!(prepared
-        .validate_workflow_result(entry, &Value::int(7))
-        .is_err());
+    assert!(
+        prepared
+            .validate_workflow_result(entry, &Value::int(7))
+            .is_err()
+    );
     let capabilities = resolved
         .export()
         .contract

@@ -1,3 +1,4 @@
+// expect: check-ok
 @task
 pub harness shared(task: TaskInput) -> Report
   with { context: main }

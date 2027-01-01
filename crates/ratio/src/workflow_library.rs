@@ -367,7 +367,7 @@ impl<'a> WorkflowCatalog<'a> {
         libraries: &'a [WorkflowLibrary],
     ) -> Result<Self, WorkflowLibraryError> {
         let prepared =
-            Arc::new(crate::prepare(program).map_err(|_| WorkflowLibraryError::Missing)?);
+            crate::prepare(program).map_err(|_| WorkflowLibraryError::Missing)?;
         let mut entries = Vec::with_capacity(libraries.len());
         for (index, library) in libraries.iter().enumerate() {
             if libraries[..index]
@@ -429,7 +429,6 @@ impl<'a> WorkflowCatalog<'a> {
                                 .collect::<Vec<_>>()
                         }
                     })
-                    .flatten()
                     .collect::<Vec<_>>();
                 if matches.is_empty() {
                     return Err(WorkflowLibraryError::Missing);
