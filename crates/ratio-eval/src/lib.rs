@@ -106,7 +106,7 @@ pub use pool::{
 };
 pub use prepare::{
     DeclareError, Entry, LoadedPackage, LoadedProgram, MAX_DECLARED_BYTES, MAX_DECLARED_PACKAGES,
-    PrepareError, Prepared, SlotSelectionError, prepare,
+    PrepareError, Prepared, SlotSelectionError, WorkflowValueError, prepare,
 };
 pub use value::{Fault, Image, MAX_DEPTH, MAX_ELEMS, MAX_STR_BYTES, Str, Value};
 

@@ -31,5 +31,5 @@ pub(crate) use nodes::{
     FuncKind, NodeId, PArm, PCallee, PCatch, PKind, PNode, PPart, PPat, PPrompt, PStep, PStmt,
     PatId,
 };
-pub use program::{Entry, LoadedPackage, LoadedProgram, Prepared};
+pub use program::{Entry, LoadedPackage, LoadedProgram, Prepared, WorkflowValueError};
 pub use slots::SlotSelectionError;

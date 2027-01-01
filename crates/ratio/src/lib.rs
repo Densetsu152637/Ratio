@@ -113,6 +113,13 @@ pub use ratio_eval::tape::{
 };
 pub use ratio_eval::{evaluate_with, fork, rng, scripted};
 
+/// Deterministic, version-pinned workflow library exports.
+pub mod workflow_library;
+pub use workflow_library::{
+    ResolvedWorkflow, WorkflowCatalog, WorkflowContract, WorkflowExport, WorkflowKind,
+    WorkflowLibrary, WorkflowLibraryError,
+};
+
 /// Stage 11b: `control`'s run time (`par_fold`, single-flight `cached`, `memo` and `once`),
 /// `rand`, `time` and package `state`, and the session's sealed store a host keeps for
 /// `session`-scoped entries and state ([`control::SessionStore`],
