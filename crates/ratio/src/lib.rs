@@ -96,9 +96,9 @@ pub use ratio_eval::context_policy;
 /// for commitment refinement, version 10 the report of a compactor's model calls
 /// (`EffectCtx::compactor`), version 11 an entry's section policy ([`context_policy`]), and
 /// version 12 the loop watch ([`host::LoopDetector`]), version 13 task scopes and culling
-/// ([`host::Host::offers_scoped_context`]) and stored screenshot answers, and version 15 the
-/// opt-in asynchronous tool-run contract ([`host::Host::offers_async_tools`]) with session-wide
-/// active-effect capacity.
+/// ([`host::Host::offers_scoped_context`]) and stored screenshot answers, version 14 the opt-in
+/// asynchronous tool-run contract ([`host::Host::offers_async_tools`]), and version 15 its
+/// session-wide active-effect capacity.
 pub use ratio_eval::host;
 pub use ratio_eval::host::{HOST_API_VERSION, Host};
 /// Stage 11a: the host contract suite, for a host in another crate (feature `host-tests`).
