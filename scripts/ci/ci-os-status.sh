@@ -105,10 +105,19 @@ if [ "$promotion_candidate" = true ]; then
   [ -n "$promotion_base" ] && [ -n "$promotion_tree" ] || no_proof "promotion merge commit has no parent or tree"
   [ "$promotion_tree" = "$(tree "$head")" ] || no_proof "promotion merge tree differs from PR #$number head"
   proof="promotion proof pr=$number head=$head base=$promotion_base tree=$promotion_tree"
-  runs="$(gh api "repos/$repo/actions/workflows/${workflow##*/}/runs?head_sha=$promotion_base&event=workflow_dispatch&branch=main&per_page=100" |
-    jq --arg base "$promotion_base" --arg workflow "$workflow" '
-      [.workflow_runs[] | select(.head_sha == $base and .head_branch == "main"
-        and .event == "workflow_dispatch" and ((.path // "") | split("@")[0]) == $workflow)]')"
+  if ! run_pages="$(gh api --paginate --slurp \
+    "repos/$repo/actions/workflows/${workflow##*/}/runs?head_sha=$promotion_base&event=workflow_dispatch&branch=main&per_page=100")"; then
+    no_proof "could not read every trusted promotion dispatch page"
+  fi
+  jq -e '
+    . as $pages | ($pages | length > 0)
+    and all($pages[]; (.total_count | type) == "number" and (.workflow_runs | type) == "array")
+    and ([$pages[].total_count] | unique | length == 1)
+    and ([$pages[].workflow_runs | length] | add == $pages[0].total_count)' <<< "$run_pages" >/dev/null ||
+    no_proof "trusted promotion dispatch pagination was incomplete or malformed"
+  runs="$(jq --arg base "$promotion_base" --arg workflow "$workflow" '
+    [.[].workflow_runs[] | select(.head_sha == $base and .head_branch == "main"
+      and .event == "workflow_dispatch" and ((.path // "") | split("@")[0]) == $workflow)]' <<< "$run_pages")"
   [ "$(jq length <<< "$runs")" = 1 ] || no_proof "promotion #$number has no unique trusted main workflow_dispatch run for base $promotion_base"
   run="$(jq '.[0]' <<< "$runs")"
   [ "$(jq -r .status <<< "$run")" = completed ] || no_proof "promotion proof run is not complete"
