@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "baseTag": "v0.12.0",
+  "baseCommit": "67fc5c1f585c47187fa00f60c68e534dc28becfa",
+  "nodes": [
+    {
+      "id": "RLIB-CONTRACT",
+      "commit": "96dc582ad81f8385785575f54adb10f2ddd2be74"
+    },
+    {
+      "id": "RLIB-STD",
+      "commit": "a1fcb0f7e7215dcb2fa10fb6d710df53eeb7a944"
+    }
+  ]
+}
