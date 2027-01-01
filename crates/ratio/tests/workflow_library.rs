@@ -249,15 +249,13 @@ fn workflow_opaque_input_types_validate_task_prompts_and_turn_images() {
         ("keys", Value::list(Vec::new()).unwrap()),
     ])
     .unwrap();
-    assert!(prepared.validate_workflow_args(task_entry, &[untrusted]).is_err());
+    assert!(
+        prepared
+            .validate_workflow_args(task_entry, &[untrusted])
+            .is_err()
+    );
 
-    let image = Value::host_image(
-        "image/png",
-        1,
-        1,
-        b"\x89PNG\r\n\x1a\n".to_vec(),
-    )
-    .unwrap();
+    let image = Value::host_image("image/png", 1, 1, b"\x89PNG\r\n\x1a\n".to_vec()).unwrap();
     let attachment = Value::record(vec![
         ("name", Value::text("screen.png")),
         ("kind", Value::text("image")),

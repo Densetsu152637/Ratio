@@ -191,19 +191,19 @@ impl Prepared {
         }
         let found = match kind {
             ir::Type::Image | ir::Type::TrustedPrompt => true,
-            ir::Type::Option(inner) | ir::Type::List(inner) | ir::Type::Untrusted(inner)
-            | ir::Type::Secret(inner) | ir::Type::Task(inner) | ir::Type::Computed(inner) => {
-                self.workflow_type_has_opaque(*inner, params, seen)
-            }
+            ir::Type::Option(inner)
+            | ir::Type::List(inner)
+            | ir::Type::Untrusted(inner)
+            | ir::Type::Secret(inner)
+            | ir::Type::Task(inner)
+            | ir::Type::Computed(inner) => self.workflow_type_has_opaque(*inner, params, seen),
             ir::Type::Map(key, value) => {
                 self.workflow_type_has_opaque(*key, params, seen)
                     || self.workflow_type_has_opaque(*value, params, seen)
             }
-            ir::Type::Tuple(items) => {
-                items
-                    .iter()
-                    .any(|item| self.workflow_type_has_opaque(*item, params, seen))
-            }
+            ir::Type::Tuple(items) => items
+                .iter()
+                .any(|item| self.workflow_type_has_opaque(*item, params, seen)),
             ir::Type::Fn(items, result) | ir::Type::Harness(items, result) => {
                 items
                     .iter()
@@ -293,12 +293,15 @@ impl Prepared {
                     return Err(WorkflowValueError);
                 };
                 if record.layout.names.iter().any(|name| {
-                    !fields.iter().any(|field| field.name.as_str() == name.as_ref())
+                    !fields
+                        .iter()
+                        .any(|field| field.name.as_str() == name.as_ref())
                 }) {
                     return Err(WorkflowValueError);
                 }
-                fields.iter().try_for_each(|field| {
-                    match value.field(&field.name) {
+                fields
+                    .iter()
+                    .try_for_each(|field| match value.field(&field.name) {
                         Some(item) => self.validate_nested_workflow_value(
                             heap,
                             &item,
@@ -308,8 +311,7 @@ impl Prepared {
                         ),
                         None if field.optional => Ok(()),
                         None => Err(WorkflowValueError),
-                    }
-                })
+                    })
             }
             ir::Type::Map(key, item) => value
                 .entries()
@@ -331,7 +333,9 @@ impl Prepared {
                     return Err(WorkflowValueError);
                 }
                 let def = self.enums.get(*enum_ as usize).ok_or(WorkflowValueError)?;
-                let payload_ty = self.enum_payload_type(*enum_, index).ok_or(WorkflowValueError)?;
+                let payload_ty = self
+                    .enum_payload_type(*enum_, index)
+                    .ok_or(WorkflowValueError)?;
                 match (payload_ty, payload) {
                     (Some(payload_ty), Some(payload)) => {
                         let bindings = def
