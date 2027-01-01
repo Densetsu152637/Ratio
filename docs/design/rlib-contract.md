@@ -65,8 +65,10 @@ Call `ResolvedWorkflow::invoke` with a `WorkflowInvocation` request containing `
 checks the pinned input contract and capabilities before evaluation;
 Ratio checks runtime argument values against the compiled signature before the body runs. Opaque
 images are checked directly inside nested values; `TrustedPrompt` additionally requires
-checker-derived trust provenance. Text and prompt values without that provenance fail closed,
-including values assembled by runtime helpers that do not preserve a trust proof. The wrapper
+checker-derived trust provenance. `model.examples` preserves that provenance only for its
+checked `TrustedPrompt` result and after validating every example's text and `Verified` proof.
+Text and prompt values without that provenance fail closed, including values assembled by runtime
+helpers that do not preserve a trust proof. The wrapper
 validates the returned value against the compiled return type and rejects raised errors
 outside the declared subset of checked `ErrorKind` variants. Tape recording or replay is supplied
 through the same invocation. An input digest or capability mismatch returns before evaluation,

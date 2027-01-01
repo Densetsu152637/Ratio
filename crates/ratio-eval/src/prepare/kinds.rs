@@ -150,12 +150,14 @@ impl Preparer<'_> {
         args: &[ir::Expr],
         order: &[ir::ArgFrom],
         type_args: &[u32],
+        trusted_prompt_result: bool,
     ) -> PKind {
         PKind::Effect {
             name: Arc::from(name),
             args: self.exprs(args),
             order: order.to_vec().into_boxed_slice(),
             type_args: type_args.to_vec().into_boxed_slice(),
+            trusted_prompt_result,
         }
     }
 

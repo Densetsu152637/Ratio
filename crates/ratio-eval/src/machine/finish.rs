@@ -167,8 +167,17 @@ impl Machine {
                 name,
                 order,
                 type_args,
+                trusted_prompt_result,
                 ..
-            } => self.finish_effect(p, node, vals, name, order, type_args),
+            } => self.finish_effect(
+                p,
+                node,
+                vals,
+                name,
+                order,
+                type_args,
+                *trusted_prompt_result,
+            ),
             _ => self.finished(Err(raise(
                 p,
                 Kind::Invalid,
@@ -466,6 +475,7 @@ impl Machine {
         name: &Arc<str>,
         order: &[ArgFrom],
         type_args: &[u32],
+        trusted_prompt_result: bool,
     ) {
         let n = p.node(node);
         let loc = n.loc;
@@ -531,6 +541,7 @@ impl Machine {
             name,
             &args,
             type_args,
+            trusted_prompt_result,
             node,
             n.site,
             secrets,

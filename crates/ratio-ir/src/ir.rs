@@ -534,6 +534,8 @@ pub enum ExprKind {
         args: Vec<Expr>,
         order: Vec<ArgFrom>,
         type_args: Vec<u32>,
+        /// The checker resolved `model.examples` to its `TrustedPrompt` result type.
+        trusted_prompt_result: bool,
     },
     /// A record field read.
     Field {

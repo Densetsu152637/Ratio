@@ -263,6 +263,28 @@ fn start(
     .expect("starts")
 }
 
+fn run_named(p: &Arc<Prepared>, name: &str, args: Vec<Value>, env: &Env) -> Finished {
+    env.scripted.load(p);
+    let entry = p.find("main.ratio", name).expect("a named function");
+    let session = env.session();
+    let tape = Arc::new(TapeHost::record(
+        Arc::clone(&env.hosted) as Arc<dyn Host>,
+        RecordOptions::new([7; 32]).expect("a key"),
+    ));
+    let eval = ratio_eval::evaluate_with(
+        Arc::clone(p),
+        entry,
+        args,
+        Limits::default(),
+        CancelToken::new(),
+        &session,
+        Arc::clone(&tape) as Arc<dyn Host>,
+    )
+    .expect("starts")
+    .with_tape(Arc::clone(&tape) as Arc<dyn Tape>);
+    ratio_eval::block_on(eval)
+}
+
 /// A recording of `main(args)`.
 struct Recorded {
     finished: Finished,
@@ -526,6 +548,44 @@ fn main() -> Int { list.len(model.example_pool([failing()]).examples) }
         shown(&p, &r.finished)
     );
     assert_eq!(r.env.embeds(), 0);
+}
+
+#[test]
+fn model_examples_trust_requires_checked_result_and_verified_pool() {
+    let p = program(
+        r#"
+pub fn selected(q: Str) -> TrustedPrompt {
+  model.examples(model.example_pool([ex("1,0", "answer", [])]), q, k: 1)
+}
+pub fn framed(q: Str) -> Prompt {
+  model.examples_framed(model.example_pool([ex("1,0", "answer", [])]), q, k: 1)
+}
+pub fn unchecked(q: Str) -> TrustedPrompt {
+  model.examples({ examples: [bare("1,0")] }, q, k: 1)
+}
+pub fn trusted_identity(prompt: TrustedPrompt) -> TrustedPrompt { prompt }
+"#,
+    );
+    let environment = env(xy, &[]);
+    let selected = run_named(&p, "selected", vec![text("1,0")], &environment);
+    let ratio_eval::Outcome::Returned(selected) = selected.outcome else {
+        panic!("a verified unframed pool should return its checked prompt");
+    };
+    let selected_entry = p.find("main.ratio", "selected").unwrap();
+    assert!(
+        p.validate_workflow_result(selected_entry, &selected)
+            .is_ok()
+    );
+
+    let framed = run_named(&p, "framed", vec![text("1,0")], &environment);
+    let ratio_eval::Outcome::Returned(framed) = framed.outcome else {
+        panic!("a verified framed pool should return a plain prompt");
+    };
+    let trusted_entry = p.find("main.ratio", "trusted_identity").unwrap();
+    assert!(p.validate_workflow_result(trusted_entry, &framed).is_err());
+
+    let unchecked = run_named(&p, "unchecked", vec![text("1,0")], &environment);
+    assert_eq!(kind(&p, &unchecked), "Invalid");
 }
 
 /// A pool written by hand (a plain record) is verified again when it is selected from.

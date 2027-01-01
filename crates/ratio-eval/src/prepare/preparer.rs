@@ -140,7 +140,8 @@ impl Preparer<'_> {
                 args,
                 order,
                 type_args,
-            } => self.effect(builtin, args, order, type_args),
+                trusted_prompt_result,
+            } => self.effect(builtin, args, order, type_args, *trusted_prompt_result),
             E::Field { object, name } => PKind::Field(self.expr(object), Arc::from(name.as_str())),
             E::OptChain { object, slot, then } => {
                 self.pair_with(object, then, |o, t| PKind::OptChain(o, *slot, t))

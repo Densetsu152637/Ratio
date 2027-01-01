@@ -225,11 +225,16 @@ impl Lowerer<'_> {
             };
             type_args.push(self.type_index(t)?);
         }
+        let trusted_prompt_result = name == "model.examples"
+            && self
+                .type_at(span)
+                .is_some_and(|ty| matches!(self.checked.types.get(ty), Ty::TrustedPrompt));
         Ok(ExprKind::Effect {
             builtin: name,
             args,
             order,
             type_args,
+            trusted_prompt_result,
         })
     }
 

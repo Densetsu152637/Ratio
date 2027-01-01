@@ -115,7 +115,8 @@ impl Writer<'_> {
                 args,
                 order,
                 type_args,
-            } => self.effect(builtin, args, order, type_args),
+                trusted_prompt_result,
+            } => self.effect(builtin, args, order, type_args, *trusted_prompt_result),
             ExprKind::Field { object, name } => self.field(object, name),
             ExprKind::OptChain { object, slot, then } => self.opt_chain(object, *slot, then),
             ExprKind::Index { object, index } => self.pair("index", object, index),
@@ -372,12 +373,22 @@ impl Writer<'_> {
         self.out.push(')');
     }
 
-    fn effect(&mut self, builtin: &str, args: &mut [Expr], order: &[ArgFrom], type_args: &[u32]) {
+    fn effect(
+        &mut self,
+        builtin: &str,
+        args: &mut [Expr],
+        order: &[ArgFrom],
+        type_args: &[u32],
+        trusted_prompt_result: bool,
+    ) {
         self.used.insert(builtin.to_owned());
         if let Some(report) = &mut self.behavior {
             report.effects.insert(builtin.to_owned());
         }
         let _ = write!(self.out, "(effect {}", quote(builtin));
+        if trusted_prompt_result {
+            self.out.push_str(" trusted-prompt-result");
+        }
         self.args(args, order, type_args);
         self.out.push(')');
     }

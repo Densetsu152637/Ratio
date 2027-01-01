@@ -292,6 +292,7 @@ impl ReportTask {
             &Arc::from("model.extract"),
             &[Some(report.with_labels(self.labels)), None, Some(opts)],
             &[self.ty],
+            false,
             self.c.node,
             self.c.site,
             self.c.secrets,
