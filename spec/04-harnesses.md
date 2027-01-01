@@ -172,6 +172,15 @@ a `Transcript` value (an immutable snapshot of messages) that a callee takes as 
 puts in a `context` prompt section. A transcript's message texts are `Untrusted`, except user
 messages from the session's own user, which keep their `UserText` status.
 
+A spawn call that accepts `SpawnOpts` may select the child task's context with the optional
+`context` field. Omission keeps the legacy eligible prefix, bounded by the caller's effective
+scope. `SpawnContext.Fresh` starts empty. `SpawnContext.Excerpt { transcript }` passes that typed
+snapshot as the child's initial context. It never aliases or replaces the child's own `main`
+conversation, and there is no full-parent fork option. The host validates the excerpt against the
+current parent conversation, including order, role selection, tool-call/result pairs, labels and
+scope, before starting a child. A foreign, secret or otherwise out-of-scope excerpt is refused
+before provider effects.
+
 **Section policies.** An entry on the main conversation may say which blocks the message of its
 `context.append_turn` or `context.append_task` is assembled from, in which order, and how many
 tokens the recalled memories may take:

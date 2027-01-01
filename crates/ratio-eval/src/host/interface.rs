@@ -475,7 +475,14 @@ pub trait Host: Send + Sync + 'static {
     // ---- the engine: agents, memory, session, context, eval, time ----
 
     /// An engine operation (see [`Operation`]). Private refinement operations use
-    /// [`Host::operate_refinement`].
+    /// [`Host::operate_refinement`]. For `agents.spawn_as`, preserve the complete typed `opts`
+    /// value, including `opts.context`: an omitted context keeps the host's legacy eligible
+    /// prefix, `SpawnContext::Fresh` is empty, and `SpawnContext::Excerpt { transcript }` is the
+    /// exact selected `Transcript` value. Bind an excerpt to the current frame's own parent
+    /// conversation; validate exact ordered authorized membership, labels and tool-call pairs
+    /// before provider effects. Caller-supplied owner claims are not authority. Refuse malformed,
+    /// cross-frame, secret or out-of-scope context before starting the child. Never fall back to
+    /// the eligible prefix when an explicit excerpt fails validation.
     fn operate(
         self: Arc<Self>,
         frame: FrameCtx,

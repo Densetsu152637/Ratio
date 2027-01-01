@@ -88,7 +88,7 @@ use crate::value::Value;
 /// A host asserts the version it was written for at compile time:
 ///
 /// ```
-/// const _: () = assert!(ratio_eval::host::HOST_API_VERSION == 14);
+/// const _: () = assert!(ratio_eval::host::HOST_API_VERSION == 15);
 /// ```
 ///
 /// Version 2 (stage 11b) adds [`Host::wall_clock`] and [`WallClock`], and to what an evaluation
@@ -188,8 +188,15 @@ use crate::value::Value;
 /// answers [`Host::offers_scoped_context`], and lets a tape store the image
 /// `tools.browser_screenshot` answers with ([`Value::host_image`]). Version 14 adds the
 /// default-false [`Host::offers_async_tools`] capability and typed asynchronous tool-run
-/// operations. Earlier tape entries retain their format and meaning.
-pub const HOST_API_VERSION: u32 = 14;
+/// operations. Version 15 adds typed spawn context in `agents.spawn_as`'s `SpawnOpts.context`:
+/// `SpawnContext::Fresh` explicitly starts with no selected parent messages, while
+/// `SpawnContext::Excerpt { transcript }` carries the exact typed, labelled `Transcript` value
+/// selected by the caller. An omitted field retains the host's legacy eligible-prefix behavior.
+/// The host binds an excerpt to the current frame's own parent conversation and validates the
+/// exact ordered authorized subset, labels, and coherent tool pairs before provider effects; it
+/// never trusts caller-supplied ownership claims. The tape binds the complete typed request and
+/// label shape in a digest only; transcript text is not stored in the tape or diagnostics.
+pub const HOST_API_VERSION: u32 = 15;
 
 /// The longest a `drain`-class tool may declare it runs once started (chapter 10, host
 /// contract): the drain fence waits for no call longer than this.

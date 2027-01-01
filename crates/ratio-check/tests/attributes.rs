@@ -734,3 +734,26 @@ fn the_tables_attributes_are_chapter_06s_and_the_reviewed_lists() {
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
+
+#[test]
+fn spawn_options_remain_typed_at_every_spawn_entrypoint() {
+    let rules = chapter_rules();
+    for name in [
+        "agents.spawn_as",
+        "agents.delegate_as",
+        "agents.delegate_report",
+        "agents.delegate",
+        "agents.map",
+    ] {
+        let rule = rules
+            .iter()
+            .find(|rule| rule.name == name)
+            .unwrap_or_else(|| panic!("{name}: no checker signature"));
+        let opts = rule
+            .params
+            .iter()
+            .position(|param| param == "opts")
+            .unwrap_or_else(|| panic!("{name}: no opts parameter"));
+        assert_eq!(rule.param_types[opts], "SpawnOpts", "{name}.opts");
+    }
+}

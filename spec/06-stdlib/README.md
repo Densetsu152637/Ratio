@@ -202,6 +202,7 @@ type HarnessConfig = { model?: ModelRef, effort?: Effort, thinking?: Thinking, s
 enum ContextPart { manifest, memories, commitments, pins, turn }   // a section policy (chapter 04)
 type ContextPolicy = { parts: [ContextPart], order?: [ContextPart], memories?: Int,
                        commitments?: [KeyTarget] }
+enum SpawnContext { Fresh, Excerpt { transcript: Transcript } }  // context selection in SpawnOpts
 
 // Tools
 // ToolName: a tool's name, checked against the universe; ToolSet: a set of names and patterns

@@ -322,7 +322,7 @@ type TaskReport = {
 type SpawnOpts = {
   agent?: Str, model?: ModelRef, tier?: Tier, location?: Location, tags?: [Str],
   effort?: Effort, access?: Access, knowledge?: Str, title?: Str, single_call?: Bool,
-  budget?: Budget,
+  budget?: Budget, context?: SpawnContext,
 }
 type AgentSummary = {
   id: Str, title: Untrusted<Str>, model: Str, status: AgentStatus, turns: Int, usage: Spent,
@@ -522,3 +522,6 @@ type ContextPolicy = {
 enum LoopPolicy { force_answer, resample, nudge }
 type LoopSignal = { n: Int, repeats: Int }
 type Watched<T> = { value: Untrusted<T>, signal?: LoopSignal }
+// Explicit child context selection for SpawnOpts. Keep this enum last so prior prelude enum
+// discriminants stay stable.
+enum SpawnContext { Fresh, Excerpt { transcript: Transcript } }

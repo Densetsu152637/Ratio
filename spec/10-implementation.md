@@ -354,6 +354,26 @@ The interpreter decodes every submission using the report type's refinements and
 labelled reports. Both operations are input-bearing, so complete tape replay provides the
 same submissions and validation decisions without invoking the host operations.
 
+### Typed spawn context (host API version 15)
+
+`SpawnOpts` adds an optional typed `context` selection to the existing spawn request. Omission
+preserves the legacy eligible prefix within the caller's effective scope. `Fresh` selects an
+empty context. `Excerpt { transcript }` passes the existing immutable `Transcript` value from
+`context.excerpt`; it is not converted to a brief string, and the child still owns its `main`
+conversation. There is no full-parent fork option.
+
+This is carried inside the existing `agents.spawn_as` options value, not a new host operation.
+Before provider effects, the host must validate the discriminant and shape, preserve labels, and
+verify that the selected messages are an authorized ordered subset of the current parent
+conversation, with allowed roles, coherent tool-call/result pairs, and no cross-frame or secret
+content. Ownership comes from the parent request; a caller cannot supply owner identifiers to
+widen access. Invalid selections fail closed.
+
+The existing effect record binds the canonical request digest, including the typed context
+selection. Tape version 10 remains sufficient: tapes store that request digest, not the transcript
+text, and replay verifies the same selection without storing or rendering its contents in tape
+diagnostics.
+
 ## What it touches in Imperium
 
 Everything in this section is Imperium-side work: it lives in the Imperium repository and is done

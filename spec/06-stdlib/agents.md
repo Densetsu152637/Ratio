@@ -37,9 +37,9 @@ The host checks an excerpt against the current parent conversation before starti
 selected messages must preserve their original order, allowed roles, complete tool-call/result
 pairs and labels, and stay within the caller's effective scope. A foreign, secret, invalid or
 out-of-scope excerpt is refused before provider effects. The same read-only typed excerpt may be
-passed to multiple children; none receives a writable alias to the parent's conversation. These
-semantics apply to operations that accept `SpawnOpts`; operations with direct spawn fields have no
-context override.
+passed to multiple children; none of them receives a writable alias to the parent's conversation.
+These semantics apply to operations that accept `SpawnOpts`; operations with direct spawn fields
+have no context override.
 
 | Built-in | Signature | Semantics | Fails with | Needs |
 | --- | --- | --- | --- | --- |
