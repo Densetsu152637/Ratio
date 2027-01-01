@@ -7,7 +7,8 @@ use ratio::tape::{RecordOptions, ReplayOptions, Tape, TapeHost};
 use ratio::{
     CancelToken, Host, Limits, Loader, MemoryRegistry, Outcome, PackageId, PackageName,
     QualifiedName, RelPath, ScriptedHost, Source, Value, WorkflowCatalog, WorkflowContract,
-    WorkflowExport, WorkflowKind, WorkflowLibrary, WorkflowLibraryError, block_on,
+    WorkflowExport, WorkflowInvocation, WorkflowKind, WorkflowLibrary, WorkflowLibraryError,
+    block_on,
 };
 
 const TASK: &str = concat!(
@@ -289,16 +290,16 @@ fn pinned_export_replays_recorded_host_effect_once_and_keeps_output() {
             observed.fetch_add(1, Ordering::SeqCst);
             Some(Ok(Value::unit()))
         });
-        let refusal = block_on(resolved.invoke(
-            task_args(&prepared),
+        let refusal = block_on(resolved.invoke(WorkflowInvocation {
+            args: task_args(&prepared),
             input_digest,
-            &provided_capabilities,
-            Limits::default(),
-            CancelToken::new(),
-            &guard_host.session(),
-            Arc::clone(&guard_host) as Arc<dyn Host>,
-            None,
-        ));
+            capabilities: &provided_capabilities,
+            limits: Limits::default(),
+            cancel: CancelToken::new(),
+            session: &guard_host.session(),
+            host: Arc::clone(&guard_host) as Arc<dyn Host>,
+            tape: None,
+        }));
         assert_eq!(refusal.err(), Some(expected));
         assert_eq!(effect_calls.load(Ordering::SeqCst), 0);
     }
@@ -321,16 +322,16 @@ fn pinned_export_replays_recorded_host_effect_once_and_keeps_output() {
         ("keys", Value::list(Vec::new()).unwrap()),
     ])
     .unwrap();
-    let rejected = block_on(resolved.invoke(
-        malformed_args,
-        resolved.export().contract.input,
-        &capabilities,
-        Limits::default(),
-        CancelToken::new(),
-        &bad_host.session(),
-        Arc::clone(&bad_host) as Arc<dyn Host>,
-        None,
-    ));
+    let rejected = block_on(resolved.invoke(WorkflowInvocation {
+        args: malformed_args,
+        input_digest: resolved.export().contract.input,
+        capabilities: &capabilities,
+        limits: Limits::default(),
+        cancel: CancelToken::new(),
+        session: &bad_host.session(),
+        host: Arc::clone(&bad_host) as Arc<dyn Host>,
+        tape: None,
+    }));
     assert_eq!(rejected.err(), Some(WorkflowLibraryError::Contract));
     assert_eq!(bad_effects.load(Ordering::SeqCst), 0);
 
@@ -347,16 +348,16 @@ fn pinned_export_replays_recorded_host_effect_once_and_keeps_output() {
         Arc::clone(&host) as Arc<dyn Host>,
         RecordOptions::new([19; 32]).unwrap(),
     ));
-    let first = block_on(resolved.invoke(
-        task_args(&prepared),
-        resolved.export().contract.input,
-        &capabilities,
-        Limits::default(),
-        CancelToken::new(),
-        &host.session(),
-        Arc::clone(&recording) as Arc<dyn Host>,
-        Some(Arc::clone(&recording) as Arc<dyn Tape>),
-    ))
+    let first = block_on(resolved.invoke(WorkflowInvocation {
+        args: task_args(&prepared),
+        input_digest: resolved.export().contract.input,
+        capabilities: &capabilities,
+        limits: Limits::default(),
+        cancel: CancelToken::new(),
+        session: &host.session(),
+        host: Arc::clone(&recording) as Arc<dyn Host>,
+        tape: Some(Arc::clone(&recording) as Arc<dyn Tape>),
+    }))
     .unwrap()
     .outcome;
     assert!(
@@ -381,16 +382,16 @@ fn pinned_export_replays_recorded_host_effect_once_and_keeps_output() {
         )
         .unwrap(),
     );
-    let second = block_on(resolved.invoke(
-        task_args(&prepared),
-        resolved.export().contract.input,
-        &capabilities,
-        Limits::default(),
-        CancelToken::new(),
-        &replay_host.session(),
-        Arc::clone(&replay) as Arc<dyn Host>,
-        Some(Arc::clone(&replay) as Arc<dyn Tape>),
-    ))
+    let second = block_on(resolved.invoke(WorkflowInvocation {
+        args: task_args(&prepared),
+        input_digest: resolved.export().contract.input,
+        capabilities: &capabilities,
+        limits: Limits::default(),
+        cancel: CancelToken::new(),
+        session: &replay_host.session(),
+        host: Arc::clone(&replay) as Arc<dyn Host>,
+        tape: Some(Arc::clone(&replay) as Arc<dyn Tape>),
+    }))
     .unwrap()
     .outcome;
     assert_eq!(format!("{first:?}"), format!("{second:?}"));
@@ -419,16 +420,16 @@ fn pinned_export_replays_recorded_host_effect_once_and_keeps_output() {
         Arc::clone(&failing_host) as Arc<dyn Host>,
         RecordOptions::new([20; 32]).unwrap(),
     ));
-    let failed = block_on(resolved.invoke(
-        task_args(&prepared),
-        resolved.export().contract.input,
-        &capabilities,
-        Limits::default(),
-        CancelToken::new(),
-        &failing_host.session(),
-        Arc::clone(&failure_recording) as Arc<dyn Host>,
-        Some(Arc::clone(&failure_recording) as Arc<dyn Tape>),
-    ))
+    let failed = block_on(resolved.invoke(WorkflowInvocation {
+        args: task_args(&prepared),
+        input_digest: resolved.export().contract.input,
+        capabilities: &capabilities,
+        limits: Limits::default(),
+        cancel: CancelToken::new(),
+        session: &failing_host.session(),
+        host: Arc::clone(&failure_recording) as Arc<dyn Host>,
+        tape: Some(Arc::clone(&failure_recording) as Arc<dyn Tape>),
+    }))
     .unwrap()
     .outcome;
     assert!(matches!(failed, Outcome::Raised(_)));
@@ -452,16 +453,16 @@ fn pinned_export_replays_recorded_host_effect_once_and_keeps_output() {
         )
         .unwrap(),
     );
-    let replayed_failure = block_on(resolved.invoke(
-        task_args(&prepared),
-        resolved.export().contract.input,
-        &capabilities,
-        Limits::default(),
-        CancelToken::new(),
-        &failure_replay_host.session(),
-        Arc::clone(&failure_replay) as Arc<dyn Host>,
-        Some(Arc::clone(&failure_replay) as Arc<dyn Tape>),
-    ))
+    let replayed_failure = block_on(resolved.invoke(WorkflowInvocation {
+        args: task_args(&prepared),
+        input_digest: resolved.export().contract.input,
+        capabilities: &capabilities,
+        limits: Limits::default(),
+        cancel: CancelToken::new(),
+        session: &failure_replay_host.session(),
+        host: Arc::clone(&failure_replay) as Arc<dyn Host>,
+        tape: Some(Arc::clone(&failure_replay) as Arc<dyn Tape>),
+    }))
     .unwrap()
     .outcome;
     assert!(matches!(replayed_failure, Outcome::Raised(_)));

@@ -58,8 +58,9 @@ empty or malformed manifests, duplicate selectors, missing packages, closure mis
 exports that do not resolve uniquely to a public entry of the requested kind. Then resolve with
 all five selector fields: source, version, manifest digest, kind and name.
 
-Call `ResolvedWorkflow::invoke` with the actual arguments, their schema digest, and the host's
-available capabilities. It checks the pinned input contract and capabilities before evaluation;
+Call `ResolvedWorkflow::invoke` with a `WorkflowInvocation` request containing `args`,
+`input_digest`, `capabilities`, `limits`, `cancel`, `session`, `host`, and optional `tape`. It
+checks the pinned input contract and capabilities before evaluation;
 Ratio checks runtime argument values against the compiled signature before the body runs. The
 wrapper validates the returned value against the compiled return schema and rejects raised errors
 outside the declared subset of checked `ErrorKind` variants. Tape recording or replay is supplied

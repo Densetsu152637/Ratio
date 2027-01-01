@@ -220,6 +220,26 @@ impl WorkflowLibrary {
     }
 }
 
+/// The inputs and execution resources for one checked workflow invocation.
+pub struct WorkflowInvocation<'a> {
+    /// Runtime values passed to the selected entry.
+    pub args: Vec<crate::Value>,
+    /// Schema digest declared for the input values.
+    pub input_digest: [u8; 32],
+    /// Host capabilities available during evaluation.
+    pub capabilities: &'a BTreeSet<String>,
+    /// Evaluation limits for this invocation.
+    pub limits: Limits,
+    /// Cancellation token for this invocation.
+    pub cancel: CancelToken,
+    /// Session in which the selected entry runs.
+    pub session: &'a Session,
+    /// Host used to resolve effects during evaluation.
+    pub host: Arc<dyn Host>,
+    /// Optional tape used to record or replay effects.
+    pub tape: Option<Arc<dyn crate::tape::Tape>>,
+}
+
 /// An export selected from a fully checked catalog.
 #[derive(Clone)]
 pub struct ResolvedWorkflow<'a> {
@@ -279,30 +299,23 @@ impl<'a> ResolvedWorkflow<'a> {
     /// an unsupported raised error, or an entry that cannot start.
     pub async fn invoke(
         &self,
-        args: Vec<crate::Value>,
-        input_digest: [u8; 32],
-        capabilities: &BTreeSet<String>,
-        limits: Limits,
-        cancel: CancelToken,
-        session: &Session,
-        host: Arc<dyn Host>,
-        tape: Option<Arc<dyn crate::tape::Tape>>,
+        request: WorkflowInvocation<'_>,
     ) -> Result<Finished, WorkflowLibraryError> {
-        self.preflight(input_digest, capabilities)?;
+        self.preflight(request.input_digest, request.capabilities)?;
         self.prepared
-            .validate_workflow_args(self.entry, &args)
+            .validate_workflow_args(self.entry, &request.args)
             .map_err(|_| WorkflowLibraryError::Contract)?;
         let mut evaluation = crate::evaluate_with(
             Arc::clone(&self.prepared),
             self.entry,
-            args,
-            limits,
-            cancel,
-            session,
-            host,
+            request.args,
+            request.limits,
+            request.cancel,
+            request.session,
+            request.host,
         )
         .map_err(|_| WorkflowLibraryError::Invocation)?;
-        if let Some(tape) = tape {
+        if let Some(tape) = request.tape {
             evaluation = evaluation.with_tape(tape);
         }
         let finished = evaluation.await;
@@ -402,23 +415,19 @@ impl<'a> WorkflowCatalog<'a> {
                                     if item.name != export.name || !item.public {
                                         return None;
                                     }
-                                    match export.kind {
-                                        WorkflowKind::Task
-                                            if item.attrs.iter().any(|attr| attr == "task") =>
-                                        {
-                                            ()
+                                    let matches_kind = match export.kind {
+                                        WorkflowKind::Task => {
+                                            item.attrs.iter().any(|attr| attr == "task")
                                         }
-                                        WorkflowKind::Turn
-                                            if item.attrs.iter().any(|attr| attr == "turn") =>
-                                        {
-                                            ()
+                                        WorkflowKind::Turn => {
+                                            item.attrs.iter().any(|attr| attr == "turn")
                                         }
-                                        WorkflowKind::Verify
-                                            if matches!(&item.kind, ir::ItemKind::Fn(_)) =>
-                                        {
-                                            ()
+                                        WorkflowKind::Verify => {
+                                            matches!(&item.kind, ir::ItemKind::Fn(_))
                                         }
-                                        _ => return None,
+                                    };
+                                    if !matches_kind {
+                                        return None;
                                     }
                                     Some(ir::ItemId {
                                         module: u32::try_from(module_index).unwrap_or(u32::MAX),
@@ -519,11 +528,11 @@ fn manifest_digest(
     package: [u8; 32],
     exports: &[WorkflowExport],
 ) -> [u8; 32] {
-    let mut bytes = Vec::new();
     fn field(bytes: &mut Vec<u8>, value: &[u8]) {
         bytes.extend_from_slice(&(value.len() as u64).to_be_bytes());
         bytes.extend_from_slice(value);
     }
+    let mut bytes = Vec::new();
     field(&mut bytes, b"ratio-workflow-library-v1");
     field(&mut bytes, source.as_bytes());
     field(&mut bytes, version.as_bytes());

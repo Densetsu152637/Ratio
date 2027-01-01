@@ -116,8 +116,8 @@ pub use ratio_eval::{evaluate_with, fork, rng, scripted};
 /// Deterministic, version-pinned workflow library exports.
 pub mod workflow_library;
 pub use workflow_library::{
-    ResolvedWorkflow, WorkflowCatalog, WorkflowContract, WorkflowExport, WorkflowKind,
-    WorkflowLibrary, WorkflowLibraryError,
+    ResolvedWorkflow, WorkflowCatalog, WorkflowContract, WorkflowExport, WorkflowInvocation,
+    WorkflowKind, WorkflowLibrary, WorkflowLibraryError,
 };
 
 /// Stage 11b: `control`'s run time (`par_fold`, single-flight `cached`, `memo` and `once`),
