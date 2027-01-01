@@ -79,6 +79,26 @@ same pinned code and input against recorded model, tool and host observations; i
 same ordered decisions, outputs and failures without repeating those effects. Fresh observations
 may differ.
 
+## JSON host conversion
+
+`ResolvedWorkflow::decode_arguments_json` converts a JSON object against the selected export's
+compiled parameter signature, using the supplied labels and heap limit. It works for task and turn
+entries and verify functions. It preserves declaration order and trailing defaults, and rejects
+malformed or repeated keys, unknown fields, missing
+required inputs, schema mismatches and heap exhaustion. JSON cannot construct opaque host values
+or trusted text parameters; those must arrive as authorized typed host values or the conversion
+fails with a typed argument error. The caller supplies labels for the JSON source, and every
+decoded value retains them.
+
+`ResolvedWorkflow::encode_result_json` rechecks the finished output against the compiled return
+signature or the declared error set. A returned value becomes compact JSON with its aggregate
+labels; a raised error remains a raised outcome with its declared kind, message and aggregate
+labels. Callers must enforce those labels before crossing their own output boundary. Both result
+JSON and error messages are rejected when they exceed the caller's heap limit or Ratio's maximum
+string size. Output types without a JSON form fail explicitly instead of producing a display
+placeholder. These methods use the already-resolved private prepared signature and do not accept
+caller-supplied type or digest authority.
+
 See [`conformance/workflow-library`](../../conformance/workflow-library/README.md) for the three
 entry kinds and selector cases.
 
