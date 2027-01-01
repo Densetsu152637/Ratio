@@ -11,7 +11,8 @@ use crate::host::{
     ApprovalRequest, ChatRequest, ConvId, ConvSelector, CountMethod, Countable, DeniedBy, Digest,
     EffectCtx, EffectKey, FrameOutcome, Host, HostError, HostFuture, Labelled, ModelCard, ModelRef,
     ModelRequest, ModelResponse, ModelStream, Operation, RatioEvent, TokenCount, ToolClass,
-    ToolInvocation, ToolOutcome, WallClock, bridge,
+    ToolCall, ToolCompletion, ToolDeliveryReceipt, ToolInvocation, ToolOutcome, ToolRun,
+    ToolStartReceipt, ToolTake, WallClock, bridge,
 };
 use crate::labels::Labels;
 use crate::value::Value;
@@ -238,6 +239,40 @@ impl Host for Guard {
         self.inner.offers_context_policy()
     }
 
+    fn offers_async_tools(&self) -> bool {
+        self.inner.offers_async_tools()
+    }
+
+    fn start_tools(self: Arc<Self>, frame: FrameCtx, cx: EffectCtx, conv: ConvId, calls: Vec<ToolCall>) -> HostFuture<Result<ToolStartReceipt, HostError>> {
+        if !self.inner.offers_async_tools() { return refused(HostError::unsupported("this host does not offer asynchronous tools")); }
+        Arc::clone(&self.inner).start_tools(frame, cx, conv, calls)
+    }
+
+    fn start_more_tools(self: Arc<Self>, frame: FrameCtx, cx: EffectCtx, run: ToolRun, calls: Vec<ToolCall>) -> HostFuture<Result<ToolStartReceipt, HostError>> {
+        if !self.inner.offers_async_tools() { return refused(HostError::unsupported("this host does not offer asynchronous tools")); }
+        Arc::clone(&self.inner).start_more_tools(frame, cx, run, calls)
+    }
+
+    fn take_tools(self: Arc<Self>, frame: FrameCtx, cx: EffectCtx, run: ToolRun, after: u64, limit: usize) -> HostFuture<Result<ToolTake, HostError>> {
+        if !self.inner.offers_async_tools() { return refused(HostError::unsupported("this host does not offer asynchronous tools")); }
+        Arc::clone(&self.inner).take_tools(frame, cx, run, after, limit)
+    }
+
+    fn await_tools_next(self: Arc<Self>, frame: FrameCtx, cx: EffectCtx, run: ToolRun, after: u64) -> HostFuture<Result<ToolTake, HostError>> {
+        if !self.inner.offers_async_tools() { return refused(HostError::unsupported("this host does not offer asynchronous tools")); }
+        Arc::clone(&self.inner).await_tools_next(frame, cx, run, after)
+    }
+
+    fn cancel_tools(self: Arc<Self>, frame: FrameCtx, cx: EffectCtx, run: ToolRun) -> HostFuture<Result<ToolTake, HostError>> {
+        if !self.inner.offers_async_tools() { return refused(HostError::unsupported("this host does not offer asynchronous tools")); }
+        Arc::clone(&self.inner).cancel_tools(frame, cx, run)
+    }
+
+    fn deliver_tools(self: Arc<Self>, frame: FrameCtx, cx: EffectCtx, conv: ConvId, run: ToolRun, completions: Vec<ToolCompletion>) -> HostFuture<Result<ToolDeliveryReceipt, HostError>> {
+        if !self.inner.offers_async_tools() { return refused(HostError::unsupported("this host does not offer asynchronous tools")); }
+        Arc::clone(&self.inner).deliver_tools(frame, cx, conv, run, completions)
+    }
+
     fn tool_class(&self, frame: &FrameCtx, tool: &str) -> ToolClass {
         let c = self.inner.tool_class(frame, tool);
         // A class that breaks the contract is treated as the unlisted one.
@@ -373,6 +408,9 @@ impl Host for Guard {
         cx: EffectCtx,
         mut op: Operation,
     ) -> HostFuture<Result<Value, HostError>> {
+        if &*op.builtin == "tools.async_available" {
+            return Box::pin(std::future::ready(Ok(Value::bool(self.inner.offers_async_tools()))));
+        }
         if matches!(&*op.builtin, BEGIN | COMMIT) {
             return refused(HostError::Invalid {
                 message: "refinement requires the dedicated host operation".to_owned(),

@@ -71,7 +71,11 @@ pub use models::{
     TokenCount, TokenLogprob, Usage,
 };
 pub(crate) use tools::read_results as tools_read_results;
-pub use tools::{CallOutcome, MAX_TOOL_CALLS, ToolCall, ToolResult, answered_in, tool_calls_in};
+pub use tools::{
+    CallOutcome, MAX_ASYNC_TOOL_CALLS, MAX_TOOL_CALLS, ToolAdmissionFailure, ToolCall, ToolCompletion,
+    ToolDeliveryReceipt, ToolResult, ToolRun, ToolStartReceipt, ToolTake, ToolTicket,
+    answered_in, tool_calls_in,
+};
 pub use watch::{LoopAction, LoopDetector, LoopSignal, LoopWatch, Resample};
 
 use crate::frame::FrameCtx;
@@ -84,7 +88,7 @@ use crate::value::Value;
 /// A host asserts the version it was written for at compile time:
 ///
 /// ```
-/// const _: () = assert!(ratio_eval::host::HOST_API_VERSION == 13);
+/// const _: () = assert!(ratio_eval::host::HOST_API_VERSION == 14);
 /// ```
 ///
 /// Version 2 (stage 11b) adds [`Host::wall_clock`] and [`WallClock`], and to what an evaluation
@@ -182,8 +186,10 @@ use crate::value::Value;
 /// Version 13 adds the task scopes and culling of `context.scope_open`, `context.scope_close`,
 /// `context.recall`, `context.cull_candidates` and `context.cull`, asked only of a host that
 /// answers [`Host::offers_scoped_context`], and lets a tape store the image
-/// `tools.browser_screenshot` answers with ([`Value::host_image`]). Every earlier tape replays.
-pub const HOST_API_VERSION: u32 = 13;
+/// `tools.browser_screenshot` answers with ([`Value::host_image`]). Version 14 adds the
+/// default-false [`Host::offers_async_tools`] capability and typed asynchronous tool-run
+/// operations. Earlier tape entries retain their format and meaning.
+pub const HOST_API_VERSION: u32 = 14;
 
 /// The longest a `drain`-class tool may declare it runs once started (chapter 10, host
 /// contract): the drain fence waits for no call longer than this.
