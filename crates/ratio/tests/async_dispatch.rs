@@ -32,6 +32,10 @@ fn deliver_twice(run: ToolRun, completions: [ToolCompletion]) -> Int {
   let second = tools.deliver(context.main(), run, completions)
   first.delivered + second.duplicate
 }
+fn spawn_and_wait() -> Untrusted<Report> {
+  let task = agents.spawn_as<Report>("work while tools are saturated")
+  agents.join_as(task)
+}
 "#;
 
 fn prepared() -> Arc<Prepared> {
@@ -250,18 +254,163 @@ fn tool_call_value(id: &str) -> Value {
 }
 
 #[test]
-fn owner_limit_is_128_across_runs_and_independent_owners() {
+fn queue_is_unbounded_and_active_effect_cap_is_shared_across_owners() {
     let program = prepared();
-    let owner_128 = AsyncHost::new();
-    let calls = (0..127)
+    let session = AsyncHost::new();
+    let owner_a = session;
+    let owner_b = owner_a.new_owner();
+    let calls = (0..300)
         .map(|index| {
-            let id = format!("owner-128-{index}");
-            owner_128.hold(&id);
+            let id = format!("owner-a-{index}");
+            owner_a.hold(&id);
             tool_call_value(&id)
         })
         .collect::<Vec<_>>();
-    let host = owner_128.host_for(&program);
+    let host_a = owner_a.host_for(&program);
     let first = ratio::evaluate_with(
+        Arc::clone(&program),
+        program.find_root("main.ratio", "start_many").unwrap(),
+        vec![Value::list(calls).unwrap()],
+        Limits::default(),
+        CancelToken::new(),
+        &host_a.scripted().session(),
+        Arc::clone(&host_a) as Arc<dyn Host>,
+    )
+    .unwrap();
+    let Outcome::Returned(receipt) = ratio::block_on(first).outcome else {
+        panic!("all 300 calls are accepted into the active pool or queue");
+    };
+    assert_eq!(
+        receipt.field("accepted").unwrap().elements().unwrap().len(),
+        300,
+        "queue length has no 128-call admission cap",
+    );
+    assert_eq!(owner_a.active_count(), 256, "only active effects use slots");
+    assert_eq!(owner_a.queued_count(), 44, "excess accepted calls remain queued");
+
+    owner_b.hold("owner-b-queued");
+    let host_b = owner_b.host_for(&program);
+    let second = ratio::evaluate_with(
+        Arc::clone(&program),
+        program.find_root("main.ratio", "start_many").unwrap(),
+        vec![Value::list(vec![tool_call_value("owner-b-queued")]).unwrap()],
+        Limits::default(),
+        CancelToken::new(),
+        &host_b.scripted().session(),
+        Arc::clone(&host_b) as Arc<dyn Host>,
+    )
+    .unwrap();
+    let Outcome::Returned(owner_b_receipt) = ratio::block_on(second).outcome else {
+        panic!("second owner queues work instead of exceeding the shared active cap");
+    };
+    assert_eq!(
+        owner_b_receipt.field("accepted").unwrap().elements().unwrap().len(),
+        1
+    );
+    assert_eq!(owner_a.active_count(), 256, "owner B cannot exceed shared cap");
+    assert_eq!(owner_a.queued_count(), 45);
+
+    // Agent lifecycle operations must use the host even when every async tool slot is occupied.
+    host_a.scripted().op("agents.spawn_as", Ok(Value::text("child")));
+    host_a.scripted().op(
+        "agents.join_as",
+        Ok(Value::json_from_str(r#"{"title":"done"}"#, ratio::Labels::NONE).unwrap()),
+    );
+    let agent_lifecycle = ratio::evaluate_with(
+        Arc::clone(&program),
+        program.find_root("main.ratio", "spawn_and_wait").unwrap(),
+        vec![],
+        Limits::default(),
+        CancelToken::new(),
+        &host_a.scripted().session(),
+        Arc::clone(&host_a) as Arc<dyn Host>,
+    )
+    .unwrap();
+    assert!(matches!(
+        ratio::block_on(agent_lifecycle).outcome,
+        Outcome::Returned(_)
+    ));
+    let operations = host_a.scripted().operations();
+    assert!(operations.iter().any(|op| &*op.builtin == "agents.spawn_as"));
+    assert!(operations.iter().any(|op| &*op.builtin == "agents.join_as"));
+
+    // A completion releases exactly one slot and promotes exactly one queued call.
+    let first_ticket = owner_a.starts()[0].accepted[0].clone();
+    assert!(owner_a.release(&first_ticket));
+    assert!(!owner_a.release(&first_ticket), "terminal completion refunds once");
+    assert_eq!(owner_a.active_count(), 256);
+    assert_eq!(owner_a.queued_count(), 44);
+    assert_eq!(
+        owner_a.ready(&first_ticket.run).len(),
+        1,
+        "the completed call remains terminal while the next queued call becomes active",
+    );
+
+    let run_a = receipt.field("run").unwrap();
+    let taken = ratio::evaluate_with(
+        Arc::clone(&program),
+        program.find_root("main.ratio", "take_after").unwrap(),
+        vec![run_a.clone(), Value::int(0)],
+        Limits::default(),
+        CancelToken::new(),
+        &host_a.scripted().session(),
+        Arc::clone(&host_a) as Arc<dyn Host>,
+    )
+    .unwrap();
+    let Outcome::Returned(page) = ratio::block_on(taken).outcome else {
+        panic!("owner A can take its completed call");
+    };
+    let foreign_delivery = ratio::evaluate_with(
+        Arc::clone(&program),
+        program.find_root("main.ratio", "deliver_twice").unwrap(),
+        vec![
+            run_a.clone(),
+            page.field("completions").unwrap().clone(),
+        ],
+        Limits::default(),
+        CancelToken::new(),
+        &host_b.scripted().session(),
+        Arc::clone(&host_b) as Arc<dyn Host>,
+    )
+    .unwrap();
+    assert!(matches!(
+        ratio::block_on(foreign_delivery).outcome,
+        Outcome::Raised(_)
+    ));
+    assert!(owner_a.deliveries().is_empty(), "foreign owner cannot deliver");
+
+    let foreign_cancel = ratio::evaluate_with(
+        Arc::clone(&program),
+        program.find_root("main.ratio", "cancel_run").unwrap(),
+        vec![run_a],
+        Limits::default(),
+        CancelToken::new(),
+        &host_b.scripted().session(),
+        Arc::clone(&host_b) as Arc<dyn Host>,
+    )
+    .unwrap();
+    assert!(matches!(
+        ratio::block_on(foreign_cancel).outcome,
+        Outcome::Raised(_)
+    ));
+    assert!(owner_a.cancellations().is_empty(), "foreign owner cannot cancel");
+    assert_eq!(owner_a.active_count(), 256, "foreign cancel cannot refund slots");
+    assert_eq!(owner_a.queued_count(), 44);
+}
+
+#[test]
+fn a_129_call_batch_is_not_limited_by_the_old_per_owner_budget() {
+    let program = prepared();
+    let fixture = AsyncHost::new();
+    let calls = (0..129)
+        .map(|index| {
+            let id = format!("unlimited-{index}");
+            fixture.hold(&id);
+            tool_call_value(&id)
+        })
+        .collect::<Vec<_>>();
+    let host = fixture.host_for(&program);
+    let started = ratio::evaluate_with(
         Arc::clone(&program),
         program.find_root("main.ratio", "start_many").unwrap(),
         vec![Value::list(calls).unwrap()],
@@ -271,136 +420,20 @@ fn owner_limit_is_128_across_runs_and_independent_owners() {
         Arc::clone(&host) as Arc<dyn Host>,
     )
     .unwrap();
-    let Outcome::Returned(receipt) = ratio::block_on(first).outcome else {
-        panic!("first batch returns admission receipt");
+    let Outcome::Returned(receipt) = ratio::block_on(started).outcome else {
+        panic!("129 calls are admitted");
     };
     assert_eq!(
-        receipt.field("accepted").unwrap().elements().unwrap().len(),
-        127
-    );
-    assert_eq!(owner_128.starts().len(), 1);
-    assert_eq!(
-        owner_128.starts()[0]
-            .accepted
-            .iter()
-            .map(|ticket| ticket.input_index)
-            .collect::<Vec<_>>(),
-        (0..127).collect::<Vec<_>>(),
-        "accepted indices preserve the owning agent's original batch positions",
-    );
-    let run = receipt.field("run").unwrap();
-    owner_128.hold("overflow-a");
-    owner_128.hold("overflow-b");
-    let second = ratio::evaluate_with(
-        Arc::clone(&program),
-        program.find_root("main.ratio", "start_many").unwrap(),
-        vec![
-            Value::list(vec![
-                tool_call_value("overflow-a"),
-                tool_call_value("overflow-b"),
-            ])
-            .unwrap(),
-        ],
-        Limits::default(),
-        CancelToken::new(),
-        &host.scripted().session(),
-        Arc::clone(&host) as Arc<dyn Host>,
-    )
-    .unwrap();
-    assert!(
-        matches!(ratio::block_on(second).outcome, Outcome::Raised(_)),
-        "the owner's second run is refused as one atomic two-call admission"
-    );
-    let starts = owner_128.starts();
-    assert_eq!(
-        starts.len(),
-        1,
-        "both calls in the over-cap run are rejected before any effect"
-    );
-    assert_eq!(
-        starts[0].accepted.len(),
-        127,
-        "the original run retains every admitted ticket"
-    );
-    assert_eq!(
-        starts[0]
-            .accepted
-            .iter()
-            .map(|ticket| ticket.input_index)
-            .collect::<Vec<_>>(),
-        (0..127).collect::<Vec<_>>(),
-        "accepted ticket indices refer to their original batch positions",
-    );
-    let run_id = ratio::host::ToolRun::from_value(&run).unwrap().id;
-    assert!(
-        owner_128
-            .ready(&ratio::host::ToolRun {
-                id: Arc::clone(&run_id)
-            })
-            .is_empty()
-    );
-
-    owner_128.hold("last-slot");
-    let fill = ratio::evaluate_with(
-        Arc::clone(&program),
-        program.find_root("main.ratio", "start_more").unwrap(),
-        vec![
-            run,
-            Value::list(vec![tool_call_value("last-slot")]).unwrap(),
-        ],
-        Limits::default(),
-        CancelToken::new(),
-        &host.scripted().session(),
-        Arc::clone(&host) as Arc<dyn Host>,
-    )
-    .unwrap();
-    let Outcome::Returned(filled) = ratio::block_on(fill).outcome else {
-        panic!("128th active call is admitted after the rejected batch");
-    };
-    assert_eq!(
-        filled.field("accepted").unwrap().elements().unwrap().len(),
-        1
-    );
-    let starts = owner_128.starts();
-    assert_eq!(starts.len(), 2);
-    assert_eq!(starts[1].ordinals, [128]);
-    assert_eq!(
-        starts[1].accepted[0].input_index, 0,
-        "start_more indices restart within its own input batch"
-    );
-
-    let owner_b = AsyncHost::new();
-    let owner_b_calls = (0..128)
-        .map(|index| {
-            let id = format!("owner-b-{index}");
-            owner_b.hold(&id);
-            tool_call_value(&id)
-        })
-        .collect::<Vec<_>>();
-    let host_b = owner_b.host_for(&program);
-    let owner_b_start = ratio::evaluate_with(
-        Arc::clone(&program),
-        program.find_root("main.ratio", "start_many").unwrap(),
-        vec![Value::list(owner_b_calls).unwrap()],
-        Limits::default(),
-        CancelToken::new(),
-        &host_b.scripted().session(),
-        Arc::clone(&host_b) as Arc<dyn Host>,
-    )
-    .unwrap();
-    let Outcome::Returned(owner_b_receipt) = ratio::block_on(owner_b_start).outcome else {
-        panic!("a separate owner gets an independent 128-call budget");
-    };
-    assert_eq!(
-        owner_b_receipt
+        receipt
             .field("accepted")
             .unwrap()
             .elements()
             .unwrap()
             .len(),
-        128,
+        129,
     );
-    assert_eq!(owner_b.starts().len(), 1);
+    assert_eq!(fixture.active_count(), 129);
+    assert_eq!(fixture.queued_count(), 0);
 }
 
 #[test]
