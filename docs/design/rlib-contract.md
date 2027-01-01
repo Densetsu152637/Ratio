@@ -74,3 +74,13 @@ may differ.
 
 See [`conformance/workflow-library`](../../conformance/workflow-library/README.md) for the three
 entry kinds and selector cases.
+
+## Embedded standard libraries
+
+`std_workflow_libraries(program)` builds the release-pinned manifests for all embedded `std`
+packages. The checked package version and closure digest identify each source-qualified library;
+the named exports are `default.task` and `default.turn`, `consul_escalation.task` and `.turn`,
+`deliberation.assess`, `plan_execute_verify.turn`, `self_consistency.solve` and `.turn`,
+`tdd_fix.fix`, and `workflow.agent_options`. Build the catalog with
+`WorkflowCatalog::checked` before using a selector. Constructing the manifests or catalog only
+checks metadata and resolves entries; it does not run a workflow.

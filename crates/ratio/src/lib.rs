@@ -120,6 +120,10 @@ pub use workflow_library::{
     WorkflowKind, WorkflowLibrary, WorkflowLibraryError,
 };
 
+/// Release-pinned manifests for the embedded standard workflow libraries.
+pub mod standard_workflow_libraries;
+pub use standard_workflow_libraries::std_workflow_libraries;
+
 /// Stage 11b: `control`'s run time (`par_fold`, single-flight `cached`, `memo` and `once`),
 /// `rand`, `time` and package `state`, and the session's sealed store a host keeps for
 /// `session`-scoped entries and state ([`control::SessionStore`],
