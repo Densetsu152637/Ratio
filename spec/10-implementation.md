@@ -67,6 +67,45 @@ boxed `Send + 'static` future: the trait is object-safe (a host is held as `Arc<
 future borrows nothing (the interpreter keeps many in flight; a host may spawn them on its
 runtime), and the library needs no async runtime and no `async_trait`.
 
+`HOST_API_VERSION` 14 adds opt-in asynchronous tool runs. `Host::offers_async_tools()` defaults
+to `false`; a supporting host implements the typed `start_tools`, `start_more_tools`,
+`take_tools`, `await_tools_next`, `cancel_tools` and `deliver_tools` methods used by
+`tools.start`, `tools.start_more`, `tools.take`, `tools.await_next`, `tools.cancel` and
+`tools.deliver`. These methods carry the frame and effect context and return typed host futures.
+`tools.async_available()` is a side-effect-free preflight. On an unsupported
+host it returns `false`, and the async operations fail with `Unsupported` before any tool effect.
+`tools.dispatch` and `tools.dispatch_all` keep their existing behavior.
+
+A run assigns each accepted call a stable `ToolTicket` with a run-wide ordinal and the model's
+call id and tool name. Admission receipts distinguish accepted tickets from rejected admissions;
+a rejection is an admission failure, not a terminal `ToolResult`, while acceptance never
+fabricates a pending `ToolResult`. A completion carries the ticket and the actual terminal
+`ToolResult`. The aggregate
+active-call limit is 128 across starts. An over-limit batch is rejected atomically before its
+calls have effects. `start_more` adds fresh calls from a later model response to the same run and
+ordinal sequence.
+
+`take` is cursor-based and idempotent. `await_next` is waker-driven and waits for an available
+page instead of polling. Delivery pairs actual terminal results with conversation calls;
+repeating an identical delivery is acknowledged as a duplicate, while a mismatched or changed
+delivery is rejected. Cancellation requests abort for abort-class calls and drain for
+drain-class calls. Abort calls count as terminal only after host acknowledgement; drain calls
+remain outstanding until they finish within their bound. The `ToolTake` returned by cancellation
+may have `closed: false`; the caller takes or awaits again for later terminal completions. These
+identities and cursors let a resumed consumer continue without repeating a tool effect or
+appending a result twice. `TapeHost` records these operations through the existing `Operation`/
+`Value` entries. Replay uses the recorded operations and outcomes and does not call the live host
+methods or launch live tools. No tape event or schema fields are added, so `TAPE_VERSION` remains
+10.
+
+The intended continuation is observable in the B-before-A case: start A and B, take and deliver
+B when it finishes first, then let the model continue while A remains active. A later response
+may start C on that run. A final model response leaves A's ticket pending and retained; it neither
+cancels nor reissues it. A single long-running call must not prevent independent work. These
+requirements also apply at the 128-call boundary, after restart, and during explicit cancellation.
+The App-owned provider-closed continuation projection may observe pending host tickets for
+display, but it never adds a provisional `ToolResult` to Ratio's canonical conversation or tape.
+
 ```rust
 pub type HostFuture<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;
 
