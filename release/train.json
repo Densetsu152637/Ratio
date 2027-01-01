@@ -4,8 +4,12 @@
   "baseCommit": "67fc5c1f585c47187fa00f60c68e534dc28becfa",
   "nodes": [
     {
+      "id": "CI-RATIO-PROMOTE",
+      "commit": "cc53d00ac04b00178de147eab72646832e5ac913"
+    },
+    {
       "id": "RLIB-CONTRACT",
-      "commit": "96dc582ad81f8385785575f54adb10f2ddd2be74"
+      "commit": "bc5a84c98de68d83ec39c8478b8c09830de8bfbc"
     },
     {
       "id": "RLIB-STD",
