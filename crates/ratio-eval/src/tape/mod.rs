@@ -2810,147 +2810,204 @@ fn offered(
     Arc::clone(host).operate(frame, cx, op)
 }
 
+fn async_tape_arg(op: &Operation, name: &str) -> Result<Value, HostError> {
+    op.args
+        .iter()
+        .find(|(key, _)| &**key == name)
+        .map(|(_, value)| value.clone())
+        .ok_or_else(|| HostError::Invalid {
+            message: format!("`{}` has no `{name}`", op.builtin),
+        })
+}
+
+fn async_tape_run(op: &Operation) -> Result<ToolRun, HostError> {
+    ToolRun::from_value(&async_tape_arg(op, "run")?)
+}
+
+fn async_tape_conv(op: &Operation) -> Result<ConvId, HostError> {
+    let n = async_tape_arg(op, "conv")?
+        .as_int()
+        .ok_or_else(|| HostError::Invalid {
+            message: "`conv` is not an integer".to_owned(),
+        })?;
+    u64::try_from(n)
+        .map(ConvId)
+        .map_err(|_| HostError::Invalid {
+            message: "`conv` is negative".to_owned(),
+        })
+}
+
+fn async_tape_after(op: &Operation) -> Result<u64, HostError> {
+    async_tape_arg(op, "after")?
+        .as_int()
+        .and_then(|n| u64::try_from(n).ok())
+        .ok_or_else(|| HostError::Invalid {
+            message: "`after` is negative or not an integer".to_owned(),
+        })
+}
+
+fn async_tape_request(op: &Operation) -> Result<ToolStartRequest, HostError> {
+    ToolStartRequest::from_value(&async_tape_arg(op, "request")?)
+}
+
+fn async_tape_rejected(error: HostError) -> HostFuture<Result<Value, HostError>> {
+    Box::pin(async move { Err(error) })
+}
+
+fn async_tape_available(host: Arc<dyn Host>) -> HostFuture<Result<Value, HostError>> {
+    Box::pin(async move { Ok(Value::bool(host.offers_async_tools())) })
+}
+
+fn async_tape_start(
+    host: Arc<dyn Host>,
+    frame: FrameCtx,
+    cx: EffectCtx,
+    op: &Operation,
+) -> HostFuture<Result<Value, HostError>> {
+    let (conv, request) = match (async_tape_conv(op), async_tape_request(op)) {
+        (Ok(conv), Ok(request)) => (conv, request),
+        (Err(error), _) | (_, Err(error)) => return async_tape_rejected(error),
+    };
+    Box::pin(async move {
+        host.start_tools(frame, cx, conv, request)
+            .await
+            .map(ToolStartReceipt::into_value)
+    })
+}
+
+fn async_tape_start_more(
+    host: Arc<dyn Host>,
+    frame: FrameCtx,
+    cx: EffectCtx,
+    op: &Operation,
+) -> HostFuture<Result<Value, HostError>> {
+    let run = match async_tape_run(op) {
+        Ok(run) => run,
+        Err(error) => return async_tape_rejected(error),
+    };
+    let request = match async_tape_request(op) {
+        Ok(request) => request,
+        Err(error) => return async_tape_rejected(error),
+    };
+    Box::pin(async move {
+        host.start_more_tools(frame, cx, run, request)
+            .await
+            .map(ToolStartReceipt::into_value)
+    })
+}
+
+fn async_tape_take(
+    host: Arc<dyn Host>,
+    frame: FrameCtx,
+    cx: EffectCtx,
+    op: &Operation,
+) -> HostFuture<Result<Value, HostError>> {
+    let run = match async_tape_run(op) {
+        Ok(run) => run,
+        Err(error) => return async_tape_rejected(error),
+    };
+    let after = match async_tape_after(op) {
+        Ok(after) => after,
+        Err(error) => return async_tape_rejected(error),
+    };
+    let limit = op
+        .args
+        .iter()
+        .find(|(key, _)| &**key == "limit")
+        .and_then(|(_, value)| value.as_int())
+        .and_then(|n| usize::try_from(n).ok())
+        .unwrap_or(128);
+    Box::pin(async move {
+        host.take_tools(frame, cx, run, after, limit)
+            .await
+            .map(ToolTake::into_value)
+    })
+}
+
+fn async_tape_await_next(
+    host: Arc<dyn Host>,
+    frame: FrameCtx,
+    cx: EffectCtx,
+    op: &Operation,
+) -> HostFuture<Result<Value, HostError>> {
+    let run = match async_tape_run(op) {
+        Ok(run) => run,
+        Err(error) => return async_tape_rejected(error),
+    };
+    let after = match async_tape_after(op) {
+        Ok(after) => after,
+        Err(error) => return async_tape_rejected(error),
+    };
+    Box::pin(async move {
+        host.await_tools_next(frame, cx, run, after)
+            .await
+            .map(ToolTake::into_value)
+    })
+}
+
+fn async_tape_cancel(
+    host: Arc<dyn Host>,
+    frame: FrameCtx,
+    cx: EffectCtx,
+    op: &Operation,
+) -> HostFuture<Result<Value, HostError>> {
+    let run = match async_tape_run(op) {
+        Ok(run) => run,
+        Err(error) => return async_tape_rejected(error),
+    };
+    Box::pin(async move {
+        host.cancel_tools(frame, cx, run)
+            .await
+            .map(ToolTake::into_value)
+    })
+}
+
+fn async_tape_deliver(
+    host: Arc<dyn Host>,
+    frame: FrameCtx,
+    cx: EffectCtx,
+    op: &Operation,
+) -> HostFuture<Result<Value, HostError>> {
+    let conv = match async_tape_conv(op) {
+        Ok(conv) => conv,
+        Err(error) => return async_tape_rejected(error),
+    };
+    let run = match async_tape_run(op) {
+        Ok(run) => run,
+        Err(error) => return async_tape_rejected(error),
+    };
+    let completions = match async_tape_arg(op, "completions")
+        .and_then(|value| {
+            value.elements().ok_or_else(|| HostError::Invalid {
+                message: "`completions` is not a list".to_owned(),
+            })
+        })
+        .and_then(|values| values.iter().map(ToolCompletion::from_value).collect())
+    {
+        Ok(completions) => completions,
+        Err(error) => return async_tape_rejected(error),
+    };
+    Box::pin(async move {
+        host.deliver_tools(frame, cx, conv, run, completions)
+            .await
+            .map(ToolDeliveryReceipt::into_value)
+    })
+}
+
 fn async_tape_operation(
     host: Arc<dyn Host>,
     frame: FrameCtx,
     cx: EffectCtx,
     op: Operation,
 ) -> Option<HostFuture<Result<Value, HostError>>> {
-    let arg = |name: &str| {
-        op.args
-            .iter()
-            .find(|(key, _)| &**key == name)
-            .map(|(_, value)| value.clone())
-            .ok_or_else(|| HostError::Invalid {
-                message: format!("`{}` has no `{name}`", op.builtin),
-            })
-    };
-    let request = || arg("request").and_then(|value| ToolStartRequest::from_value(&value));
-    let conv = || -> Result<ConvId, HostError> {
-        let n = arg("conv")?.as_int().ok_or_else(|| HostError::Invalid {
-            message: "`conv` is not an integer".to_owned(),
-        })?;
-        u64::try_from(n)
-            .map(ConvId)
-            .map_err(|_| HostError::Invalid {
-                message: "`conv` is negative".to_owned(),
-            })
-    };
     Some(match &*op.builtin {
-        "tools.async_available" => {
-            Box::pin(async move { Ok(Value::bool(host.offers_async_tools())) })
-        }
-        "tools.start" => {
-            let (conv, request) = match (conv(), request()) {
-                (Ok(conv), Ok(request)) => (conv, request),
-                (Err(error), _) | (_, Err(error)) => {
-                    return Some(Box::pin(async move { Err(error) }));
-                }
-            };
-            Box::pin(async move {
-                host.start_tools(frame, cx, conv, request)
-                    .await
-                    .map(ToolStartReceipt::into_value)
-            })
-        }
-        "tools.start_more" => {
-            let run = match arg("run").and_then(|v| ToolRun::from_value(&v)) {
-                Ok(run) => run,
-                Err(error) => return Some(Box::pin(async move { Err(error) })),
-            };
-            let request = match request() {
-                Ok(request) => request,
-                Err(error) => return Some(Box::pin(async move { Err(error) })),
-            };
-            Box::pin(async move {
-                host.start_more_tools(frame, cx, run, request)
-                    .await
-                    .map(ToolStartReceipt::into_value)
-            })
-        }
-        "tools.take" => {
-            let run = match arg("run").and_then(|v| ToolRun::from_value(&v)) {
-                Ok(run) => run,
-                Err(error) => return Some(Box::pin(async move { Err(error) })),
-            };
-            let after = match arg("after").and_then(|v| {
-                v.as_int()
-                    .and_then(|n| u64::try_from(n).ok())
-                    .ok_or_else(|| HostError::Invalid {
-                        message: "`after` is negative or not an integer".to_owned(),
-                    })
-            }) {
-                Ok(after) => after,
-                Err(error) => return Some(Box::pin(async move { Err(error) })),
-            };
-            let limit = op
-                .args
-                .iter()
-                .find(|(key, _)| &**key == "limit")
-                .and_then(|(_, value)| value.as_int())
-                .and_then(|n| usize::try_from(n).ok())
-                .unwrap_or(128);
-            Box::pin(async move {
-                host.take_tools(frame, cx, run, after, limit)
-                    .await
-                    .map(ToolTake::into_value)
-            })
-        }
-        "tools.await_next" | "tools.cancel" => {
-            let run = match arg("run").and_then(|v| ToolRun::from_value(&v)) {
-                Ok(run) => run,
-                Err(error) => return Some(Box::pin(async move { Err(error) })),
-            };
-            if &*op.builtin == "tools.cancel" {
-                Box::pin(async move {
-                    host.cancel_tools(frame, cx, run)
-                        .await
-                        .map(ToolTake::into_value)
-                })
-            } else {
-                let after = match arg("after").and_then(|v| {
-                    v.as_int()
-                        .and_then(|n| u64::try_from(n).ok())
-                        .ok_or_else(|| HostError::Invalid {
-                            message: "`after` is negative or not an integer".to_owned(),
-                        })
-                }) {
-                    Ok(after) => after,
-                    Err(error) => return Some(Box::pin(async move { Err(error) })),
-                };
-                Box::pin(async move {
-                    host.await_tools_next(frame, cx, run, after)
-                        .await
-                        .map(ToolTake::into_value)
-                })
-            }
-        }
-        "tools.deliver" => {
-            let conv = match conv() {
-                Ok(conv) => conv,
-                Err(error) => return Some(Box::pin(async move { Err(error) })),
-            };
-            let run = match arg("run").and_then(|v| ToolRun::from_value(&v)) {
-                Ok(run) => run,
-                Err(error) => return Some(Box::pin(async move { Err(error) })),
-            };
-            let completions = match arg("completions")
-                .and_then(|v| {
-                    v.elements().ok_or_else(|| HostError::Invalid {
-                        message: "`completions` is not a list".to_owned(),
-                    })
-                })
-                .and_then(|values| values.iter().map(ToolCompletion::from_value).collect())
-            {
-                Ok(value) => value,
-                Err(error) => return Some(Box::pin(async move { Err(error) })),
-            };
-            Box::pin(async move {
-                host.deliver_tools(frame, cx, conv, run, completions)
-                    .await
-                    .map(ToolDeliveryReceipt::into_value)
-            })
-        }
+        "tools.async_available" => async_tape_available(host),
+        "tools.start" => async_tape_start(host, frame, cx, &op),
+        "tools.start_more" => async_tape_start_more(host, frame, cx, &op),
+        "tools.take" => async_tape_take(host, frame, cx, &op),
+        "tools.await_next" => async_tape_await_next(host, frame, cx, &op),
+        "tools.cancel" => async_tape_cancel(host, frame, cx, &op),
+        "tools.deliver" => async_tape_deliver(host, frame, cx, &op),
         _ => return None,
     })
 }
