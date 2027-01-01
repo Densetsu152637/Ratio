@@ -2630,7 +2630,26 @@ impl TapeHost {
             return None;
         };
         let labelled = args.iter().any(|(_, v)| crate::sink::check(v).is_err());
-        let digest = self.digest(&codec::request_text(builtin, args), labelled);
+        let request = if builtin == "agents.spawn_as" && codec::has_spawn_context(args) {
+            let Some(program) = self.program_of() else {
+                self.diverge("the spawn context request has no prepared program for its digest");
+                return Some(Err(HostError::Invalid {
+                    message: "replay diverged".to_owned(),
+                }));
+            };
+            match codec::spawn_request_text(builtin, args, &program) {
+                Ok(request) => request,
+                Err(error) => {
+                    self.diverge(format!("the spawn context request cannot be digested: {error}"));
+                    return Some(Err(HostError::Invalid {
+                        message: "replay diverged".to_owned(),
+                    }));
+                }
+            }
+        } else {
+            codec::request_text(builtin, args)
+        };
+        let digest = self.digest(&request, labelled);
         if digest != e.req {
             if !lenient {
                 self.diverge(format!(
@@ -3197,6 +3216,25 @@ impl Host for TapeHost {
     ) -> HostFuture<Result<Value, HostError>> {
         if refinement::private_operation(&op) {
             return Box::pin(async { Err(refinement::private_operation_error()) });
+        }
+        if !self.live()
+            && &*op.builtin == "agents.spawn_as"
+            && codec::has_spawn_context(&op.args)
+        {
+            let Some(program) = self.program_of() else {
+                return Box::pin(async {
+                    Err(HostError::Invalid {
+                        message: "spawn context cannot be safely recorded or replayed".to_owned(),
+                    })
+                });
+            };
+            if codec::spawn_request_text(&op.builtin, &op.args, &program).is_err() {
+                return Box::pin(async {
+                    Err(HostError::Invalid {
+                        message: "spawn context cannot be safely recorded or replayed".to_owned(),
+                    })
+                });
+            }
         }
         // The person's answers (`@user`: `session.ask`) are never taken from a tape: a crafted
         // tape could forge trusted user text. A replay asks live, under its own session's
@@ -4028,7 +4066,20 @@ impl Tape for TapeHost {
         let o = self.options();
         let (builtin, args) = digest_args(req, &o.redaction_key);
         let labelled = args.iter().any(|(_, v)| crate::sink::check(v).is_err());
-        let q = self.digest(&codec::request_text(&builtin, &args), labelled);
+        let request = if builtin == "agents.spawn_as" && codec::has_spawn_context(&args) {
+            let Some(program) = self.program_of() else {
+                return Err(
+                    "the spawn context request has no prepared program for its digest".to_owned(),
+                );
+            };
+            codec::spawn_request_text(&builtin, &args, &program)
+                .map_err(|error| {
+                    format!("the spawn context request cannot be digested: {error}")
+                })?
+        } else {
+            codec::request_text(&builtin, &args)
+        };
+        let q = self.digest(&request, labelled);
         let key = req.key().to_string();
         let mut m = vec![
             ("e".to_owned(), J::Str(key.clone())),
