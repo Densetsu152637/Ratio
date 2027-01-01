@@ -1,6 +1,6 @@
 //! A deterministic asynchronous-tools host for the public evaluation tests.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::task::{Context, Poll, Waker};
 use std::time::Instant;
@@ -53,6 +53,13 @@ struct ToolCallState {
     ticket: ToolTicket,
     call: ToolCall,
     class: ToolClass,
+    capacity_exempt: bool,
+}
+
+struct QueuedCall {
+    owner: Arc<str>,
+    run: ToolRun,
+    call: ToolCallState,
 }
 
 #[derive(Default)]
@@ -69,7 +76,10 @@ struct AsyncState {
     cancellations: Vec<CancellationObservation>,
     delivered: HashMap<(String, u64), ToolCompletion>,
     deliveries: Vec<ToolDeliveryReceipt>,
+    queued: VecDeque<QueuedCall>,
 }
+
+const SESSION_ACTIVE_EFFECT_CAPACITY: usize = 256;
 
 /// Scripted model replies plus an in-memory implementation of the asynchronous tool contract.
 pub struct AsyncHost {
@@ -164,6 +174,7 @@ impl AsyncHost {
         let run_id = ticket.run.id.to_string();
         let run = state.runs.get_mut(&run_id).expect("run remains in the ledger");
         append_completion(run, completion(&call.call, call.ticket));
+        promote_queued(&mut state);
         let waiters = state.waiters.remove(&run_id).unwrap_or_default();
         state.await_wakes += waiters.len();
         drop(state);
@@ -193,6 +204,16 @@ impl AsyncHost {
 
     pub fn await_wake_count(&self) -> usize {
         lock(&self.state).await_wakes
+    }
+
+    /// Number of active, capacity-counted effects across all owners on this session.
+    pub fn active_count(&self) -> usize {
+        active_count(&lock(&self.state))
+    }
+
+    /// Number of accepted effects waiting for shared session capacity.
+    pub fn queued_count(&self) -> usize {
+        lock(&self.state).queued.len()
     }
 
     pub fn cancellations(&self) -> Vec<CancellationObservation> {
@@ -243,28 +264,6 @@ impl AsyncHost {
         let rejected_by_tool = state.rejected.clone();
         let configured_classes = state.classes.clone();
         let held_ids = state.held.clone();
-        let active = state
-            .runs
-            .values()
-            .filter(|run| run.owner == self.owner)
-            .map(|run| run.outstanding.len())
-            .sum::<usize>();
-        let requested = request
-            .calls
-            .iter()
-            .enumerate()
-            .filter(|(input_index, call)| {
-                eligible.contains(&u64::try_from(*input_index).unwrap_or(u64::MAX))
-                    && !rejected_by_tool.contains_key(&*call.name)
-            })
-            .count();
-        if active + requested > MAX_ASYNC_TOOL_CALLS {
-            return Err(HostError::RateLimited {
-                message: format!(
-                    "async tool capacity exceeded: {active} active and {requested} requested"
-                ),
-            });
-        }
         let run = match run {
             Some(run) => run,
             None => {
@@ -277,7 +276,7 @@ impl AsyncHost {
         let default_run = ToolRun {
             id: Arc::clone(&run.id),
         };
-        let run_state = state
+        state
             .runs
             .entry(run.id.to_string())
             .or_insert_with(|| RunState {
@@ -303,12 +302,16 @@ impl AsyncHost {
                 });
                 continue;
             }
-            run_state.next_ordinal += 1;
+            let ordinal = {
+                let run_state = state.runs.get_mut(&*run.id).expect("run was inserted");
+                run_state.next_ordinal += 1;
+                run_state.next_ordinal
+            };
             let ticket = ToolTicket {
                 run: ToolRun {
                     id: Arc::clone(&run.id),
                 },
-                ordinal: run_state.next_ordinal,
+                ordinal,
                 input_index,
                 call_id: Arc::clone(&call.id),
                 name: Arc::clone(&call.name),
@@ -324,15 +327,31 @@ impl AsyncHost {
                 ticket: ticket.clone(),
                 call,
                 class,
+                capacity_exempt: capacity_exempt(&ticket.name),
             };
-            if held {
-                run_state.outstanding.insert(ticket.ordinal, call_state);
+            if held
+                && !call_state.capacity_exempt
+                && active_count(&state) >= SESSION_ACTIVE_EFFECT_CAPACITY
+            {
+                state.queued.push_back(QueuedCall {
+                    owner: Arc::clone(&self.owner),
+                    run: default_run.clone(),
+                    call: call_state,
+                });
+            } else if held {
+                state
+                    .runs
+                    .get_mut(&*run.id)
+                    .expect("run was inserted")
+                    .outstanding
+                    .insert(ticket.ordinal, call_state);
             } else {
                 immediate.push(call_state);
             }
             accepted.push(ticket);
         }
         let had_immediate = !immediate.is_empty();
+        let run_state = state.runs.get_mut(&*run.id).expect("run was inserted");
         for call in immediate {
             append_completion(run_state, completion(&call.call, call.ticket));
         }
@@ -396,11 +415,23 @@ impl AsyncHost {
                 run_state.outstanding.insert(ordinal, call);
             }
         }
+        let mut kept = VecDeque::with_capacity(state.queued.len());
+        while let Some(queued) = state.queued.pop_front() {
+            if queued.owner == self.owner && queued.run == *run {
+                aborted.push(queued.call.ticket.clone());
+                let run_state = state.runs.get_mut(&*run.id).expect("owned run remains recorded");
+                append_completion(run_state, cancelled_completion(queued.call.ticket));
+            } else {
+                kept.push_back(queued);
+            }
+        }
+        state.queued = kept;
         state.cancellations.push(CancellationObservation {
             run: run.clone(),
             aborted: aborted.clone(),
             draining,
         });
+        promote_queued(&mut state);
         let waiters = if !aborted.is_empty() {
             state.waiters.remove(&run.id.to_string()).unwrap_or_default()
         } else {
@@ -487,6 +518,48 @@ fn owned_run_mut<'a>(state: &'a mut AsyncState, owner: &str, run: &ToolRun) -> R
 fn append_completion(run: &mut RunState, completion: ToolCompletion) {
     run.next_completion_seq += 1;
     run.completions.push((run.next_completion_seq, completion));
+}
+
+fn active_count(state: &AsyncState) -> usize {
+    state
+        .runs
+        .values()
+        .flat_map(|run| run.outstanding.values())
+        .filter(|call| !call.capacity_exempt)
+        .count()
+}
+
+fn capacity_exempt(name: &str) -> bool {
+    matches!(name, "agents.spawn_as" | "agents.join_as")
+}
+
+fn promote_queued(state: &mut AsyncState) {
+    while active_count(state) < SESSION_ACTIVE_EFFECT_CAPACITY {
+        let Some(queued) = state.queued.pop_front() else {
+            break;
+        };
+        let Some(run) = state.runs.get_mut(&*queued.run.id) else {
+            continue;
+        };
+        if run.owner != queued.owner || run.cancelled {
+            append_completion(run, cancelled_completion(queued.call.ticket));
+            continue;
+        }
+        run.outstanding
+            .insert(queued.call.ticket.ordinal, queued.call);
+    }
+}
+
+fn cancelled_completion(ticket: ToolTicket) -> ToolCompletion {
+    ToolCompletion {
+        result: ToolResult {
+            call_id: Arc::clone(&ticket.call_id),
+            name: Arc::clone(&ticket.name),
+            outcome: CallOutcome::Failed,
+            text: Labelled::plain("cancelled before completion".to_owned()),
+        },
+        ticket,
+    }
 }
 
 fn take_page(run: &RunState, after: u64, limit: usize) -> ToolTake {
