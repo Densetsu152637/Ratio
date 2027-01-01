@@ -43,9 +43,7 @@ fn program() -> ratio::ir::Program {
         (&second, "main.ratio", TASK),
     ] {
         let path = RelPath::parse(path).unwrap();
-        if package == &app {
-            registry.set_entry(package, path.clone());
-        }
+        registry.set_entry(package, path.clone());
         registry.add_file(package, path, text.as_bytes().to_vec());
     }
     let loaded = Loader::new(&registry, &ratio::StdRegistry::embedded())
