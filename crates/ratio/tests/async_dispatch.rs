@@ -32,9 +32,9 @@ fn deliver_twice(run: ToolRun, completions: [ToolCompletion]) -> Int {
   let second = tools.deliver(context.main(), run, completions)
   first.delivered + second.duplicate
 }
-fn spawn_and_wait() -> TaskReport {
-  let task = agents.spawn("work while tools are saturated")
-  agents.join(task)
+fn spawn_and_wait() -> Untrusted<Report> {
+  let task = agents.spawn_as<Report>("work while tools are saturated")
+  agents.join_as(task)
 }
 "#;
 
@@ -311,9 +311,9 @@ fn queue_is_unbounded_and_active_effect_cap_is_shared_across_owners() {
     assert_eq!(owner_a.queued_count(), 45);
 
     // Agent lifecycle operations must use the host even when every async tool slot is occupied.
-    host_a.scripted().op("agents.spawn", Ok(Value::text("child")));
+    host_a.scripted().op("agents.spawn_as", Ok(Value::text("child")));
     host_a.scripted().op(
-        "agents.join",
+        "agents.join_as",
         Ok(Value::json_from_str(r#"{"title":"done"}"#, ratio::Labels::NONE).unwrap()),
     );
     let agent_lifecycle = ratio::evaluate_with(
@@ -331,8 +331,8 @@ fn queue_is_unbounded_and_active_effect_cap_is_shared_across_owners() {
         Outcome::Returned(_)
     ));
     let operations = host_a.scripted().operations();
-    assert!(operations.iter().any(|op| &*op.builtin == "agents.spawn"));
-    assert!(operations.iter().any(|op| &*op.builtin == "agents.join"));
+    assert!(operations.iter().any(|op| &*op.builtin == "agents.spawn_as"));
+    assert!(operations.iter().any(|op| &*op.builtin == "agents.join_as"));
 
     // A completion releases exactly one slot and promotes exactly one queued call.
     let first_ticket = owner_a.starts()[0].accepted[0].clone();
