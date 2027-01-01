@@ -85,16 +85,18 @@ active-call limit is 128 across starts. An over-limit batch is rejected atomical
 calls have effects. `start_more` adds fresh calls from a later model response to the same run and
 ordinal sequence.
 
-`take` is cursor-based and idempotent. `await_next` is waker-driven and waits for one available
-completion instead of polling. Delivery pairs actual terminal results with conversation calls;
+`take` is cursor-based and idempotent. `await_next` is waker-driven and waits for an available
+page instead of polling. Delivery pairs actual terminal results with conversation calls;
 repeating an identical delivery is acknowledged as a duplicate, while a mismatched or changed
 delivery is rejected. Cancellation requests abort for abort-class calls and drain for
-drain-class calls; the run closes after active tickets have reached terminal outcomes. These
+drain-class calls. Abort calls count as terminal only after host acknowledgement; drain calls
+remain outstanding until they finish within their bound. The `ToolTake` returned by cancellation
+may have `closed: false`; the caller takes or awaits again for later terminal completions. These
 identities and cursors let a resumed consumer continue without repeating a tool effect or
-appending a result twice. Tape replay must use recorded async operations and outcomes and must
-not launch live tools. `TAPE_VERSION` remains 10 only if this lifecycle uses the existing
-`Operation`/`Value` encoding without changing tape schema or event fields; any new encoding or
-event fields require a tape-version decision before the contract is considered complete.
+appending a result twice. `TapeHost` records these operations through the existing `Operation`/
+`Value` entries. Replay uses the recorded operations and outcomes and does not call the live host
+methods or launch live tools. No tape event or schema fields are added, so `TAPE_VERSION` remains
+10.
 
 The intended continuation is observable in the B-before-A case: start A and B, take and deliver
 B when it finishes first, then let the model continue while A remains active. A later response
