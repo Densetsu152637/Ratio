@@ -98,6 +98,8 @@ library; `ratio check --std std/<name>` checks a built-in package's folder as `s
 each recorded and then replayed; `ratio eval <suite.json>` runs a scored suite of tasks and
 compares it with a baseline report. [docs/testing.md](docs/testing.md) describes both.
 
+Ratio's evaluator tests use host-neutral fixtures to check language and runtime behavior. Product-specific agent policy and scoring stay in the host application.
+
 ## Using Ratio from a host
 
 Depend on a release tag (the [releases](https://github.com/Densetsu152637/Ratio/releases) list

@@ -1,0 +1,30 @@
+meta {
+  name: "neutral_loop",
+  version: "0.1.0",
+  description: "A host-neutral task loop that uses model.loop and returns a report",
+}
+
+type LoopEnd = { text: Untrusted<Str>, stopped_at_limit: Bool }
+
+fn work(conv: Conversation, steps: Int) -> LoopEnd {
+  let r = model.loop(conv, max_steps: steps)
+  { text: r.text, stopped_at_limit: r.stopped is max_steps }
+}
+
+fn finished(r: LoopEnd) -> Untrusted<Str> {
+  let status = if r.stopped_at_limit { "partial" } else { "ready" }
+  let limit = if r.stopped_at_limit { "\nNot done: stopped at the step limit." } else { "" }
+  "Status: {status}\n{r.text}{limit}"
+}
+
+/// A task harness that appends the input, runs the model/tool loop, and reports its outcome.
+@task
+pub harness task(task: TaskInput) -> Report
+  with { context: main }
+{
+  let conv = context.main()
+  context.append_task(conv, task)
+  eval.label("task_loop", "run")
+  let r = work(conv, session.info().max_steps)
+  { text: finished(r), ok: not r.stopped_at_limit, unfinished: r.stopped_at_limit }
+}
