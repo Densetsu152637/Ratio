@@ -1,0 +1,444 @@
+//! Pinned, source-qualified exports for reusable workflow libraries.
+//!
+//! A catalog checks every export against the lowered checked program before any selected entry
+//! is invoked. The manifest digest covers selectors and call contracts; the package closure pin
+//! binds those declarations to the exact checked package and its dependencies.
+
+use std::collections::BTreeSet;
+
+use crate::{interp::Entry, ir};
+
+/// The entry category selected by a workflow host.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum WorkflowKind {
+    /// A reusable agent task.
+    Task,
+    /// A user-facing turn entry.
+    Turn,
+    /// A deterministic verifier function.
+    Verify,
+}
+
+impl WorkflowKind {
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Task => "task",
+            Self::Turn => "turn",
+            Self::Verify => "verify",
+        }
+    }
+}
+
+/// Checked call requirements that a host must match before invocation and after return.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkflowContract {
+    /// Digest of the canonical input schema.
+    pub input: [u8; 32],
+    /// Digest of the canonical output schema.
+    pub output: [u8; 32],
+    /// Closed set of declared error names accepted from the entry.
+    pub errors: Vec<String>,
+    /// Capabilities the host must provide for this entry.
+    pub capabilities: Vec<String>,
+}
+
+/// One library export. `path` is package-relative and is part of the qualified selector.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkflowExport {
+    /// Export kind.
+    pub kind: WorkflowKind,
+    /// Stable public name within this library and kind.
+    pub name: String,
+    /// Package-relative Ratio module path.
+    pub path: String,
+    /// Input, output, error and capability contract.
+    pub contract: WorkflowContract,
+}
+
+/// An immutable library manifest pinned to a checked package closure.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkflowLibrary {
+    source: String,
+    version: String,
+    package_digest: [u8; 32],
+    digest: [u8; 32],
+    exports: Vec<WorkflowExport>,
+}
+
+/// Why a library declaration or selection was rejected.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum WorkflowLibraryError {
+    /// A source, version, name, path, or contract field is malformed.
+    Malformed,
+    /// An empty library cannot be selected.
+    Empty,
+    /// The same selector was declared more than once.
+    Duplicate,
+    /// More than one export matches a selector.
+    Ambiguous,
+    /// The selected source package or closure pin does not match the checked program.
+    PackagePin,
+    /// The requested manifest digest does not match the library.
+    Digest,
+    /// The requested export does not exist.
+    Missing,
+    /// The requested input or output schema does not match the checked contract.
+    Contract,
+    /// The host is missing one or more required capabilities.
+    Capability,
+    /// The returned error is not declared by the checked contract.
+    UndeclaredError,
+}
+
+impl std::fmt::Display for WorkflowLibraryError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let message = match self {
+            Self::Malformed => "workflow library metadata is malformed",
+            Self::Empty => "workflow library has no exports",
+            Self::Duplicate => "workflow library has a duplicate export selector",
+            Self::Ambiguous => "workflow export selector is ambiguous",
+            Self::PackagePin => "workflow library package closure does not match",
+            Self::Digest => "workflow library digest does not match",
+            Self::Missing => "workflow export was not found",
+            Self::Contract => "workflow call contract does not match",
+            Self::Capability => "workflow host lacks a required capability",
+            Self::UndeclaredError => "workflow returned an undeclared error",
+        };
+        f.write_str(message)
+    }
+}
+
+impl std::error::Error for WorkflowLibraryError {}
+
+impl WorkflowLibrary {
+    /// Constructs a versioned library and computes its manifest digest.
+    ///
+    /// The caller stores [`Self::digest`] as the exact manifest pin used at selection time.
+    ///
+    /// # Errors
+    ///
+    /// Rejects malformed metadata, duplicate selectors and empty exports.
+    pub fn new(
+        source: impl Into<String>,
+        version: impl Into<String>,
+        package_digest: [u8; 32],
+        mut exports: Vec<WorkflowExport>,
+    ) -> Result<Self, WorkflowLibraryError> {
+        let source = source.into();
+        let version = version.into();
+        if source.trim().is_empty() || version.trim().is_empty() || package_digest == [0; 32] {
+            return Err(WorkflowLibraryError::Malformed);
+        }
+        if exports.is_empty() {
+            return Err(WorkflowLibraryError::Empty);
+        }
+        for export in &mut exports {
+            export.contract.errors.sort();
+            export.contract.capabilities.sort();
+            if export.name.trim().is_empty()
+                || export.path.trim().is_empty()
+                || export.path.starts_with('/')
+                || export
+                    .path
+                    .split('/')
+                    .any(|part| part.is_empty() || part == "." || part == "..")
+                || export.contract.input == [0; 32]
+                || export.contract.output == [0; 32]
+                || export
+                    .contract
+                    .errors
+                    .iter()
+                    .any(|value| value.trim().is_empty())
+                || export
+                    .contract
+                    .capabilities
+                    .iter()
+                    .any(|value| value.trim().is_empty())
+                || has_duplicates(&export.contract.errors)
+                || has_duplicates(&export.contract.capabilities)
+            {
+                return Err(WorkflowLibraryError::Malformed);
+            }
+        }
+        exports.sort_by(|a, b| (&a.kind, &a.name, &a.path).cmp(&(&b.kind, &b.name, &b.path)));
+        if exports
+            .windows(2)
+            .any(|pair| pair[0].kind == pair[1].kind && pair[0].name == pair[1].name)
+        {
+            return Err(WorkflowLibraryError::Duplicate);
+        }
+        let digest = manifest_digest(&source, &version, package_digest, &exports);
+        Ok(Self {
+            source,
+            version,
+            package_digest,
+            digest,
+            exports,
+        })
+    }
+
+    /// Source-qualified package name, such as `user:review` or `std:plan_execute_verify`.
+    #[must_use]
+    pub fn source(&self) -> &str {
+        &self.source
+    }
+
+    /// Library version string.
+    #[must_use]
+    pub fn version(&self) -> &str {
+        &self.version
+    }
+
+    /// Pinned checked package closure digest.
+    #[must_use]
+    pub const fn package_digest(&self) -> [u8; 32] {
+        self.package_digest
+    }
+
+    /// Digest of the version, package pin and canonical export manifest.
+    #[must_use]
+    pub const fn digest(&self) -> [u8; 32] {
+        self.digest
+    }
+
+    /// Canonically ordered exports.
+    #[must_use]
+    pub fn exports(&self) -> &[WorkflowExport] {
+        &self.exports
+    }
+}
+
+/// An export selected from a fully checked catalog.
+#[derive(Clone, Copy, Debug)]
+pub struct ResolvedWorkflow<'a> {
+    library: &'a WorkflowLibrary,
+    export: &'a WorkflowExport,
+    entry: Entry,
+}
+
+impl<'a> ResolvedWorkflow<'a> {
+    /// The exact package entry to pass to Ratio's evaluator.
+    #[must_use]
+    pub const fn entry(self) -> Entry {
+        self.entry
+    }
+
+    /// The source-qualified library that owns this export.
+    #[must_use]
+    pub fn library(self) -> &'a WorkflowLibrary {
+        self.library
+    }
+
+    /// The checked export declaration.
+    #[must_use]
+    pub fn export(self) -> &'a WorkflowExport {
+        self.export
+    }
+
+    /// Preflights an invocation before any effects are run.
+    ///
+    /// # Errors
+    ///
+    /// Rejects mismatched input contracts or unavailable capabilities.
+    pub fn preflight(
+        self,
+        input_digest: [u8; 32],
+        capabilities: &BTreeSet<String>,
+    ) -> Result<(), WorkflowLibraryError> {
+        if input_digest != self.export.contract.input {
+            return Err(WorkflowLibraryError::Contract);
+        }
+        if self
+            .export
+            .contract
+            .capabilities
+            .iter()
+            .any(|item| !capabilities.contains(item))
+        {
+            return Err(WorkflowLibraryError::Capability);
+        }
+        Ok(())
+    }
+
+    /// Validates the returned schema digest or declared error after evaluation.
+    ///
+    /// # Errors
+    ///
+    /// Rejects an output with another schema or an undeclared error.
+    pub fn validate_result(
+        self,
+        output_digest: Result<[u8; 32], &str>,
+    ) -> Result<(), WorkflowLibraryError> {
+        match output_digest {
+            Ok(digest) if digest == self.export.contract.output => Ok(()),
+            Ok(_) => Err(WorkflowLibraryError::Contract),
+            Err(error)
+                if self
+                    .export
+                    .contract
+                    .errors
+                    .iter()
+                    .any(|allowed| allowed == error) =>
+            {
+                Ok(())
+            }
+            Err(_) => Err(WorkflowLibraryError::UndeclaredError),
+        }
+    }
+}
+
+/// A validated set of libraries. Construction rejects every invalid export before selection.
+pub struct WorkflowCatalog<'a> {
+    libraries: &'a [WorkflowLibrary],
+    entries: Vec<Vec<Entry>>,
+}
+
+impl<'a> WorkflowCatalog<'a> {
+    /// Checks all manifests against the checked program and resolves all exports.
+    ///
+    /// # Errors
+    ///
+    /// Rejects missing or mismatched package pins, non-entry exports and ambiguity before a
+    /// caller can invoke any entry.
+    pub fn checked(
+        program: &'a ir::Program,
+        libraries: &'a [WorkflowLibrary],
+    ) -> Result<Self, WorkflowLibraryError> {
+        let prepared = crate::prepare(program).map_err(|_| WorkflowLibraryError::Missing)?;
+        let mut entries = Vec::with_capacity(libraries.len());
+        for (index, library) in libraries.iter().enumerate() {
+            if libraries[..index]
+                .iter()
+                .any(|prior| prior.source == library.source && prior.version == library.version)
+            {
+                return Err(WorkflowLibraryError::Duplicate);
+            }
+            let package = program
+                .packages
+                .iter()
+                .find(|package| package.name == library.source)
+                .ok_or(WorkflowLibraryError::PackagePin)?;
+            if package.closure_hash != library.package_digest {
+                return Err(WorkflowLibraryError::PackagePin);
+            }
+            let mut resolved = Vec::with_capacity(library.exports.len());
+            for export in &library.exports {
+                let matches = program
+                    .modules
+                    .iter()
+                    .filter(|module| module.package == library.source && module.path == export.path)
+                    .flat_map(|module| module.items.iter())
+                    .flatten()
+                    .filter(|item| {
+                        if item.name != export.name || !item.public {
+                            return false;
+                        }
+                        match export.kind {
+                            WorkflowKind::Task => item.attrs.iter().any(|attr| attr == "task"),
+                            WorkflowKind::Turn => item.attrs.iter().any(|attr| attr == "turn"),
+                            WorkflowKind::Verify => matches!(&item.kind, ir::ItemKind::Fn(_)),
+                        }
+                    })
+                    .count();
+                if matches.is_empty() {
+                    return Err(WorkflowLibraryError::Missing);
+                }
+                if matches.len() != 1 {
+                    return Err(WorkflowLibraryError::Ambiguous);
+                }
+                let entry = prepared
+                    .find_in(&library.source, &export.path, &export.name)
+                    .ok_or(WorkflowLibraryError::Missing)?;
+                resolved.push(entry);
+            }
+            entries.push(resolved);
+        }
+        Ok(Self { libraries, entries })
+    }
+
+    /// Selects an export by package source, library version and digest, kind and name.
+    ///
+    /// # Errors
+    ///
+    /// Rejects a stale pin or missing/ambiguous selector.
+    pub fn resolve(
+        &'a self,
+        source: &str,
+        version: &str,
+        digest: [u8; 32],
+        kind: WorkflowKind,
+        name: &str,
+    ) -> Result<ResolvedWorkflow<'a>, WorkflowLibraryError> {
+        let mut found = None;
+        for (library_index, library) in self.libraries.iter().enumerate() {
+            if library.source != source || library.version != version {
+                continue;
+            }
+            if library.digest != digest {
+                return Err(WorkflowLibraryError::Digest);
+            }
+            for (export_index, export) in library.exports.iter().enumerate() {
+                if export.kind == kind && export.name == name {
+                    if found.is_some() {
+                        return Err(WorkflowLibraryError::Ambiguous);
+                    }
+                    found = Some((library_index, export_index));
+                }
+            }
+        }
+        let (library_index, export_index) = found.ok_or(WorkflowLibraryError::Missing)?;
+        let library = &self.libraries[library_index];
+        let export = &library.exports[export_index];
+        let entry = self.entries[library_index][export_index];
+        Ok(ResolvedWorkflow {
+            library,
+            export,
+            entry,
+        })
+    }
+}
+
+fn has_duplicates(items: &[String]) -> bool {
+    items.windows(2).any(|pair| pair[0] == pair[1])
+}
+
+fn manifest_digest(
+    source: &str,
+    version: &str,
+    package: [u8; 32],
+    exports: &[WorkflowExport],
+) -> [u8; 32] {
+    let mut bytes = Vec::new();
+    fn field(bytes: &mut Vec<u8>, value: &[u8]) {
+        bytes.extend_from_slice(&(value.len() as u64).to_be_bytes());
+        bytes.extend_from_slice(value);
+    }
+    field(&mut bytes, b"ratio-workflow-library-v1");
+    field(&mut bytes, source.as_bytes());
+    field(&mut bytes, version.as_bytes());
+    field(&mut bytes, &package);
+    for export in exports {
+        field(&mut bytes, export.kind.label().as_bytes());
+        field(&mut bytes, export.name.as_bytes());
+        field(&mut bytes, export.path.as_bytes());
+        field(&mut bytes, &export.contract.input);
+        field(&mut bytes, &export.contract.output);
+        field(
+            &mut bytes,
+            &(export.contract.errors.len() as u64).to_be_bytes(),
+        );
+        for error in &export.contract.errors {
+            field(&mut bytes, error.as_bytes());
+        }
+        field(&mut bytes, b"capabilities");
+        field(
+            &mut bytes,
+            &(export.contract.capabilities.len() as u64).to_be_bytes(),
+        );
+        for capability in &export.contract.capabilities {
+            field(&mut bytes, capability.as_bytes());
+        }
+    }
+    crate::checker::sha256(&bytes)
+}
