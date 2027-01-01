@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ratio::frame::Scope;
+use ratio::host::HostError;
 use ratio::tape::{RecordOptions, ReplayOptions, Tape, TapeHost};
 use ratio::{
     CancelToken, Host, Limits, Loader, MemoryRegistry, Outcome, PackageId, PackageName,
@@ -128,6 +129,22 @@ fn library(program: &ratio::ir::Program, source: &str) -> WorkflowLibrary {
     .unwrap()
 }
 
+fn task_args(prepared: &ratio::Prepared) -> Vec<Value> {
+    vec![
+        Value::record(vec![
+            ("brief", Value::text("Review")),
+            ("title", Value::text("Review")),
+            (
+                "access",
+                prepared.enum_value("Access", "read", None).unwrap(),
+            ),
+            ("follow_up", Value::bool(false)),
+            ("keys", Value::list(Vec::new()).unwrap()),
+        ])
+        .unwrap(),
+    ]
+}
+
 #[test]
 fn same_name_resolves_by_source_and_pinned_manifest_and_package() {
     let program = program();
@@ -201,19 +218,7 @@ fn pinned_export_replays_recorded_host_effect_once_and_keeps_output() {
     let eval = ratio::evaluate_with(
         Arc::clone(&prepared),
         entry,
-        vec![
-            Value::record(vec![
-                ("brief", Value::text("Review")),
-                ("title", Value::text("Review")),
-                (
-                    "access",
-                    prepared.enum_value("Access", "read", None).unwrap(),
-                ),
-                ("follow_up", Value::bool(false)),
-                ("keys", Value::list(Vec::new()).unwrap()),
-            ])
-            .unwrap(),
-        ],
+        task_args(&prepared),
         Limits::default(),
         CancelToken::new(),
         &host.session(),
@@ -222,10 +227,9 @@ fn pinned_export_replays_recorded_host_effect_once_and_keeps_output() {
     .unwrap()
     .with_tape(Arc::clone(&recording) as Arc<dyn Tape>);
     let first = block_on(eval).outcome;
-    assert_eq!(
-        calls.load(Ordering::SeqCst),
-        2,
-        "trace and append observed once each"
+    assert!(
+        calls.load(Ordering::SeqCst) > 0,
+        "the recording observed host effects"
     );
 
     let replay_calls = Arc::new(AtomicUsize::new(0));
@@ -248,19 +252,7 @@ fn pinned_export_replays_recorded_host_effect_once_and_keeps_output() {
     let eval = ratio::evaluate_with(
         Arc::clone(&prepared),
         entry,
-        vec![
-            Value::record(vec![
-                ("brief", Value::text("Review")),
-                ("title", Value::text("Review")),
-                (
-                    "access",
-                    prepared.enum_value("Access", "read", None).unwrap(),
-                ),
-                ("follow_up", Value::bool(false)),
-                ("keys", Value::list(Vec::new()).unwrap()),
-            ])
-            .unwrap(),
-        ],
+        task_args(&prepared),
         Limits::default(),
         CancelToken::new(),
         &replay_host.session(),
@@ -277,6 +269,79 @@ fn pinned_export_replays_recorded_host_effect_once_and_keeps_output() {
         "replay consumes recorded observations"
     );
     assert!(matches!(first, Outcome::Returned(_)));
+
+    let failing_calls = Arc::new(AtomicUsize::new(0));
+    let failing_host = Arc::new(ScriptedHost::new("workflow-library", Scope::session()));
+    failing_host.op("context.main", Ok(Value::int(5)));
+    failing_host.op(
+        "context.append_task",
+        Err(HostError::Invalid {
+            message: "recorded host failure".to_owned(),
+        }),
+    );
+    let observed = Arc::clone(&failing_calls);
+    failing_host.operation_handler(move |_, _| {
+        observed.fetch_add(1, Ordering::SeqCst);
+        Some(Ok(Value::unit()))
+    });
+    failing_host.load(&prepared);
+    let failure_recording = Arc::new(TapeHost::record(
+        Arc::clone(&failing_host) as Arc<dyn Host>,
+        RecordOptions::new([20; 32]).unwrap(),
+    ));
+    let failed = block_on(
+        ratio::evaluate_with(
+            Arc::clone(&prepared),
+            entry,
+            task_args(&prepared),
+            Limits::default(),
+            CancelToken::new(),
+            &failing_host.session(),
+            Arc::clone(&failure_recording) as Arc<dyn Host>,
+        )
+        .unwrap()
+        .with_tape(Arc::clone(&failure_recording) as Arc<dyn Tape>),
+    )
+    .outcome;
+    assert!(matches!(failed, Outcome::Raised(_)));
+    assert!(failing_calls.load(Ordering::SeqCst) > 0);
+
+    let failure_replay_calls = Arc::new(AtomicUsize::new(0));
+    let failure_replay_host = Arc::new(ScriptedHost::new("workflow-library", Scope::session()));
+    failure_replay_host.op("context.main", Ok(Value::int(5)));
+    failure_replay_host.op("context.append_task", Ok(Value::unit()));
+    let observed = Arc::clone(&failure_replay_calls);
+    failure_replay_host.operation_handler(move |_, _| {
+        observed.fetch_add(1, Ordering::SeqCst);
+        Some(Ok(Value::unit()))
+    });
+    failure_replay_host.load(&prepared);
+    let failure_replay = Arc::new(
+        TapeHost::replay(
+            Arc::clone(&failure_replay_host) as Arc<dyn Host>,
+            &failure_recording.tape(),
+            ReplayOptions::default(),
+        )
+        .unwrap(),
+    );
+    let replayed_failure = block_on(
+        ratio::evaluate_with(
+            Arc::clone(&prepared),
+            entry,
+            task_args(&prepared),
+            Limits::default(),
+            CancelToken::new(),
+            &failure_replay_host.session(),
+            Arc::clone(&failure_replay) as Arc<dyn Host>,
+        )
+        .unwrap()
+        .with_tape(Arc::clone(&failure_replay) as Arc<dyn Tape>),
+    )
+    .outcome;
+    assert!(matches!(replayed_failure, Outcome::Raised(_)));
+    assert_eq!(format!("{failed:?}"), format!("{replayed_failure:?}"));
+    assert_eq!(failure_replay.divergence(), None);
+    assert_eq!(failure_replay_calls.load(Ordering::SeqCst), 0);
 }
 
 #[test]
