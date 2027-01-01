@@ -114,6 +114,9 @@ pub(crate) fn named_args(req: &EffectRequest) -> Vec<(Arc<str>, Value)> {
                 .and_then(|n| n.get(i).cloned())
                 .or_else(|| injected(&req.builtin, i))
                 .unwrap_or_else(|| Arc::from(format!("arg{i}")));
+            // Keep compound options intact. In particular, `agents.spawn_as`'s `opts` record
+            // carries the sealed SpawnContext enum and its exact typed Transcript payload;
+            // flattening or rendering it here would lose labels and replay identity.
             Some((name, v))
         })
         .collect()

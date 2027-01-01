@@ -587,6 +587,59 @@ pub(crate) fn request_text(builtin: &str, args: &[(Arc<str>, Value)]) -> String 
     .text()
 }
 
+/// The strict request text for `agents.spawn_as`. Its `SpawnContext` enum is a prepared
+/// program value, so a missing/ambiguous enum definition must fail instead of collapsing to
+/// the same error string as another unencodable request. Values are canonicalized by enum and
+/// record names; a parallel recursive label tree binds every leaf's labels. Image payloads
+/// contribute only the existing content digest and metadata. This text is hashed by `TapeHost`
+/// and is never written to the tape or included in diagnostics.
+pub(crate) fn spawn_request_text(
+    builtin: &str,
+    args: &[(Arc<str>, Value)],
+    program: &Prepared,
+) -> Result<String, String> {
+    if builtin != "agents.spawn_as" {
+        return Err("spawn context digest requested for a non-spawn operation".to_owned());
+    }
+    let mut fields = args
+        .iter()
+        .map(|(name, value)| {
+            let encoded = encode_in(value, false, Some(program))?;
+            let labels = label_shape(value);
+            Ok((name.to_string(), tag("labelled", [encoded, labels])))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    fields.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(J::Obj(vec![
+        ("b".to_owned(), J::Str(builtin.to_owned())),
+        ("a".to_owned(), J::Obj(fields)),
+    ])
+    .text())
+}
+
+/// Whether a spawn opts record carries an explicit non-`none` context. Keep the old request
+/// digest byte-for-byte for omitted or `none` context so existing tape entries replay unchanged.
+pub(crate) fn has_spawn_context(args: &[(Arc<str>, Value)]) -> bool {
+    args.iter()
+        .find(|(name, _)| &**name == "opts")
+        .and_then(|(_, opts)| opts.field("context"))
+        .is_some_and(|context| !context.is_none())
+}
+
+/// A value's own and descendant labels in stable child order, independent of record layout
+/// identity. The value's ordinary encoding binds record field names and content alongside it.
+fn label_shape(value: &Value) -> J {
+    let mut children = Vec::new();
+    value.for_each_child(&mut |child| children.push(label_shape(child)));
+    tag(
+        "labels",
+        [
+            J::Int(i64::from(value.labels().bits())),
+            J::Arr(children),
+        ],
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
