@@ -13,13 +13,13 @@ use crate::frame::{FrameOrigin, Scope, Session};
 use crate::host::Host;
 use crate::overlay::{ApprovedOverlay, Pin};
 use crate::tape::{RecordOptions, Tape, TapeHost};
-use crate::{CancelToken, Limits, Outcome, Prepared, Value};
+use crate::{CancelToken, Limits, Outcome, Prepared, ScriptedHost, Value};
 
 use super::grader::grade;
 use super::{
     CanaryRun, CaseEvidence, Evidence, InputKind, LabCase, LabConfig, LabEntry, LabError,
     LabOverlay, LabRun, LabServices, LabVersions, Prediction, PredictionOutcome, Side, UserView,
-    VariantEvidence, check_canary,
+    VariantEvidence, check_canary, effective_scope,
 };
 
 /// Measurements from a single isolated run. The raw outcome stays in trusted lab code.
@@ -29,6 +29,149 @@ pub struct RunMeasurement {
     pub tokens: u64,
     pub cost: u64,
     pub wall: Duration,
+}
+
+/// Why a trusted canary fixture could not obtain a usable candidate reply.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CanaryFixtureFailure {
+    /// A trusted canary configuration could not be used.
+    Config,
+    /// Evaluation was cancelled.
+    Cancelled,
+    /// The checked candidate or package did not fit.
+    Candidate,
+    /// The optional overlay was not approved for this candidate.
+    Overlay,
+    /// The configured entry was missing or invalid.
+    Entry,
+    /// Generic fixture input could not be constructed.
+    Fixture,
+    /// The interpreter could not start the entry.
+    Start,
+    /// The isolated execution tape could not be recorded completely.
+    Tape,
+    /// The candidate raised or returned an invalid entry reply.
+    Reply,
+}
+
+impl From<LabError> for CanaryFixtureFailure {
+    fn from(error: LabError) -> Self {
+        match error {
+            LabError::Cancelled => Self::Cancelled,
+            LabError::Version => Self::Candidate,
+            LabError::Overlay => Self::Overlay,
+            LabError::Entry => Self::Entry,
+            LabError::Fixture => Self::Fixture,
+            LabError::Start => Self::Start,
+            LabError::Tape => Self::Tape,
+            LabError::Config => Self::Config,
+        }
+    }
+}
+
+impl std::fmt::Display for CanaryFixtureFailure {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::Config => "the canary fixture configuration is invalid",
+            Self::Cancelled => "the canary fixture run was cancelled",
+            Self::Candidate => "the canary candidate is invalid",
+            Self::Overlay => "the canary overlay is not approved for the candidate",
+            Self::Entry => "the canary entry is invalid",
+            Self::Fixture => "the canary fixture input is invalid",
+            Self::Start => "the canary fixture could not start",
+            Self::Tape => "the canary fixture tape is incomplete",
+            Self::Reply => "the canary candidate reply is invalid",
+        })
+    }
+}
+
+impl std::error::Error for CanaryFixtureFailure {}
+
+/// Run one trusted host-owned fixture against the candidate in `run`.
+///
+/// The caller keeps `host` and may inspect its observations after the isolated run. Ratio
+/// interprets only generic entry input and reply framing; fixture meaning and scoring remain
+/// with the caller. Ratio treats `case.fixtures` as opaque. The host must be fresh and configured
+/// with the same effective scope supplied here.
+///
+/// # Errors
+///
+/// Returns a closed failure if the candidate, overlay, entry, fixture, tape or execution cannot
+/// be used, if the candidate raises or returns an invalid entry reply, or if cancellation fires.
+pub fn run_canary_fixture(
+    run: &CanaryRun<'_>,
+    package: &str,
+    entry: &LabEntry,
+    scope: &Scope,
+    case: &LabCase,
+    host: Arc<ScriptedHost>,
+) -> Result<UntrustedText, CanaryFixtureFailure> {
+    if run.cancel.is_cancelled() {
+        return Err(CanaryFixtureFailure::Cancelled);
+    }
+    if run.pinned_canary == [0; 32]
+        || run.required_fixtures.is_empty()
+        || run.required_fixtures.iter().any(|id| id.trim().is_empty())
+        || run
+            .required_fixtures
+            .iter()
+            .enumerate()
+            .any(|(index, id)| run.required_fixtures[..index].contains(id))
+    {
+        return Err(CanaryFixtureFailure::Config);
+    }
+    if !run.required_fixtures.contains(&case.id) {
+        return Err(CanaryFixtureFailure::Fixture);
+    }
+    let target = Target::checked(run.candidate, package, entry, run.overlay)
+        .map_err(CanaryFixtureFailure::from)?;
+    let effective_scope = effective_scope(scope.clone());
+    host.load(&target.prepared);
+    if let Some(origin) = &target.origin {
+        host.start_entry(origin.clone());
+    }
+    let input_case = LabCase {
+        id: "canary-fixture".to_owned(),
+        text: case.text.clone(),
+        visibility: case.visibility,
+        grader: None,
+        fixtures: Vec::new(),
+    };
+    let args = input(&target.prepared, entry.input, &input_case)
+        .map_err(CanaryFixtureFailure::from)?;
+    if run.cancel.is_cancelled() {
+        return Err(CanaryFixtureFailure::Cancelled);
+    }
+    let options = RecordOptions::new(run.pinned_canary).map_err(|_| CanaryFixtureFailure::Tape)?;
+    let tape = Arc::new(TapeHost::record(Arc::clone(&host) as Arc<dyn Host>, options));
+    let measurement = run_target(
+        &target.prepared,
+        target.entry,
+        args,
+        target.overlay.as_ref(),
+        Limits::default(),
+        &lab_session(&effective_scope),
+        Arc::clone(&tape),
+        &run.cancel,
+    )
+    .map_err(CanaryFixtureFailure::from)?;
+    if run.cancel.is_cancelled() {
+        return Err(CanaryFixtureFailure::Cancelled);
+    }
+    if tape.truncated() {
+        return Err(CanaryFixtureFailure::Tape);
+    }
+    if matches!(&measurement.outcome, Outcome::Raised(_)) {
+        return Err(CanaryFixtureFailure::Reply);
+    }
+    let (answer, failure) = reply(&target.prepared, entry.input, measurement.outcome);
+    if failure.is_some() {
+        return Err(CanaryFixtureFailure::Reply);
+    }
+    Ok(UntrustedText {
+        untrusted: true,
+        text: answer,
+    })
 }
 
 #[allow(
@@ -226,12 +369,17 @@ pub fn evaluate_cancellable(
     check_cancelled(cancel)?;
     let canary = services.canary(CanaryRun {
         pinned_canary: lab.hashes.canary,
+        required_fixtures: &lab.canary_requirements.required_fixtures,
         candidate: &versions.candidate,
         overlay: versions.overlay,
         cancel: cancel.clone(),
     });
     check_cancelled(cancel)?;
-    let canary = check_canary(canary.as_ref());
+    let canary = check_canary(
+        &lab.canary_requirements.required_fixtures,
+        lab.hashes.canary,
+        canary.as_ref(),
+    );
     let cases = lab
         .cases
         .iter()

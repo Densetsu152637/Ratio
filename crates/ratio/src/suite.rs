@@ -9,7 +9,6 @@ use crate::frame::Scope;
 use crate::overlay::{Overlay, Pin};
 use crate::{CancelToken, Limits, ScriptedHost};
 
-mod builtin_canary;
 mod canary;
 mod grader;
 mod host_binding;
@@ -22,9 +21,8 @@ mod runner;
 #[cfg(test)]
 mod tests;
 
-pub use builtin_canary::{BuiltinCanary, UnreadableCall};
 pub use canary::{
-    CanaryEvidence, CanaryFailure, CanaryFixtureOutcome, REQUIRED_CANARY_FIXTURES, check_canary,
+    CanaryEvidence, CanaryFailure, CanaryFixtureOutcome, CanaryRequirements, check_canary,
 };
 pub use grader::{DeterministicGrader, JudgePrompt};
 pub use host_binding::{EvaluationLab, HostLabServices, JudgeRequest, LabCandidate};
@@ -36,7 +34,9 @@ pub use projection::{
 };
 pub use promotion::PromotionRefusal;
 pub use replay::{ReplayArm, ReplayError, ReplayInputs, ReplayPair, replay_pair};
-pub use runner::{RunMeasurement, evaluate, evaluate_cancellable};
+pub use runner::{
+    CanaryFixtureFailure, RunMeasurement, evaluate, evaluate_cancellable, run_canary_fixture,
+};
 
 /// The digests of the selected suite definition, held-out split and canary definition.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,6 +86,8 @@ pub struct LabSpec {
     pub name: String,
     pub package: String,
     pub hashes: SuiteHashes,
+    /// Exact opaque fixture identities required by the pinned host-owned canary.
+    pub canary_requirements: CanaryRequirements,
     pub entry: LabEntry,
     pub cases: Vec<LabCase>,
     pub scope: Scope,
@@ -97,18 +99,36 @@ pub struct LabSpec {
 /// Configuration retained privately by the evaluation host. No candidate-facing API changes it.
 pub struct LabConfig(LabSpec);
 
+pub(super) fn effective_scope(mut scope: Scope) -> Scope {
+    scope.attended = false;
+    scope.memory_writes = false;
+    scope.sees = scope
+        .sees
+        .meet(crate::frame::Sees::NONE.with(crate::frame::SeesItem::Secrets));
+    scope.commitments = ratio_eval::commitments::CommitmentCaps::default();
+    scope
+}
+
 impl LabConfig {
     /// Freeze the pinned suite. Case order is stable by case ID.
     ///
     /// # Errors
     ///
-    /// Rejects empty or ambiguous suite definitions, missing held-out cases and unkeyed tapes.
+    /// Rejects empty or ambiguous suite definitions, missing held-out cases, invalid canary
+    /// requirements and unkeyed tapes.
     pub fn new(mut spec: LabSpec) -> Result<Self, LabError> {
         if spec.name.trim().is_empty()
             || spec.package.is_empty()
             || spec.entry.path.is_empty()
             || spec.entry.name.is_empty()
             || spec.redaction_key == [0; 32]
+            || spec.hashes.canary == [0; 32]
+            || spec.canary_requirements.required_fixtures.is_empty()
+            || spec
+                .canary_requirements
+                .required_fixtures
+                .iter()
+                .any(|id| id.trim().is_empty())
             || !spec
                 .cases
                 .iter()
@@ -120,19 +140,22 @@ impl LabConfig {
         {
             return Err(LabError::Config);
         }
+        spec.canary_requirements.required_fixtures.sort();
+        if spec
+            .canary_requirements
+            .required_fixtures
+            .windows(2)
+            .any(|pair| pair[0] == pair[1])
+        {
+            return Err(LabError::Config);
+        }
         spec.cases.sort_by(|a, b| a.id.cmp(&b.id));
         if spec.cases.iter().any(|case| case.id.is_empty())
             || spec.cases.windows(2).any(|pair| pair[0].id == pair[1].id)
         {
             return Err(LabError::Config);
         }
-        spec.scope.attended = false;
-        spec.scope.memory_writes = false;
-        spec.scope.sees = spec
-            .scope
-            .sees
-            .meet(crate::frame::Sees::NONE.with(crate::frame::SeesItem::Secrets));
-        spec.scope.commitments = ratio_eval::commitments::CommitmentCaps::default();
+        spec.scope = effective_scope(spec.scope);
         Ok(Self(spec))
     }
 }
@@ -174,9 +197,12 @@ pub struct LabRun<'a> {
     pub seed: [u8; 32],
 }
 
-/// The already checked candidate and the pinned canary to run against it.
+/// The checked candidate and trusted requirements for the pinned canary to run against it.
 pub struct CanaryRun<'a> {
+    /// The digest selected by the trusted suite loader.
     pub pinned_canary: [u8; 32],
+    /// Opaque fixture identities authenticated by the trusted suite loader.
+    pub required_fixtures: &'a [String],
     pub candidate: &'a Version<'a>,
     pub overlay: Option<LabOverlay<'a>>,
     /// The evaluation's cancellation. A long canary stops and returns `None` when it is set.
