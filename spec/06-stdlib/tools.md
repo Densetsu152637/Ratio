@@ -152,9 +152,10 @@ accepted ticket has no result yet. `ToolCompletion` pairs a ticket with the actu
 reports delivered, duplicate and rejected items. Cursors and delivery identity are stable so a
 consumer may resume after interruption without repeating work or appending a result twice.
 
-Across all active runs, a host may have at most 128 accepted, nonterminal calls. A batch that
+Across all active runs, a host may have at most 256 accepted, nonterminal calls. A batch that
 would exceed that bound is rejected atomically before any call in that batch starts; it is not
-partially admitted. A smaller batch may be started while earlier calls remain active. Starting
+partially admitted. A smaller batch may be started while earlier calls remain active. There is no separate per-agent or per-queue call cap.
+Starting
 work does not create a provisional `ToolResult`: only the terminal outcome is delivered to the
 canonical conversation. The App host may project a provider-closed pending-ticket observation
 for continuation display, but that host projection is not a Ratio result or a tape conversation
@@ -164,7 +165,7 @@ For example, if A and B start together and B finishes first, the harness takes a
 then resumes the model while A remains active. A later model response can start C in the same
 run. If the model instead returns a final answer, the run and A's ticket remain live; the final
 answer does not cancel, drop, or reissue A. A lone long call likewise need not block unrelated
-work. The same rules hold for any submitted batch of up to 128 calls. After a restart, a consumer
+work. The same rules hold for any submitted batch of up to 256 calls. After a restart, a consumer
 uses the stable run, ticket and cursor to continue taking completions and idempotently deliver
 them. On explicit cancellation, abort-class calls are asked to stop and count as terminal only
 after the host acknowledges; drain-class calls remain active until they finish within their

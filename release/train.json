@@ -22,6 +22,18 @@
     {
       "id": "RLIB-STD",
       "commit": "a1fcb0f7e7215dcb2fa10fb6d710df53eeb7a944"
+    },
+    {
+      "id": "RLIB-SPAWN-CONTEXT",
+      "commit": "6d2eaa8332598d9d237d3316db6a0ba5d75d9758"
+    },
+    {
+      "id": "RLIB-WORKFLOW-LIMIT",
+      "commit": "69d469a27fd3a68d0e9fdb34f526592ab3df09b6"
+    },
+    {
+      "id": "RLIB-AGENT-WAITS",
+      "commit": "05b9ca51371a22168b86662a46b3fa88f35b3fd2"
     }
   ]
 }

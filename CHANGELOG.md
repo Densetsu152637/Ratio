@@ -3,18 +3,21 @@
 Notable changes to the `ratio-lang` crates. Each slice's details are in `spec/README.md`
 (the draft notes) and the crates' READMEs.
 
-## 0.12.5 (unreleased)
+## 0.12.8 (unreleased)
 
 ### Added
 
 - RLIB-ASYNC: Specify opt-in asynchronous tool runs with bounded admission, terminal-result delivery, stable resume cursors, cancellation semantics, and tape v10 replay compatibility.
 - RLIB-CONTRACT: Add source-qualified, version- and digest-pinned workflow library exports for task, turn, and verifier entries, with checked selection and invocation/result contract helpers.
 - RLIB-STD: Expose the embedded standard packages as source-qualified, version- and closure-pinned workflow libraries with checked named exports.
+- RLIB-SPAWN-CONTEXT: Add typed child-context selection for spawned tasks, including fresh context and validated transcript excerpts bound into spawn requests.
 
 ### Changed
 
 - CI-RATIO-PROMOTE: Add tested-promotion workflows and candidate and release eligibility checks.
 - RLIB-HOST-POLICY: Keep evaluation generic by accepting host-owned canary requirements and validating evidence against the pinned digest and exact fixture set.
+- RLIB-WORKFLOW-LIMIT: Remove default fan-out caps; omitted limits use the available branch or input count within frame and host limits, and agents.map leaves concurrency to the host.
+- RLIB-AGENT-WAITS: Queue accepted asynchronous tool requests without per-agent or queue caps; hosts limit active effects to 256 across the session and promote queued requests as capacity opens, while completion pages remain capped at 128.
 
 ## 0.12.0
 
