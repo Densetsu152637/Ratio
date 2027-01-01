@@ -3,12 +3,18 @@
 Notable changes to the `ratio-lang` crates. Each slice's details are in `spec/README.md`
 (the draft notes) and the crates' READMEs.
 
-## 0.12.3
+## 0.12.5 (unreleased)
 
 ### Added
 
-- Export the embedded standard packages as pinned workflow libraries with checked named exports.
-- Add source-qualified, version- and digest-pinned workflow library exports for task, turn and verifier entries, with checked selection and invocation/result helpers.
+- RLIB-ASYNC: Specify opt-in asynchronous tool runs with bounded admission, terminal-result delivery, stable resume cursors, cancellation semantics, and tape v10 replay compatibility.
+- RLIB-CONTRACT: Add source-qualified, version- and digest-pinned workflow library exports for task, turn, and verifier entries, with checked selection and invocation/result contract helpers.
+- RLIB-STD: Expose the embedded standard packages as source-qualified, version- and closure-pinned workflow libraries with checked named exports.
+
+### Changed
+
+- CI-RATIO-PROMOTE: Add tested-promotion workflows and candidate and release eligibility checks.
+- RLIB-HOST-POLICY: Keep evaluation generic by accepting host-owned canary requirements and validating evidence against the pinned digest and exact fixture set.
 
 ## 0.12.0
 

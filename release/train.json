@@ -8,8 +8,16 @@
       "commit": "cfcad5cb20811a7fe147496d51ec17875dd446b7"
     },
     {
+      "id": "RLIB-ASYNC",
+      "commit": "e2fe9238ca302f9b7ce9b4906c541728d4d99590"
+    },
+    {
       "id": "RLIB-CONTRACT",
       "commit": "bc5a84c98de68d83ec39c8478b8c09830de8bfbc"
+    },
+    {
+      "id": "RLIB-HOST-POLICY",
+      "commit": "f2dea4fbce995d08b7a3812e8c175668b4337da4"
     },
     {
       "id": "RLIB-STD",
