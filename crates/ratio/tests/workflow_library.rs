@@ -11,30 +11,18 @@ use ratio::{
     WorkflowExport, WorkflowKind, WorkflowLibrary, WorkflowLibraryError, block_on,
 };
 
-const TASK: &str = r#"
-@task
-pub harness shared(task: TaskInput) -> Report
-  with { context: main }
-{
-  trace.event("workflow.decision", { decision: "finish" })
-  let conv = context.main()
-  context.append_task(conv, task)
-  { text: "ok", ok: true, unfinished: false }
-}
-
-@turn
-pub harness on_turn(turn: Turn) -> Reply
-  with { context: main }
-{
-  let conv = context.main()
-  context.append_turn(conv, turn)
-  { text: "ready", status: ReplyStatus.done }
-}
-
-pub fn verify(report: Report) -> Bool { report.ok }
+const TASK: &str = concat!(
+    include_str!("../../../conformance/workflow-library/task.ratio"),
+    "\n",
+    include_str!("../../../conformance/workflow-library/turn.ratio"),
+    "\n",
+    include_str!("../../../conformance/workflow-library/verify.ratio"),
+    "\n",
+    r#"
 pub fn required(value: Int) -> Int { value }
 pub fn defaulted(value: Int = 1) -> Int { value }
-"#;
+"#
+);
 
 fn source_package(name: &str) -> PackageId {
     PackageId::new(Source::User, PackageName::parse(name).unwrap())
@@ -268,6 +256,12 @@ fn pinned_export_replays_recorded_host_effect_once_and_keeps_output() {
         )
         .unwrap();
     let prepared = Arc::new(ratio::prepare(&program).unwrap());
+    let entry = prepared
+        .find_in("user:first", "main.ratio", "shared")
+        .unwrap();
+    assert!(prepared
+        .validate_workflow_result(entry, &Value::int(7))
+        .is_err());
     let capabilities = resolved
         .export()
         .contract
@@ -307,6 +301,38 @@ fn pinned_export_replays_recorded_host_effect_once_and_keeps_output() {
         assert_eq!(refusal.err(), Some(expected));
         assert_eq!(effect_calls.load(Ordering::SeqCst), 0);
     }
+    let bad_effects = Arc::new(AtomicUsize::new(0));
+    let bad_host = Arc::new(ScriptedHost::new("workflow-library", Scope::session()));
+    let observed = Arc::clone(&bad_effects);
+    bad_host.operation_handler(move |_, _| {
+        observed.fetch_add(1, Ordering::SeqCst);
+        Some(Ok(Value::unit()))
+    });
+    let mut malformed_args = task_args(&prepared);
+    malformed_args[0] = Value::record(vec![
+        ("brief", Value::text("Review")),
+        ("title", Value::int(7)),
+        (
+            "access",
+            prepared.enum_value("Access", "read", None).unwrap(),
+        ),
+        ("follow_up", Value::bool(false)),
+        ("keys", Value::list(Vec::new()).unwrap()),
+    ])
+    .unwrap();
+    let rejected = block_on(resolved.invoke(
+        malformed_args,
+        resolved.export().contract.input,
+        &capabilities,
+        Limits::default(),
+        CancelToken::new(),
+        &bad_host.session(),
+        Arc::clone(&bad_host) as Arc<dyn Host>,
+        None,
+    ));
+    assert_eq!(rejected.err(), Some(WorkflowLibraryError::Contract));
+    assert_eq!(bad_effects.load(Ordering::SeqCst), 0);
+
     let calls = Arc::new(AtomicUsize::new(0));
     let host = Arc::new(ScriptedHost::new("workflow-library", Scope::session()));
     host.op("context.main", Ok(Value::int(5)));

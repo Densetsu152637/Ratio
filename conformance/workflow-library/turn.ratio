@@ -1,8 +1,8 @@
 @turn
-pub harness turn(turn: Turn) -> Reply
+pub harness on_turn(turn: Turn) -> Reply
   with { context: main }
 {
   let conv = context.main()
   context.append_turn(conv, turn)
-  { text: "ready" }
+  { text: "ready", status: ReplyStatus.done }
 }

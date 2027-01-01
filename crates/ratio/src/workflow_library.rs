@@ -286,9 +286,12 @@ impl<'a> ResolvedWorkflow<'a> {
         cancel: CancelToken,
         session: &Session,
         host: Arc<dyn Host>,
-        tape: Option<Arc<dyn crate::Tape>>,
+        tape: Option<Arc<dyn crate::tape::Tape>>,
     ) -> Result<Finished, WorkflowLibraryError> {
         self.preflight(input_digest, capabilities)?;
+        self.prepared
+            .validate_workflow_args(self.entry, &args)
+            .map_err(|_| WorkflowLibraryError::Contract)?;
         let mut evaluation = crate::evaluate_with(
             Arc::clone(&self.prepared),
             self.entry,
@@ -304,7 +307,12 @@ impl<'a> ResolvedWorkflow<'a> {
         }
         let finished = evaluation.await;
         match &finished.outcome {
-            Outcome::Returned(_) => self.validate_result(Ok(self.export.contract.output))?,
+            Outcome::Returned(value) => {
+                self.prepared
+                    .validate_workflow_result(self.entry, value)
+                    .map_err(|_| WorkflowLibraryError::Contract)?;
+                self.validate_result(Ok(self.export.contract.output))?;
+            }
             Outcome::Raised(error) => {
                 let kind = error.kind(&self.prepared);
                 self.validate_result(Err(&kind))?;

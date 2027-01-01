@@ -189,7 +189,7 @@ impl Lowerer<'_> {
                 }
                 _ => Vec::new(),
             };
-            let signature = self.workflow_signature(index, required);
+            let signature = self.workflow_signature(index, required)?;
             self.prog.workflow_signatures.push(signature);
         }
         Ok(Some(Item {
@@ -202,35 +202,39 @@ impl Lowerer<'_> {
     }
 
     fn workflow_signature(
-        &self,
+        &mut self,
         index: usize,
         required: Vec<bool>,
-    ) -> crate::ir::WorkflowSignature {
+    ) -> Res_<crate::ir::WorkflowSignature> {
         let item = crate::ir::ItemId {
             module: u32::try_from(self.module.0).unwrap_or(u32::MAX),
             item: u32::try_from(index).unwrap_or(u32::MAX),
         };
         let Some(ty) = self.table().items.get(index).copied().flatten() else {
-            return crate::ir::WorkflowSignature {
+            return Ok(crate::ir::WorkflowSignature {
                 item,
                 input_digest: None,
+                input_types: Vec::new(),
                 required,
                 output_digest: None,
+                output_type: None,
                 capabilities: Vec::new(),
                 errors: Vec::new(),
-            };
+            });
         };
         let (params, returns) = match self.checked.types.get(ty) {
-            Ty::Fn(params, returns) | Ty::Harness(params, returns) => (params, *returns),
+            Ty::Fn(params, returns) | Ty::Harness(params, returns) => (params.clone(), *returns),
             _ => {
-                return crate::ir::WorkflowSignature {
+                return Ok(crate::ir::WorkflowSignature {
                     item,
                     input_digest: None,
+                    input_types: Vec::new(),
                     required,
                     output_digest: None,
+                    output_type: None,
                     capabilities: Vec::new(),
                     errors: Vec::new(),
-                };
+                });
             }
         };
         let mut types = self.checked.types.clone();
@@ -250,6 +254,11 @@ impl Lowerer<'_> {
         let output_digest = ratio_check::canonical_form(&mut types, returns)
             .ok()
             .map(|schema| ratio_check::sha256(schema.as_bytes()));
+        let input_types = params
+            .iter()
+            .map(|param| self.type_index(*param))
+            .collect::<Res_<Vec<_>>>()?;
+        let output_type = self.type_index(returns)?;
         let mut capabilities = self
             .checked
             .summary(self.module, index)
@@ -266,14 +275,16 @@ impl Lowerer<'_> {
             .unwrap_or_default();
         capabilities.sort();
         capabilities.dedup();
-        crate::ir::WorkflowSignature {
+        Ok(crate::ir::WorkflowSignature {
             item,
             input_digest,
+            input_types,
             required,
             output_digest,
+            output_type: Some(output_type),
             capabilities,
             errors: Vec::new(),
-        }
+        })
     }
 
     /// A harness: the declared configuration is evaluated with the parameters bound, in the

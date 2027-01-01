@@ -145,6 +145,7 @@ fn skeleton(program: &ir::Program, enums: Vec<PEnum>, rt: Runtime) -> Prepared {
             c
         },
         signatures: HashMap::new(),
+        workflow_signatures: HashMap::new(),
         tools: std::collections::BTreeMap::new(),
         authored: program
             .packages
@@ -179,6 +180,11 @@ fn prepare_on(program: &ir::Program, max_depth: usize) -> Result<Prepared, Prepa
         too_deep: false,
     };
     p.number_items();
+    for signature in &program.workflow_signatures {
+        if let Some(index) = p.item_index.get(&signature.item) {
+            p.out.workflow_signatures.insert(*index, signature.clone());
+        }
+    }
     p.out.slot_tune_selection = super::slots::SlotTuneSelection::new(program, &p.item_index);
     p.prepare_items();
     p.record_signatures();

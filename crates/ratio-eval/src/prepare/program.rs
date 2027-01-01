@@ -38,6 +38,8 @@ pub struct Prepared {
     pub(crate) closures: Vec<LoadedPackage>,
     /// Each harness's signature, by its item index ([`Entry`]).
     pub(crate) signatures: HashMap<u32, ir::Signature>,
+    /// Checked callable signatures for public workflow exports, by prepared item index.
+    pub(crate) workflow_signatures: HashMap<u32, ir::WorkflowSignature>,
     /// The program's Ratio tools (R-HL/S1), by the name a model calls them by.
     pub(crate) tools: std::collections::BTreeMap<Arc<str>, crate::ratio_tools::PTool>,
     /// The authored packages of the program, by name (from their source, chapter 07).
@@ -90,6 +92,74 @@ pub struct LoadedProgram {
 }
 
 impl Prepared {
+    /// Checks actual positional values against the compiled workflow entry signature.
+    ///
+    /// This must run before starting the entry: host effects can occur as soon as its body
+    /// executes.
+    ///
+    /// # Errors
+    ///
+    /// Returns `WorkflowValueError` if the entry has no checked signature, arguments are
+    /// missing or extra, or any supplied value does not match its declared type.
+    pub fn validate_workflow_args(
+        &self,
+        entry: Entry,
+        args: &[Value],
+    ) -> Result<(), WorkflowValueError> {
+        let signature = self
+            .workflow_signatures
+            .get(&entry.0)
+            .ok_or(WorkflowValueError)?;
+        if args.len() > signature.input_types.len()
+            || signature
+                .required
+                .iter()
+                .enumerate()
+                .any(|(i, required)| *required && i >= args.len())
+        {
+            return Err(WorkflowValueError);
+        }
+        let heap = crate::heap::Heap::unmetered();
+        for (value, ty) in args.iter().zip(&signature.input_types) {
+            self.validate_workflow_value(&heap, value, *ty)?;
+        }
+        Ok(())
+    }
+
+    /// Checks an actual returned value against the compiled workflow output type.
+    ///
+    /// # Errors
+    ///
+    /// Returns `WorkflowValueError` if the entry has no checked output signature or the value
+    /// does not match it.
+    pub fn validate_workflow_result(
+        &self,
+        entry: Entry,
+        value: &Value,
+    ) -> Result<(), WorkflowValueError> {
+        let signature = self
+            .workflow_signatures
+            .get(&entry.0)
+            .ok_or(WorkflowValueError)?;
+        let ty = signature.output_type.ok_or(WorkflowValueError)?;
+        let heap = crate::heap::Heap::unmetered();
+        self.validate_workflow_value(&heap, value, ty)
+    }
+
+    fn validate_workflow_value(
+        &self,
+        heap: &crate::Heap,
+        value: &Value,
+        ty: u32,
+    ) -> Result<(), WorkflowValueError> {
+        let encoded =
+            crate::json::encode(self, heap, value, ty, &[], 0).map_err(|_| WorkflowValueError)?;
+        match crate::json::decode(self, heap, &encoded, ty).map_err(|_| WorkflowValueError)? {
+            Ok(_) => Ok(()),
+            Err(_) => Err(WorkflowValueError),
+        }
+    }
+
     pub(crate) fn needs_typed_agent_reports(&self) -> bool {
         self.nodes.iter().any(|node| {
             matches!(&node.kind, PKind::Effect { name, .. } if crate::model::agent_reports::uses_reports(name))
@@ -408,6 +478,18 @@ impl Prepared {
 /// An item to start an evaluation at (see [`Prepared::find`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Entry(pub(crate) u32);
+
+/// A workflow argument or result did not satisfy its compiled signature.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WorkflowValueError;
+
+impl std::fmt::Display for WorkflowValueError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("workflow value does not match its checked signature")
+    }
+}
+
+impl std::error::Error for WorkflowValueError {}
 
 /// The Lite flag of module `module` in `flags`; a module outside the table is Lite (fail closed).
 fn lite_flag(flags: &[bool], module: usize) -> bool {

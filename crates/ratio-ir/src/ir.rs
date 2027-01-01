@@ -49,10 +49,14 @@ pub struct WorkflowSignature {
     pub item: ItemId,
     /// Canonical ordered parameter schema digest, if schema-able.
     pub input_digest: Option<[u8; 32]>,
+    /// Runtime type indexes for each argument, in declaration order.
+    pub input_types: Vec<u32>,
     /// Whether each input is required, in the same order as its input schema.
     pub required: Vec<bool>,
     /// Canonical return schema digest, if schema-able.
     pub output_digest: Option<[u8; 32]>,
+    /// Runtime return type index when the return schema is available.
+    pub output_type: Option<u32>,
     /// Transitive checked effects and tool names, in canonical order.
     pub capabilities: Vec<String>,
     /// Checked runtime error kinds that can cross the entry boundary.
