@@ -18,7 +18,8 @@ use crate::frame::{Amounts, FrameCtx, Reservation};
 use crate::host::bridge::{self, Call};
 use crate::host::{
     CancelClass, ChatRequest, ConvId, Countable, EffectCtx, EffectKey, Guard, Host, HostError,
-    HostFuture, MAX_DRAIN, ModelRequest, ToolCall, ToolClass, ToolCompletion, ToolInvocation,
+    HostFuture, MAX_DRAIN, MAX_TOOL_COMPLETION_PAGE, ModelRequest, ToolCall, ToolClass,
+    ToolCompletion, ToolInvocation,
     ToolRun, ToolStartRequest, Usage,
 };
 use crate::machine::{CancelToken, EffectRequest};
@@ -103,7 +104,7 @@ fn async_tool_limit(op: &crate::host::Operation) -> usize {
         .find(|(key, _)| &**key == "limit")
         .and_then(|(_, value)| value.as_int())
         .and_then(|n| usize::try_from(n).ok())
-        .unwrap_or(128)
+        .unwrap_or(MAX_TOOL_COMPLETION_PAGE)
 }
 
 fn async_tool_start(

@@ -5,7 +5,8 @@ use std::time::Instant;
 
 use super::{
     ApprovalRequest, ChatRequest, ConvId, ConvSelector, Countable, Digest, EffectCtx, EffectKey,
-    FrameOutcome, HostError, HostFuture, Labelled, ModelCard, ModelRef, ModelRequest,
+    FrameOutcome, HostError, HostFuture, Labelled, MAX_ACTIVE_TOOL_EFFECTS_PER_SESSION,
+    MAX_TOOL_COMPLETION_PAGE, ModelCard, ModelRef, ModelRequest,
     ModelResponse, ModelStream, OpFamily, Operation, RatioEvent, StreamEnd, StreamItem, TokenCount,
     ToolClass, ToolCompletion, ToolDeliveryReceipt, ToolInvocation, ToolOutcome, ToolRun,
     ToolStartReceipt, ToolStartRequest, ToolTake, WallClock, unsupported,
@@ -170,24 +171,25 @@ pub trait Host: Send + Sync + 'static {
     fn tool_class(&self, frame: &FrameCtx, tool: &str) -> ToolClass;
 
     /// Whether this host implements the opt-in asynchronous tool-run contract
-    /// (`HOST_API_VERSION` 14). The default is false. This query is side-effect free and lets
+    /// (`HOST_API_VERSION` 15). The default is false. This query is side-effect free and lets
     /// an opt-in Ratio workflow refuse the mode before it starts any tool.
     fn offers_async_tools(&self) -> bool {
         false
     }
 
     /// Starts provider calls in a durable asynchronous run. Repeating the same effect key and
-    /// request fingerprint returns the same receipt and never launches a duplicate call. Before
-    /// any host per-call policy hook or external effect, the host atomically reserves capacity
-    /// against [`MAX_ASYNC_TOOL_CALLS`] for this agent owner, counting only eligible indices.
-    /// The owner is derived from the host's own turn/frame lineage, never from a caller field;
-    /// all runs for one agent share the limit, while the parent and each child agent have
-    /// separate limits. A batch that would take this owner over the limit is rejected whole
-    /// without changing existing runs or tickets. For an admitted batch, apply the same tool
-    /// offer, authorization, argument, and cancellation-class rules as `call_tool` to each
-    /// eligible call independently; report child refusals with their original `input_index`, call
-    /// id and name in `rejected`. The full request and eligibility list are part of the
-    /// idempotency fingerprint. A refusal is not a terminal tool result.
+    /// request fingerprint returns the same receipt and never duplicates a queued call or tool
+    /// effect. The host accepts calls into an unbounded session queue; queued calls do not consume
+    /// active-effect capacity. Before starting queued work, the host atomically reserves one of
+    /// [`MAX_ACTIVE_TOOL_EFFECTS_PER_SESSION`] slots shared by the session's parent and all child
+    /// agents. There is no per-agent cap. On terminal completion, including an acknowledged
+    /// abort, the host refunds that slot exactly once and wakes eligible queued work. Agent
+    /// creation and waits remain serviceable while all slots are occupied. The owner is derived
+    /// from host-owned session and frame records, never caller fields. Apply the same tool offer,
+    /// authorization, argument, and cancellation-class rules as `call_tool` to each eligible call
+    /// independently; report child refusals with their original `input_index`, call id and name
+    /// in `rejected`. The full request and eligibility list are part of the idempotency
+    /// fingerprint. A refusal is not a terminal tool result.
     fn start_tools(
         self: Arc<Self>,
         frame: FrameCtx,
@@ -212,8 +214,8 @@ pub trait Host: Send + Sync + 'static {
     }
 
     /// Adds fresh provider calls to an existing run, preserving prior tickets and run-global
-    /// ordinals. The host verifies that the frame belongs to the run's recorded owner. The same
-    /// per-owner limit, atomic over-limit rejection, and per-child policy checks as
+    /// ordinals. The host verifies that the session and frame belong to the run's recorded owner.
+    /// The queued-work and shared active-effect rules and per-call policy checks from
     /// [`Host::start_tools`] apply. An admission error leaves the prior run intact.
     fn start_more_tools(
         self: Arc<Self>,
@@ -233,7 +235,7 @@ pub trait Host: Send + Sync + 'static {
     }
 
     /// Returns immediately with a stable page of completions after `after`. Repeating the same
-    /// cursor returns the same page. `limit` is bounded by [`MAX_ASYNC_TOOL_CALLS`].
+    /// cursor returns the same page. `limit` is bounded by [`MAX_TOOL_COMPLETION_PAGE`].
     fn take_tools(
         self: Arc<Self>,
         frame: FrameCtx,
@@ -262,9 +264,10 @@ pub trait Host: Send + Sync + 'static {
         })
     }
 
-    /// Waits on the host's completion notification and returns the next page after `after`.
-    /// Implementations must register the caller's waker and suspend only this caller; busy
-    /// polling and blocking a runtime thread are not permitted.
+    /// Waits on the host's completion notification and returns the next page after `after`, with
+    /// no more than [`MAX_TOOL_COMPLETION_PAGE`] completions. Implementations must register the
+    /// caller's waker and suspend only this caller; busy polling and blocking a runtime thread
+    /// are not permitted.
     fn await_tools_next(
         self: Arc<Self>,
         frame: FrameCtx,
@@ -288,9 +291,11 @@ pub trait Host: Send + Sync + 'static {
         })
     }
 
-    /// Requests cancellation and returns only confirmed terminal completions. Abort-class work
+    /// Requests cancellation for a run owned by the host-derived session and agent identity and
+    /// returns only confirmed terminal completions. Abort-class work
     /// is reported stopped only after host acknowledgement; drain-class work remains outstanding
-    /// until completion. Cancellation never claims to undo side effects already performed.
+    /// until completion. The returned page is capped at [`MAX_TOOL_COMPLETION_PAGE`]. Cancellation
+    /// never claims to undo side effects already performed.
     fn cancel_tools(
         self: Arc<Self>,
         frame: FrameCtx,
@@ -304,8 +309,9 @@ pub trait Host: Send + Sync + 'static {
         })
     }
 
-    /// Idempotently records terminal completion notices for the bound conversation. A repeat
-    /// delivery of the same ticket/completion is acknowledged as a duplicate, not appended twice.
+    /// Idempotently records terminal completion notices for the bound conversation after
+    /// verifying the host-derived session and agent identity that owns the run. A repeat delivery
+    /// of the same ticket/completion is acknowledged as a duplicate, not appended twice.
     fn deliver_tools(
         self: Arc<Self>,
         frame: FrameCtx,

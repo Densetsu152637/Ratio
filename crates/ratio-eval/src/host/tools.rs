@@ -23,9 +23,12 @@ pub(crate) const RESULTS_FIELD: &str = "tool_results";
 /// (`ModelFailed`), so a reply and its tape entry are bounded.
 pub const MAX_TOOL_CALLS: usize = 1024;
 
-/// Maximum active asynchronous tool calls for one host-owned agent runtime/frame lineage,
-/// shared across that owner's runs. Parent and child agents each have their own allowance.
-pub const MAX_ASYNC_TOOL_CALLS: usize = 128;
+/// Maximum running asynchronous tool effects for one host-owned session, shared by its parent
+/// agent and every child agent. Queued and terminal calls do not consume this allowance.
+pub const MAX_ACTIVE_TOOL_EFFECTS_PER_SESSION: usize = 256;
+
+/// Maximum completions returned by one asynchronous tool page.
+pub const MAX_TOOL_COMPLETION_PAGE: usize = 128;
 
 /// A tool call a model requested: its id (what its result answers), the tool's name and the
 /// arguments, a JSON object as the model wrote it, with their secrecy labels.

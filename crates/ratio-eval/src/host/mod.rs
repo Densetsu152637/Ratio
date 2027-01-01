@@ -72,7 +72,8 @@ pub use models::{
 };
 pub(crate) use tools::read_results as tools_read_results;
 pub use tools::{
-    CallOutcome, MAX_ASYNC_TOOL_CALLS, MAX_TOOL_CALLS, ToolAdmissionFailure, ToolCall,
+    CallOutcome, MAX_ACTIVE_TOOL_EFFECTS_PER_SESSION, MAX_TOOL_COMPLETION_PAGE, MAX_TOOL_CALLS,
+    ToolAdmissionFailure, ToolCall,
     ToolCompletion, ToolDeliveryReceipt, ToolResult, ToolRun, ToolStartReceipt, ToolStartRequest,
     ToolTake, ToolTicket, answered_in, tool_calls_in,
 };
