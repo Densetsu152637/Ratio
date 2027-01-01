@@ -1,0 +1,38 @@
+name: Signal experimental merge for promotion
+
+on:
+  pull_request:
+    types: [closed]
+    branches: [experimental]
+
+# This event workflow only asks trusted main to re-read the merged PR. It has no repository write
+# permission and never checks out the event revision.
+permissions:
+  actions: write
+
+concurrency:
+  group: ci-ratio-promote-signal
+  cancel-in-progress: false
+
+jobs:
+  signal:
+    if: >-
+      github.event.pull_request.merged == true &&
+      github.event.pull_request.base.ref == 'experimental' &&
+      github.event.pull_request.base.repo.full_name == github.repository &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.repository == 'Densetsu152637/Ratio'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Dispatch the trusted main writer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SOURCE_PR: ${{ github.event.pull_request.number }}
+          SOURCE_MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+        run: >-
+          gh api --method POST "repos/$REPO/actions/workflows/promote-main.yml/dispatches"
+          -f ref=refs/heads/main
+          -f "inputs[source_pr]=$SOURCE_PR"
+          -f "inputs[source_merge_sha]=$SOURCE_MERGE_SHA"

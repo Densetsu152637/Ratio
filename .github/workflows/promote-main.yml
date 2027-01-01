@@ -1,0 +1,51 @@
+name: Promote tested experimental candidate
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_pr:
+        description: Merged experimental pull request number
+        required: true
+        type: string
+      source_merge_sha:
+        description: Experimental merge commit supplied by the signal
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-ratio-promote-writer
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    permissions:
+      actions: write
+      checks: read
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: refs/heads/main
+      - id: trusted-main
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Validate source PR, prove exact full-suite candidate and merge normally
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_API_URL: ${{ github.api_url }}
+          SOURCE_PR: ${{ inputs.source_pr }}
+          SOURCE_MERGE_SHA: ${{ inputs.source_merge_sha }}
+          PROMOTION_HELPER_SHA: ${{ steps.trusted-main.outputs.sha }}
+        run: |
+          if [ ! -f scripts/ci/promotion.py ]; then
+            echo "::error::trusted main promotion helper is not installed; refusing promotion"
+            exit 1
+          fi
+          python3 scripts/ci/promotion.py promote
