@@ -80,10 +80,13 @@ A run assigns each accepted call a stable `ToolTicket` with a run-wide ordinal a
 call id and tool name. Admission receipts distinguish accepted tickets from rejected admissions;
 a rejection is an admission failure, not a terminal `ToolResult`, while acceptance never
 fabricates a pending `ToolResult`. A completion carries the ticket and the actual terminal
-`ToolResult`. The aggregate
-active-call limit is 128 across starts. An over-limit batch is rejected atomically before its
-calls have effects. `start_more` adds fresh calls from a later model response to the same run and
-ordinal sequence.
+`ToolResult`. The active-call limit is 128 per host-owned agent runtime/frame lineage, shared
+across every run owned by that agent. The host derives and binds the owner from its own
+turn/frame records; the run id and caller arguments do not choose the owner. A parent agent and
+each child agent have separate limits, so there is no session-wide sum. An over-limit batch is
+rejected atomically before its calls have effects, including a batch that would raise one owner's
+active count from 127 to 129. `start_more` adds fresh calls from a later model response to the
+same run and ordinal sequence and consumes that same owner's allowance.
 
 `take` is cursor-based and idempotent. `await_next` is waker-driven and waits for an available
 page instead of polling. Delivery pairs actual terminal results with conversation calls;

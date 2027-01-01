@@ -179,13 +179,15 @@ pub trait Host: Send + Sync + 'static {
     /// Starts provider calls in a durable asynchronous run. Repeating the same effect key and
     /// request fingerprint returns the same receipt and never launches a duplicate call. Before
     /// any host per-call policy hook or external effect, the host atomically reserves capacity
-    /// against the 128 aggregate active-call limit across all runs, counting only eligible
-    /// indices. An over-limit request rejects the whole addition without changing existing runs
-    /// or tickets. For an admitted batch, apply the same tool offer, authorization, argument,
-    /// and cancellation-class rules as `call_tool` to each eligible call independently; report
-    /// child refusals with their original `input_index`, call id and name in `rejected`. The full
-    /// request and eligibility list are part of the idempotency fingerprint. A refusal is not a
-    /// terminal tool result.
+    /// against [`MAX_ASYNC_TOOL_CALLS`] for this agent owner, counting only eligible indices.
+    /// The owner is derived from the host's own turn/frame lineage, never from a caller field;
+    /// all runs for one agent share the limit, while the parent and each child agent have
+    /// separate limits. A batch that would take this owner over the limit is rejected whole
+    /// without changing existing runs or tickets. For an admitted batch, apply the same tool
+    /// offer, authorization, argument, and cancellation-class rules as `call_tool` to each
+    /// eligible call independently; report child refusals with their original `input_index`, call
+    /// id and name in `rejected`. The full request and eligibility list are part of the
+    /// idempotency fingerprint. A refusal is not a terminal tool result.
     fn start_tools(
         self: Arc<Self>,
         frame: FrameCtx,
@@ -210,8 +212,9 @@ pub trait Host: Send + Sync + 'static {
     }
 
     /// Adds fresh provider calls to an existing run, preserving prior tickets and run-global
-    /// ordinals. The same aggregate limit, atomic over-limit rejection, and per-child policy
-    /// checks as [`Host::start_tools`] apply. An admission error leaves the prior run intact.
+    /// ordinals. The host verifies that the frame belongs to the run's recorded owner. The same
+    /// per-owner limit, atomic over-limit rejection, and per-child policy checks as
+    /// [`Host::start_tools`] apply. An admission error leaves the prior run intact.
     fn start_more_tools(
         self: Arc<Self>,
         frame: FrameCtx,
@@ -230,7 +233,7 @@ pub trait Host: Send + Sync + 'static {
     }
 
     /// Returns immediately with a stable page of completions after `after`. Repeating the same
-    /// cursor returns the same page. `limit` is bounded by the shared runtime's 128-call cap.
+    /// cursor returns the same page. `limit` is bounded by [`MAX_ASYNC_TOOL_CALLS`].
     fn take_tools(
         self: Arc<Self>,
         frame: FrameCtx,
