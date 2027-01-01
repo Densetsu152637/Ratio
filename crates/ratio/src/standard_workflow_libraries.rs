@@ -17,16 +17,18 @@ const EXPORTS: &[(&str, WorkflowKind, &str)] = &[
     ("workflow", WorkflowKind::Verify, "agent_options"),
 ];
 
-/// Builds manifests for the standard packages present in this Ratio release.
+/// Builds manifests for all seven standard packages embedded in this Ratio release.
 ///
-/// Each manifest uses the embedded package version and the matching checked package closure
-/// digest. Entries are named exports from the shipped `std` sources. This function only reads
-/// package and signature metadata; it does not run any workflow.
+/// `program` must be the lowered result of a clean check that loaded all seven packages, usually
+/// through a user package importing each one. Each manifest uses the embedded package version
+/// and matching checked package closure digest. This function only reads package and signature
+/// metadata; it does not run any workflow.
 ///
 /// # Errors
 ///
-/// Returns an error if an embedded package is missing from the checked program or an export
-/// lacks valid workflow signature metadata.
+/// Returns [`WorkflowLibraryError::PackagePin`] if any embedded package is missing from the
+/// checked program, or [`WorkflowLibraryError::Contract`] if an export lacks valid workflow
+/// signature metadata.
 pub fn std_workflow_libraries(
     program: &ir::Program,
 ) -> Result<Vec<WorkflowLibrary>, WorkflowLibraryError> {

@@ -77,10 +77,31 @@ entry kinds and selector cases.
 
 ## Embedded standard libraries
 
-`std_workflow_libraries(program)` builds the release-pinned manifests for all embedded `std`
-packages. The checked package version and closure digest identify each source-qualified library;
+`std_workflow_libraries(program)` requires a clean, lowered program that contains **all seven**
+embedded standard packages. Load them by importing each package from the user entry package:
+
+```ratio
+import std:default
+import std:consul_escalation
+import std:deliberation
+import std:plan_execute_verify
+import std:self_consistency
+import std:tdd_fix
+import std:workflow
+```
+
+Then call `ratio::check` and `ratio::lower` on the loaded program and pass that lowered program
+to `std_workflow_libraries`. A partial import set returns `WorkflowLibraryError::PackagePin`;
+missing or unsupported export signature metadata returns `WorkflowLibraryError::Contract`.
+The checked package version and closure digest identify each source-qualified library;
 the named exports are `default.task` and `default.turn`, `consul_escalation.task` and `.turn`,
 `deliberation.assess`, `plan_execute_verify.turn`, `self_consistency.solve` and `.turn`,
 `tdd_fix.fix`, and `workflow.agent_options`. Build the catalog with
 `WorkflowCatalog::checked` before using a selector. Constructing the manifests or catalog only
 checks metadata and resolves entries; it does not run a workflow.
+
+This host API is covered by the Rust integration test
+[`workflow_libraries_std.rs`](../../crates/ratio/tests/workflow_libraries_std.rs), which loads and
+checks the seven imports, builds the manifests, and resolves every named export. Ratio source
+examples in `crates/ratio/tests/examples.rs` are only loaded and type-checked; that runner cannot
+call this Rust API or execute workflows. CI runs the host boundary through `scripts/check-rust.sh`.
