@@ -15,14 +15,21 @@ fn checked_candidate() -> (ratio::ir::Program, ratio::checker::HarnessCheck) {
     let path = RelPath::parse("main.ratio").expect("entry path");
     let package = PackageId::new(Source::User, PackageName::parse("sample").expect("package"));
     registry.set_entry(&package, path.clone());
-    registry.add_file(&package, path, b"fn main(text: Str) -> Str { text }".to_vec());
+    registry.add_file(
+        &package,
+        path,
+        b"fn main(text: Str) -> Str { text }".to_vec(),
+    );
     let builtins = MemoryRegistry::new();
     let loaded = Loader::new(&registry, &builtins)
         .load(&QualifiedName::parse("user:sample").expect("qualified package"));
     let mut checked = ratio::check(&loaded);
     let summary = checked.harness_check(&loaded);
     assert!(summary.clean);
-    (ratio::lower(&loaded, &checked).expect("lower candidate"), summary)
+    (
+        ratio::lower(&loaded, &checked).expect("lower candidate"),
+        summary,
+    )
 }
 
 #[test]

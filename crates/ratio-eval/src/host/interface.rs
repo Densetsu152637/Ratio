@@ -7,8 +7,8 @@ use super::{
     ApprovalRequest, ChatRequest, ConvId, ConvSelector, Countable, Digest, EffectCtx, EffectKey,
     FrameOutcome, HostError, HostFuture, Labelled, ModelCard, ModelRef, ModelRequest,
     ModelResponse, ModelStream, OpFamily, Operation, RatioEvent, StreamEnd, StreamItem, TokenCount,
-    ToolClass, ToolCompletion, ToolDeliveryReceipt, ToolInvocation,
-    ToolOutcome, ToolRun, ToolStartReceipt, ToolStartRequest, ToolTake, ToolCall, WallClock, unsupported,
+    ToolClass, ToolCompletion, ToolDeliveryReceipt, ToolInvocation, ToolOutcome, ToolRun,
+    ToolStartReceipt, ToolStartRequest, ToolTake, WallClock, unsupported,
 };
 use crate::commitments::refinement::Snapshot;
 use crate::frame::FrameCtx;
@@ -16,7 +16,16 @@ use crate::labels::Labels;
 use crate::value::Value;
 
 fn async_tool_operation(builtin: &str, args: Vec<(&str, Value)>) -> Operation {
-    Operation { family: OpFamily::Other, builtin: Arc::from(builtin), args: args.into_iter().map(|(name, value)| (Arc::from(name), value)).collect(), rendered: Vec::new(), secret: false }
+    Operation {
+        family: OpFamily::Other,
+        builtin: Arc::from(builtin),
+        args: args
+            .into_iter()
+            .map(|(name, value)| (Arc::from(name), value))
+            .collect(),
+        rendered: Vec::new(),
+        secret: false,
+    }
 }
 
 /// The host: everything outside the interpreter (chapter 10).
@@ -178,59 +187,152 @@ pub trait Host: Send + Sync + 'static {
     /// request and eligibility list are part of the idempotency fingerprint. A refusal is not a
     /// terminal tool result.
     fn start_tools(
-        self: Arc<Self>, frame: FrameCtx, cx: EffectCtx, conv: ConvId, request: ToolStartRequest,
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        conv: ConvId,
+        request: ToolStartRequest,
     ) -> HostFuture<Result<ToolStartReceipt, HostError>> {
-        let op = async_tool_operation("tools.start", vec![("conv", Value::int(i64::try_from(conv.0).unwrap_or(i64::MAX))), ("request", request.into_value())]);
-        Box::pin(async move { let value = self.operate(frame, cx, op).await?; ToolStartReceipt::from_value(&value) })
+        let op = async_tool_operation(
+            "tools.start",
+            vec![
+                (
+                    "conv",
+                    Value::int(i64::try_from(conv.0).unwrap_or(i64::MAX)),
+                ),
+                ("request", request.into_value()),
+            ],
+        );
+        Box::pin(async move {
+            let value = self.operate(frame, cx, op).await?;
+            ToolStartReceipt::from_value(&value)
+        })
     }
 
     /// Adds fresh provider calls to an existing run, preserving prior tickets and run-global
     /// ordinals. The same aggregate limit, atomic over-limit rejection, and per-child policy
     /// checks as [`Host::start_tools`] apply. An admission error leaves the prior run intact.
     fn start_more_tools(
-        self: Arc<Self>, frame: FrameCtx, cx: EffectCtx, run: ToolRun, request: ToolStartRequest,
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        run: ToolRun,
+        request: ToolStartRequest,
     ) -> HostFuture<Result<ToolStartReceipt, HostError>> {
-        let op = async_tool_operation("tools.start_more", vec![("run", run.into_value()), ("request", request.into_value())]);
-        Box::pin(async move { let value = self.operate(frame, cx, op).await?; ToolStartReceipt::from_value(&value) })
+        let op = async_tool_operation(
+            "tools.start_more",
+            vec![("run", run.into_value()), ("request", request.into_value())],
+        );
+        Box::pin(async move {
+            let value = self.operate(frame, cx, op).await?;
+            ToolStartReceipt::from_value(&value)
+        })
     }
 
     /// Returns immediately with a stable page of completions after `after`. Repeating the same
     /// cursor returns the same page. `limit` is bounded by the shared runtime's 128-call cap.
     fn take_tools(
-        self: Arc<Self>, frame: FrameCtx, cx: EffectCtx, run: ToolRun, after: u64, limit: usize,
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        run: ToolRun,
+        after: u64,
+        limit: usize,
     ) -> HostFuture<Result<ToolTake, HostError>> {
-        let op = async_tool_operation("tools.take", vec![("run", run.into_value()), ("after", Value::int(i64::try_from(after).unwrap_or(i64::MAX))), ("limit", Value::int(i64::try_from(limit).unwrap_or(i64::MAX)))]);
-        Box::pin(async move { let value = self.operate(frame, cx, op).await?; ToolTake::from_value(&value) })
+        let op = async_tool_operation(
+            "tools.take",
+            vec![
+                ("run", run.into_value()),
+                (
+                    "after",
+                    Value::int(i64::try_from(after).unwrap_or(i64::MAX)),
+                ),
+                (
+                    "limit",
+                    Value::int(i64::try_from(limit).unwrap_or(i64::MAX)),
+                ),
+            ],
+        );
+        Box::pin(async move {
+            let value = self.operate(frame, cx, op).await?;
+            ToolTake::from_value(&value)
+        })
     }
 
     /// Waits on the host's completion notification and returns the next page after `after`.
     /// Implementations must register the caller's waker and suspend only this caller; busy
     /// polling and blocking a runtime thread are not permitted.
     fn await_tools_next(
-        self: Arc<Self>, frame: FrameCtx, cx: EffectCtx, run: ToolRun, after: u64,
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        run: ToolRun,
+        after: u64,
     ) -> HostFuture<Result<ToolTake, HostError>> {
-        let op = async_tool_operation("tools.await_next", vec![("run", run.into_value()), ("after", Value::int(i64::try_from(after).unwrap_or(i64::MAX)))]);
-        Box::pin(async move { let value = self.operate(frame, cx, op).await?; ToolTake::from_value(&value) })
+        let op = async_tool_operation(
+            "tools.await_next",
+            vec![
+                ("run", run.into_value()),
+                (
+                    "after",
+                    Value::int(i64::try_from(after).unwrap_or(i64::MAX)),
+                ),
+            ],
+        );
+        Box::pin(async move {
+            let value = self.operate(frame, cx, op).await?;
+            ToolTake::from_value(&value)
+        })
     }
 
     /// Requests cancellation and returns only confirmed terminal completions. Abort-class work
     /// is reported stopped only after host acknowledgement; drain-class work remains outstanding
     /// until completion. Cancellation never claims to undo side effects already performed.
     fn cancel_tools(
-        self: Arc<Self>, frame: FrameCtx, cx: EffectCtx, run: ToolRun,
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        run: ToolRun,
     ) -> HostFuture<Result<ToolTake, HostError>> {
         let op = async_tool_operation("tools.cancel", vec![("run", run.into_value())]);
-        Box::pin(async move { let value = self.operate(frame, cx, op).await?; ToolTake::from_value(&value) })
+        Box::pin(async move {
+            let value = self.operate(frame, cx, op).await?;
+            ToolTake::from_value(&value)
+        })
     }
 
     /// Idempotently records terminal completion notices for the bound conversation. A repeat
     /// delivery of the same ticket/completion is acknowledged as a duplicate, not appended twice.
     fn deliver_tools(
-        self: Arc<Self>, frame: FrameCtx, cx: EffectCtx, conv: ConvId, run: ToolRun, completions: Vec<ToolCompletion>,
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        conv: ConvId,
+        run: ToolRun,
+        completions: Vec<ToolCompletion>,
     ) -> HostFuture<Result<ToolDeliveryReceipt, HostError>> {
-        let completions = Value::list(completions.into_iter().map(ToolCompletion::into_value).collect()).unwrap_or_default();
-        let op = async_tool_operation("tools.deliver", vec![("conv", Value::int(i64::try_from(conv.0).unwrap_or(i64::MAX))), ("run", run.into_value()), ("completions", completions)]);
-        Box::pin(async move { let value = self.operate(frame, cx, op).await?; ToolDeliveryReceipt::from_value(&value) })
+        let completions = Value::list(
+            completions
+                .into_iter()
+                .map(ToolCompletion::into_value)
+                .collect(),
+        )
+        .unwrap_or_default();
+        let op = async_tool_operation(
+            "tools.deliver",
+            vec![
+                (
+                    "conv",
+                    Value::int(i64::try_from(conv.0).unwrap_or(i64::MAX)),
+                ),
+                ("run", run.into_value()),
+                ("completions", completions),
+            ],
+        );
+        Box::pin(async move {
+            let value = self.operate(frame, cx, op).await?;
+            ToolDeliveryReceipt::from_value(&value)
+        })
     }
 
     /// Whether the host offers Ratio tools (`HOST_API_VERSION` 7, R-HL/S1): it sends each

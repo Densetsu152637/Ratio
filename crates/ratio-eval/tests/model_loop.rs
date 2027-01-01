@@ -668,9 +668,7 @@ fn a_host_neutral_task_loop_runs_a_tool_and_returns_a_complete_report() {
     let f = run_task(&p, &h);
     let got = shown(&p, &f);
     assert!(
-        got.contains(r#""ok":true"#)
-            && got.contains("Status: ready")
-            && got.contains("Done: read"),
+        got.contains(r#""ok":true"#) && got.contains("Status: ready") && got.contains("Done: read"),
         "{got}"
     );
     assert_eq!(h.chats().len(), 2, "two steps of the loop");
@@ -681,7 +679,10 @@ fn a_host_neutral_task_loop_runs_a_tool_and_returns_a_complete_report() {
 fn a_host_neutral_task_loop_reports_the_step_limit_as_unfinished() {
     let p = support::prepared(NEUTRAL_LOOP);
     let read = vec![call("k1", "read_file", r#"{"path":"notes.md"}"#)];
-    let h = host(vec![with_calls("Working on the notes.", read.clone())], vec![ran(&read)]);
+    let h = host(
+        vec![with_calls("Working on the notes.", read.clone())],
+        vec![ran(&read)],
+    );
     h.op("eval.label", Ok(Value::unit()));
     h.op(
         "session.info",

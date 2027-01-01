@@ -7,19 +7,19 @@ use std::time::Instant;
 
 use ratio_eval::frame::{FrameCtx, FrameOrigin, Scope};
 use ratio_eval::host::{
-    ApprovalRequest, CallOutcome, ChatRequest, ConvId, ConvSelector, Countable, Digest,
-    EffectCtx, Host, HostError, HostFuture, Labelled, ModelCard, ModelRef, ModelRequest,
-    ModelResponse, ModelStream, Operation, RatioEvent, TokenCount,
-    ToolAdmissionFailure, ToolCall, ToolClass, ToolCompletion, ToolDeliveryReceipt, ToolInvocation,
-    ToolOutcome, ToolResult, ToolRun, ToolStartReceipt, ToolStartRequest, ToolTake, ToolTicket,
-    WallClock,
-    MAX_ASYNC_TOOL_CALLS,
+    ApprovalRequest, CallOutcome, ChatRequest, ConvId, ConvSelector, Countable, Digest, EffectCtx,
+    Host, HostError, HostFuture, Labelled, MAX_ASYNC_TOOL_CALLS, ModelCard, ModelRef, ModelRequest,
+    ModelResponse, ModelStream, Operation, RatioEvent, TokenCount, ToolAdmissionFailure, ToolCall,
+    ToolClass, ToolCompletion, ToolDeliveryReceipt, ToolInvocation, ToolOutcome, ToolResult,
+    ToolRun, ToolStartReceipt, ToolStartRequest, ToolTake, ToolTicket, WallClock,
 };
 use ratio_eval::scripted::ScriptedHost;
 use ratio_eval::{Prepared, Value};
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -194,7 +194,11 @@ impl AsyncHost {
         let rejected_by_tool = state.rejected.clone();
         let configured_classes = state.classes.clone();
         let held_ids = state.held.clone();
-        let active = state.runs.values().map(|run| run.outstanding.len()).sum::<usize>();
+        let active = state
+            .runs
+            .values()
+            .map(|run| run.outstanding.len())
+            .sum::<usize>();
         let requested = request
             .calls
             .iter()
@@ -211,7 +215,9 @@ impl AsyncHost {
                 ),
             });
         }
-        let default_run = ToolRun { id: Arc::clone(&run.id) };
+        let default_run = ToolRun {
+            id: Arc::clone(&run.id),
+        };
         let run_state = state.runs.entry(run.id.to_string()).or_default();
         let mut accepted = Vec::new();
         let mut rejected = Vec::new();
@@ -234,7 +240,9 @@ impl AsyncHost {
             }
             run_state.next_ordinal += 1;
             let ticket = ToolTicket {
-                run: ToolRun { id: Arc::clone(&run.id) },
+                run: ToolRun {
+                    id: Arc::clone(&run.id),
+                },
                 ordinal: run_state.next_ordinal,
                 input_index,
                 call_id: Arc::clone(&call.id),
@@ -260,7 +268,9 @@ impl AsyncHost {
             accepted.push(ticket);
         }
         for call in immediate {
-            run_state.completions.push(completion(&call.call, call.ticket));
+            run_state
+                .completions
+                .push(completion(&call.call, call.ticket));
         }
         let observation = StartObservation {
             run: default_run.clone(),
@@ -281,7 +291,11 @@ impl AsyncHost {
     fn take(&self, run: &ToolRun, after: u64, limit: usize) -> ToolTake {
         let state = lock(&self.state);
         let Some(run_state) = state.runs.get(&*run.id) else {
-            return ToolTake { completions: Vec::new(), cursor: after, closed: false };
+            return ToolTake {
+                completions: Vec::new(),
+                cursor: after,
+                closed: false,
+            };
         };
         let mut completions = run_state
             .completions
@@ -313,75 +327,247 @@ fn completion(call: &ToolCall, ticket: ToolTicket) -> ToolCompletion {
 }
 
 impl Host for AsyncHost {
-    fn generate_images(self: Arc<Self>, frame: FrameCtx, cx: EffectCtx, req: ModelRequest) -> HostFuture<Result<ModelResponse, HostError>> { self.inner.clone().generate_images(frame, cx, req) }
-    fn stream(self: Arc<Self>, frame: FrameCtx, cx: EffectCtx, req: ModelRequest) -> Box<dyn ModelStream> { self.inner.clone().stream(frame, cx, req) }
-    fn stream_images(self: Arc<Self>, frame: FrameCtx, cx: EffectCtx, req: ModelRequest) -> Box<dyn ModelStream> { self.inner.clone().stream_images(frame, cx, req) }
-    fn generate(self: Arc<Self>, frame: FrameCtx, cx: EffectCtx, req: ModelRequest) -> HostFuture<Result<ModelResponse, HostError>> { self.inner.clone().generate(frame, cx, req) }
-    fn embed(self: Arc<Self>, frame: FrameCtx, cx: EffectCtx, texts: Vec<Labelled<String>>, model: Option<ModelRef>) -> HostFuture<Result<Vec<Vec<f32>>, HostError>> { self.inner.clone().embed(frame, cx, texts, model) }
-    fn count_tokens(self: Arc<Self>, frame: FrameCtx, cx: Option<EffectCtx>, model: ModelRef, what: Countable) -> HostFuture<Result<TokenCount, HostError>> { self.inner.clone().count_tokens(frame, cx, model, what) }
-    fn count_image_tokens(self: Arc<Self>, frame: FrameCtx, cx: Option<EffectCtx>, model: ModelRef, what: Countable) -> HostFuture<Result<TokenCount, HostError>> { self.inner.clone().count_image_tokens(frame, cx, model, what) }
-    fn resolve_model(&self, frame: &FrameCtx, model: &ModelRef) -> Result<ModelCard, HostError> { self.inner.resolve_model(frame, model) }
-    fn supports_images(&self, frame: &FrameCtx, model: &ModelRef) -> bool { self.inner.supports_images(frame, model) }
-    fn call_tool(self: Arc<Self>, frame: FrameCtx, cx: EffectCtx, call: ToolInvocation) -> HostFuture<Result<ToolOutcome, HostError>> { self.inner.clone().call_tool(frame, cx, call) }
-    fn tool_class(&self, frame: &FrameCtx, tool: &str) -> ToolClass { self.inner.tool_class(frame, tool) }
-    fn is_secret_path(&self, frame: &FrameCtx, path: &str) -> bool { self.inner.is_secret_path(frame, path) }
-    fn source_labels(&self, frame: &FrameCtx, builtin: &str, args: &[(Arc<str>, Value)]) -> ratio_eval::Labels { self.inner.source_labels(frame, builtin, args) }
-    fn conversation(&self, frame: &FrameCtx, which: ConvSelector) -> Result<ConvId, HostError> { self.inner.conversation(frame, which) }
-    fn conversation_digest(&self, frame: &FrameCtx, conv: ConvId) -> Result<Digest, HostError> { self.inner.conversation_digest(frame, conv) }
-    fn conversation_labels(&self, frame: &FrameCtx, conv: ConvId) -> Result<ratio_eval::Labels, HostError> { self.inner.conversation_labels(frame, conv) }
-    fn chat(self: Arc<Self>, frame: FrameCtx, cx: EffectCtx, conv: ConvId, req: ChatRequest) -> HostFuture<Result<ModelResponse, HostError>> { self.inner.clone().chat(frame, cx, conv, req) }
-    fn open_frame(&self, parent: &FrameCtx, child: &FrameCtx) -> Result<(), HostError> { self.inner.open_frame(parent, child) }
-    fn close_frame(&self, frame: &FrameCtx, outcome: ratio_eval::host::FrameOutcome) { self.inner.close_frame(frame, outcome) }
-    fn operate(self: Arc<Self>, frame: FrameCtx, cx: EffectCtx, op: Operation) -> HostFuture<Result<Value, HostError>> { self.inner.clone().operate(frame, cx, op) }
-    fn approve(self: Arc<Self>, frame: FrameCtx, cx: EffectCtx, req: ApprovalRequest) -> HostFuture<Result<bool, HostError>> { self.inner.clone().approve(frame, cx, req) }
-    fn now(&self) -> Instant { self.inner.now() }
-    fn wall_clock(&self) -> WallClock { self.inner.wall_clock() }
-    fn seed(&self) -> [u8; 32] { self.inner.seed() }
-    fn timer(&self, at: Instant) -> HostFuture<()> { self.inner.timer(at) }
-    fn emit(&self, frame: &FrameCtx, event: RatioEvent) -> Result<(), HostError> { self.inner.emit(frame, event) }
+    fn generate_images(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        req: ModelRequest,
+    ) -> HostFuture<Result<ModelResponse, HostError>> {
+        self.inner.clone().generate_images(frame, cx, req)
+    }
+    fn stream(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        req: ModelRequest,
+    ) -> Box<dyn ModelStream> {
+        self.inner.clone().stream(frame, cx, req)
+    }
+    fn stream_images(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        req: ModelRequest,
+    ) -> Box<dyn ModelStream> {
+        self.inner.clone().stream_images(frame, cx, req)
+    }
+    fn generate(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        req: ModelRequest,
+    ) -> HostFuture<Result<ModelResponse, HostError>> {
+        self.inner.clone().generate(frame, cx, req)
+    }
+    fn embed(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        texts: Vec<Labelled<String>>,
+        model: Option<ModelRef>,
+    ) -> HostFuture<Result<Vec<Vec<f32>>, HostError>> {
+        self.inner.clone().embed(frame, cx, texts, model)
+    }
+    fn count_tokens(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: Option<EffectCtx>,
+        model: ModelRef,
+        what: Countable,
+    ) -> HostFuture<Result<TokenCount, HostError>> {
+        self.inner.clone().count_tokens(frame, cx, model, what)
+    }
+    fn count_image_tokens(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: Option<EffectCtx>,
+        model: ModelRef,
+        what: Countable,
+    ) -> HostFuture<Result<TokenCount, HostError>> {
+        self.inner
+            .clone()
+            .count_image_tokens(frame, cx, model, what)
+    }
+    fn resolve_model(&self, frame: &FrameCtx, model: &ModelRef) -> Result<ModelCard, HostError> {
+        self.inner.resolve_model(frame, model)
+    }
+    fn supports_images(&self, frame: &FrameCtx, model: &ModelRef) -> bool {
+        self.inner.supports_images(frame, model)
+    }
+    fn call_tool(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        call: ToolInvocation,
+    ) -> HostFuture<Result<ToolOutcome, HostError>> {
+        self.inner.clone().call_tool(frame, cx, call)
+    }
+    fn tool_class(&self, frame: &FrameCtx, tool: &str) -> ToolClass {
+        self.inner.tool_class(frame, tool)
+    }
+    fn is_secret_path(&self, frame: &FrameCtx, path: &str) -> bool {
+        self.inner.is_secret_path(frame, path)
+    }
+    fn source_labels(
+        &self,
+        frame: &FrameCtx,
+        builtin: &str,
+        args: &[(Arc<str>, Value)],
+    ) -> ratio_eval::Labels {
+        self.inner.source_labels(frame, builtin, args)
+    }
+    fn conversation(&self, frame: &FrameCtx, which: ConvSelector) -> Result<ConvId, HostError> {
+        self.inner.conversation(frame, which)
+    }
+    fn conversation_digest(&self, frame: &FrameCtx, conv: ConvId) -> Result<Digest, HostError> {
+        self.inner.conversation_digest(frame, conv)
+    }
+    fn conversation_labels(
+        &self,
+        frame: &FrameCtx,
+        conv: ConvId,
+    ) -> Result<ratio_eval::Labels, HostError> {
+        self.inner.conversation_labels(frame, conv)
+    }
+    fn chat(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        conv: ConvId,
+        req: ChatRequest,
+    ) -> HostFuture<Result<ModelResponse, HostError>> {
+        self.inner.clone().chat(frame, cx, conv, req)
+    }
+    fn open_frame(&self, parent: &FrameCtx, child: &FrameCtx) -> Result<(), HostError> {
+        self.inner.open_frame(parent, child)
+    }
+    fn close_frame(&self, frame: &FrameCtx, outcome: ratio_eval::host::FrameOutcome) {
+        self.inner.close_frame(frame, outcome)
+    }
+    fn operate(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        op: Operation,
+    ) -> HostFuture<Result<Value, HostError>> {
+        self.inner.clone().operate(frame, cx, op)
+    }
+    fn approve(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        req: ApprovalRequest,
+    ) -> HostFuture<Result<bool, HostError>> {
+        self.inner.clone().approve(frame, cx, req)
+    }
+    fn now(&self) -> Instant {
+        self.inner.now()
+    }
+    fn wall_clock(&self) -> WallClock {
+        self.inner.wall_clock()
+    }
+    fn seed(&self) -> [u8; 32] {
+        self.inner.seed()
+    }
+    fn timer(&self, at: Instant) -> HostFuture<()> {
+        self.inner.timer(at)
+    }
+    fn emit(&self, frame: &FrameCtx, event: RatioEvent) -> Result<(), HostError> {
+        self.inner.emit(frame, event)
+    }
 
-    fn offers_async_tools(&self) -> bool { true }
-    fn offers_ratio_tools(&self) -> bool { self.inner.offers_ratio_tools() }
-    fn offers_typed_agent_reports(&self) -> bool { self.inner.offers_typed_agent_reports() }
-    fn offers_context_policy(&self) -> bool { self.inner.offers_context_policy() }
-    fn offers_scoped_context(&self) -> bool { self.inner.offers_scoped_context() }
+    fn offers_async_tools(&self) -> bool {
+        true
+    }
+    fn offers_ratio_tools(&self) -> bool {
+        self.inner.offers_ratio_tools()
+    }
+    fn offers_typed_agent_reports(&self) -> bool {
+        self.inner.offers_typed_agent_reports()
+    }
+    fn offers_context_policy(&self) -> bool {
+        self.inner.offers_context_policy()
+    }
+    fn offers_scoped_context(&self) -> bool {
+        self.inner.offers_scoped_context()
+    }
 
-    fn start_tools(self: Arc<Self>, frame: FrameCtx, _: EffectCtx, _: ConvId, request: ToolStartRequest) -> HostFuture<Result<ToolStartReceipt, HostError>> {
+    fn start_tools(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        _: EffectCtx,
+        _: ConvId,
+        request: ToolStartRequest,
+    ) -> HostFuture<Result<ToolStartReceipt, HostError>> {
         let mut state = lock(&self.state);
         state.next_run += 1;
-        let run = ToolRun { id: Arc::from(format!("run-{}", state.next_run)) };
+        let run = ToolRun {
+            id: Arc::from(format!("run-{}", state.next_run)),
+        };
         drop(state);
         let receipt = self.start_batch(run, request, false, &frame);
         Box::pin(async move { receipt })
     }
 
-    fn start_more_tools(self: Arc<Self>, frame: FrameCtx, _: EffectCtx, run: ToolRun, request: ToolStartRequest) -> HostFuture<Result<ToolStartReceipt, HostError>> {
+    fn start_more_tools(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        _: EffectCtx,
+        run: ToolRun,
+        request: ToolStartRequest,
+    ) -> HostFuture<Result<ToolStartReceipt, HostError>> {
         let receipt = self.start_batch(run, request, true, &frame);
         Box::pin(async move { receipt })
     }
 
-    fn take_tools(self: Arc<Self>, _: FrameCtx, _: EffectCtx, run: ToolRun, after: u64, limit: usize) -> HostFuture<Result<ToolTake, HostError>> {
+    fn take_tools(
+        self: Arc<Self>,
+        _: FrameCtx,
+        _: EffectCtx,
+        run: ToolRun,
+        after: u64,
+        limit: usize,
+    ) -> HostFuture<Result<ToolTake, HostError>> {
         let take = self.take(&run, after, limit);
         Box::pin(async move { Ok(take) })
     }
 
-    fn await_tools_next(self: Arc<Self>, _: FrameCtx, _: EffectCtx, run: ToolRun, after: u64) -> HostFuture<Result<ToolTake, HostError>> {
+    fn await_tools_next(
+        self: Arc<Self>,
+        _: FrameCtx,
+        _: EffectCtx,
+        run: ToolRun,
+        after: u64,
+    ) -> HostFuture<Result<ToolTake, HostError>> {
         Box::pin(std::future::poll_fn(move |cx: &mut Context<'_>| {
             let take = self.take(&run, after, 128);
             if !take.completions.is_empty() || take.closed {
                 return Poll::Ready(Ok(take));
             }
             let mut state = lock(&self.state);
-            if !state.waiters.iter().any(|waiter| waiter.will_wake(cx.waker())) {
+            if !state
+                .waiters
+                .iter()
+                .any(|waiter| waiter.will_wake(cx.waker()))
+            {
                 state.waiters.push(cx.waker().clone());
             }
             Poll::Pending
         }))
     }
 
-    fn cancel_tools(self: Arc<Self>, _: FrameCtx, _: EffectCtx, run: ToolRun) -> HostFuture<Result<ToolTake, HostError>> {
+    fn cancel_tools(
+        self: Arc<Self>,
+        _: FrameCtx,
+        _: EffectCtx,
+        run: ToolRun,
+    ) -> HostFuture<Result<ToolTake, HostError>> {
         let mut state = lock(&self.state);
-        let mut observation = CancellationObservation { run: run.clone(), aborted: Vec::new(), draining: Vec::new() };
+        let mut observation = CancellationObservation {
+            run: run.clone(),
+            aborted: Vec::new(),
+            draining: Vec::new(),
+        };
         if let Some(run_state) = state.runs.get_mut(&*run.id) {
             run_state.cancelled = true;
             let outstanding = std::mem::take(&mut run_state.outstanding);
@@ -400,7 +586,14 @@ impl Host for AsyncHost {
         Box::pin(async move { Ok(take) })
     }
 
-    fn deliver_tools(self: Arc<Self>, _: FrameCtx, _: EffectCtx, _: ConvId, run: ToolRun, completions: Vec<ToolCompletion>) -> HostFuture<Result<ToolDeliveryReceipt, HostError>> {
+    fn deliver_tools(
+        self: Arc<Self>,
+        _: FrameCtx,
+        _: EffectCtx,
+        _: ConvId,
+        run: ToolRun,
+        completions: Vec<ToolCompletion>,
+    ) -> HostFuture<Result<ToolDeliveryReceipt, HostError>> {
         let mut state = lock(&self.state);
         let mut delivered = 0_u64;
         let mut duplicate = 0_u64;
@@ -416,9 +609,17 @@ impl Host for AsyncHost {
                 continue;
             }
             let key = (run.id.to_string(), completion.ticket.ordinal);
-            if state.delivered.insert(key) { delivered += 1; } else { duplicate += 1; }
+            if state.delivered.insert(key) {
+                delivered += 1;
+            } else {
+                duplicate += 1;
+            }
         }
-        let receipt = ToolDeliveryReceipt { delivered, duplicate, rejected };
+        let receipt = ToolDeliveryReceipt {
+            delivered,
+            duplicate,
+            rejected,
+        };
         state.deliveries.push(receipt.clone());
         Box::pin(async move { Ok(receipt) })
     }
