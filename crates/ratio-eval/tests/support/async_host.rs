@@ -11,7 +11,8 @@ use ratio_eval::host::{
     EffectCtx, Host, HostError, HostFuture, Labelled, ModelCard, ModelRef, ModelRequest,
     ModelResponse, ModelStream, Operation, RatioEvent, TokenCount,
     ToolAdmissionFailure, ToolCall, ToolClass, ToolCompletion, ToolDeliveryReceipt, ToolInvocation,
-    ToolOutcome, ToolResult, ToolRun, ToolStartReceipt, ToolTake, ToolTicket, WallClock,
+    ToolOutcome, ToolResult, ToolRun, ToolStartReceipt, ToolStartRequest, ToolTake, ToolTicket,
+    WallClock,
     MAX_ASYNC_TOOL_CALLS,
 };
 use ratio_eval::scripted::ScriptedHost;
@@ -169,18 +170,39 @@ impl AsyncHost {
     fn start_batch(
         &self,
         run: ToolRun,
-        calls: Vec<ToolCall>,
+        request: ToolStartRequest,
         more: bool,
         frame: &FrameCtx,
     ) -> Result<ToolStartReceipt, HostError> {
+        let mut eligible = HashSet::with_capacity(request.eligible_indices.len());
+        for &input_index in &request.eligible_indices {
+            let position = usize::try_from(input_index).map_err(|_| HostError::Invalid {
+                message: "async tool eligible index is out of range".to_owned(),
+            })?;
+            if position >= request.calls.len() {
+                return Err(HostError::Invalid {
+                    message: "async tool eligible index is out of range".to_owned(),
+                });
+            }
+            if !eligible.insert(input_index) {
+                return Err(HostError::Invalid {
+                    message: "async tool eligible index is duplicated".to_owned(),
+                });
+            }
+        }
         let mut state = lock(&self.state);
         let rejected_by_tool = state.rejected.clone();
         let configured_classes = state.classes.clone();
         let held_ids = state.held.clone();
         let active = state.runs.values().map(|run| run.outstanding.len()).sum::<usize>();
-        let requested = calls
+        let requested = request
+            .calls
             .iter()
-            .filter(|call| !rejected_by_tool.contains_key(&*call.name))
+            .enumerate()
+            .filter(|(input_index, call)| {
+                eligible.contains(&u64::try_from(*input_index).unwrap_or(u64::MAX))
+                    && !rejected_by_tool.contains_key(&*call.name)
+            })
             .count();
         if active + requested > MAX_ASYNC_TOOL_CALLS {
             return Err(HostError::RateLimited {
@@ -196,8 +218,11 @@ impl AsyncHost {
         let mut immediate = Vec::new();
         let mut ids = Vec::new();
         let mut ordinals = Vec::new();
-        for (input_index, call) in calls.into_iter().enumerate() {
+        for (input_index, call) in request.calls.into_iter().enumerate() {
             let input_index = u64::try_from(input_index).unwrap_or(u64::MAX);
+            if !eligible.contains(&input_index) {
+                continue;
+            }
             if let Some(reason) = rejected_by_tool.get(&*call.name) {
                 rejected.push(ToolAdmissionFailure {
                     input_index,
@@ -321,17 +346,17 @@ impl Host for AsyncHost {
     fn offers_context_policy(&self) -> bool { self.inner.offers_context_policy() }
     fn offers_scoped_context(&self) -> bool { self.inner.offers_scoped_context() }
 
-    fn start_tools(self: Arc<Self>, frame: FrameCtx, _: EffectCtx, _: ConvId, calls: Vec<ToolCall>) -> HostFuture<Result<ToolStartReceipt, HostError>> {
+    fn start_tools(self: Arc<Self>, frame: FrameCtx, _: EffectCtx, _: ConvId, request: ToolStartRequest) -> HostFuture<Result<ToolStartReceipt, HostError>> {
         let mut state = lock(&self.state);
         state.next_run += 1;
         let run = ToolRun { id: Arc::from(format!("run-{}", state.next_run)) };
         drop(state);
-        let receipt = self.start_batch(run, calls, false, &frame);
+        let receipt = self.start_batch(run, request, false, &frame);
         Box::pin(async move { receipt })
     }
 
-    fn start_more_tools(self: Arc<Self>, frame: FrameCtx, _: EffectCtx, run: ToolRun, calls: Vec<ToolCall>) -> HostFuture<Result<ToolStartReceipt, HostError>> {
-        let receipt = self.start_batch(run, calls, true, &frame);
+    fn start_more_tools(self: Arc<Self>, frame: FrameCtx, _: EffectCtx, run: ToolRun, request: ToolStartRequest) -> HostFuture<Result<ToolStartReceipt, HostError>> {
+        let receipt = self.start_batch(run, request, true, &frame);
         Box::pin(async move { receipt })
     }
 
