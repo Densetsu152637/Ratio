@@ -322,39 +322,7 @@ impl Prepared {
                     self.validate_nested_workflow_value(heap, v, *item, params, depth + 1)
                 }),
             ir::Type::Enum(enum_, args) => {
-                let (found_enum, index, payload) = match &value.repr {
-                    crate::value::Repr::Variant(found, index, _) => (*found, *index, None),
-                    crate::value::Repr::VariantP(variant) => {
-                        (variant.enum_, variant.index, Some(&variant.payload))
-                    }
-                    _ => return Err(WorkflowValueError),
-                };
-                if found_enum != *enum_ {
-                    return Err(WorkflowValueError);
-                }
-                let def = self.enums.get(*enum_ as usize).ok_or(WorkflowValueError)?;
-                let payload_ty = self
-                    .enum_payload_type(*enum_, index)
-                    .ok_or(WorkflowValueError)?;
-                match (payload_ty, payload) {
-                    (Some(payload_ty), Some(payload)) => {
-                        let bindings = def
-                            .params
-                            .iter()
-                            .cloned()
-                            .zip(args.iter().copied())
-                            .collect::<HashMap<_, _>>();
-                        self.validate_nested_workflow_value(
-                            heap,
-                            payload,
-                            payload_ty,
-                            &bindings,
-                            depth + 1,
-                        )
-                    }
-                    (None, None) => Ok(()),
-                    _ => Err(WorkflowValueError),
-                }
+                self.validate_opaque_enum_value(heap, value, *enum_, args, depth)
             }
             ir::Type::Param(name) => params
                 .get(name)
@@ -364,6 +332,41 @@ impl Prepared {
                     self.validate_nested_workflow_value(heap, value, inner, params, depth + 1)
                 }),
             _ => self.validate_json_workflow_value(heap, value, ty),
+        }
+    }
+
+    fn validate_opaque_enum_value(
+        &self,
+        heap: &crate::Heap,
+        value: &Value,
+        enum_: u32,
+        args: &[u32],
+        depth: usize,
+    ) -> Result<(), WorkflowValueError> {
+        let (found_enum, index, payload) = match &value.repr {
+            crate::value::Repr::Variant(found, index, _) => (*found, *index, None),
+            crate::value::Repr::VariantP(variant) => {
+                (variant.enum_, variant.index, Some(&variant.payload))
+            }
+            _ => return Err(WorkflowValueError),
+        };
+        if found_enum != enum_ {
+            return Err(WorkflowValueError);
+        }
+        let def = self.enums.get(enum_ as usize).ok_or(WorkflowValueError)?;
+        let payload_ty = self.enum_payload_type(enum_, index)?;
+        match (payload_ty, payload) {
+            (Some(payload_ty), Some(payload)) => {
+                let bindings = def
+                    .params
+                    .iter()
+                    .cloned()
+                    .zip(args.iter().copied())
+                    .collect::<HashMap<_, _>>();
+                self.validate_nested_workflow_value(heap, payload, payload_ty, &bindings, depth + 1)
+            }
+            (None, None) => Ok(()),
+            _ => Err(WorkflowValueError),
         }
     }
 
@@ -382,14 +385,18 @@ impl Prepared {
         }
     }
 
-    fn enum_payload_type(&self, enum_: u32, variant: u32) -> Option<Option<u32>> {
+    fn enum_payload_type(
+        &self,
+        enum_: u32,
+        variant: u32,
+    ) -> Result<Option<u32>, WorkflowValueError> {
         // The Prepared enum table retains payload types and variant ordering.
-        // Unit variants map to `Some(None)`; a missing enum or variant maps to `None`.
+        // Unit variants map to `Ok(None)`; a missing enum or variant is an error.
         self.enums
-            .get(enum_ as usize)?
-            .variants
-            .get(variant as usize)
+            .get(enum_ as usize)
+            .and_then(|definition| definition.variants.get(variant as usize))
             .map(|variant| variant.payload_ty)
+            .ok_or(WorkflowValueError)
     }
 
     pub(crate) fn needs_typed_agent_reports(&self) -> bool {
