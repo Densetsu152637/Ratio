@@ -27,6 +27,20 @@ budgets in the engine (chapter 10).
 
 ## Spawning and collecting
 
+`SpawnOpts.context` is optional and typed as `SpawnContext`: `Fresh` starts the child with an
+empty context, while `Excerpt { transcript }` supplies an immutable `Transcript` selected from the
+caller with `context.excerpt`. Leaving the field out preserves the legacy eligible prefix within
+the caller's effective scope; it is distinct from explicitly selecting `Fresh`. The child keeps
+its own `main` conversation, and there is no option to fork the parent's full conversation.
+
+The host checks an excerpt against the current parent conversation before starting the child. The
+selected messages must preserve their original order, allowed roles, complete tool-call/result
+pairs and labels, and stay within the caller's effective scope. A foreign, secret, invalid or
+out-of-scope excerpt is refused before provider effects. The same read-only typed excerpt may be
+passed to multiple children; none of them receives a writable alias to the parent's conversation.
+These semantics apply to operations that accept `SpawnOpts`; operations with direct spawn fields
+have no context override.
+
 | Built-in | Signature | Semantics | Fails with | Needs |
 | --- | --- | --- | --- | --- |
 | `agents.spawn` | `(brief: Untrusted<Str>, package: Str? = none, agent: Str? = none, model: ModelRef? = none, tier: Tier? = none, location: Location? = none, tags: [Str] = [], effort: Effort? = none, access: Access = read, knowledge: Str? = none, title: Str? = none, single_call: Bool = false, budget: Budget? = none) -> Task<Report>` | Starts a subagent as `spawn_agent` does, returning at once. `package` (a keyword cannot name an argument, so not `harness`) names a registered package whose `@task` entry runs it (unset inherits the spawning agent's package, chapter 08); `agent` names an agent file; `budget` lowers the cap of the budget carved from the frame's (chapter 04). The subagent's tools, permissions, location and `sees` are bounded by the frame's, never the session's alone; its `Task.title` is untrusted when a model wrote it | `Denied`, `NotFound` (harness, agent, model), `Invalid` (`single_call` with `agent`) | `delegate`, `tool:spawn_agent` |
