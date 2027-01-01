@@ -1,9 +1,13 @@
 use std::collections::BTreeSet;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
+use ratio::frame::Scope;
+use ratio::tape::{RecordOptions, ReplayOptions, Tape, TapeHost};
 use ratio::{
-    Loader, MemoryRegistry, PackageId, PackageName, QualifiedName, RelPath, Source,
-    WorkflowCatalog, WorkflowContract, WorkflowExport, WorkflowKind, WorkflowLibrary,
-    WorkflowLibraryError,
+    CancelToken, Host, Limits, Loader, MemoryRegistry, Outcome, PackageId, PackageName,
+    QualifiedName, RelPath, ScriptedHost, Source, Value, WorkflowCatalog, WorkflowContract,
+    WorkflowExport, WorkflowKind, WorkflowLibrary, WorkflowLibraryError, block_on,
 };
 
 const TASK: &str = r#"
@@ -11,6 +15,7 @@ const TASK: &str = r#"
 pub harness shared(task: TaskInput) -> Report
   with { context: main }
 {
+  trace.event("workflow.decision", { decision: "finish" })
   let conv = context.main()
   context.append_task(conv, task)
   { text: "ok", ok: true, unfinished: false }
@@ -165,6 +170,116 @@ fn same_name_resolves_by_source_and_pinned_manifest_and_package() {
 }
 
 #[test]
+fn pinned_export_replays_recorded_host_effect_once_and_keeps_output() {
+    let program = program();
+    let libraries = [library(&program, "user:first")];
+    let catalog = WorkflowCatalog::checked(&program, &libraries).unwrap();
+    let resolved = catalog
+        .resolve(
+            "user:first",
+            "1.0.0",
+            libraries[0].digest(),
+            WorkflowKind::Task,
+            "shared",
+        )
+        .unwrap();
+    let prepared = Arc::new(ratio::prepare(&program).unwrap());
+    let entry = resolved.entry();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let host = Arc::new(ScriptedHost::new("workflow-library", Scope::session()));
+    host.op("context.main", Ok(Value::int(5)));
+    let recorded_calls = Arc::clone(&calls);
+    host.operation_handler(move |_, _| {
+        recorded_calls.fetch_add(1, Ordering::SeqCst);
+        Some(Ok(Value::unit()))
+    });
+    host.load(&prepared);
+    let recording = Arc::new(TapeHost::record(
+        Arc::clone(&host) as Arc<dyn Host>,
+        RecordOptions::new([19; 32]).unwrap(),
+    ));
+    let eval = ratio::evaluate_with(
+        Arc::clone(&prepared),
+        entry,
+        vec![
+            Value::record(vec![
+                ("brief", Value::text("Review")),
+                ("title", Value::text("Review")),
+                (
+                    "access",
+                    prepared.enum_value("Access", "read", None).unwrap(),
+                ),
+                ("follow_up", Value::bool(false)),
+                ("keys", Value::list(Vec::new()).unwrap()),
+            ])
+            .unwrap(),
+        ],
+        Limits::default(),
+        CancelToken::new(),
+        &host.session(),
+        Arc::clone(&recording) as Arc<dyn Host>,
+    )
+    .unwrap()
+    .with_tape(Arc::clone(&recording) as Arc<dyn Tape>);
+    let first = block_on(eval).outcome;
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        2,
+        "trace and append observed once each"
+    );
+
+    let replay_calls = Arc::new(AtomicUsize::new(0));
+    let replay_host = Arc::new(ScriptedHost::new("workflow-library", Scope::session()));
+    replay_host.op("context.main", Ok(Value::int(5)));
+    let observed = Arc::clone(&replay_calls);
+    replay_host.operation_handler(move |_, _| {
+        observed.fetch_add(1, Ordering::SeqCst);
+        Some(Ok(Value::unit()))
+    });
+    replay_host.load(&prepared);
+    let replay = Arc::new(
+        TapeHost::replay(
+            Arc::clone(&replay_host) as Arc<dyn Host>,
+            &recording.tape(),
+            ReplayOptions::default(),
+        )
+        .unwrap(),
+    );
+    let eval = ratio::evaluate_with(
+        Arc::clone(&prepared),
+        entry,
+        vec![
+            Value::record(vec![
+                ("brief", Value::text("Review")),
+                ("title", Value::text("Review")),
+                (
+                    "access",
+                    prepared.enum_value("Access", "read", None).unwrap(),
+                ),
+                ("follow_up", Value::bool(false)),
+                ("keys", Value::list(Vec::new()).unwrap()),
+            ])
+            .unwrap(),
+        ],
+        Limits::default(),
+        CancelToken::new(),
+        &replay_host.session(),
+        Arc::clone(&replay) as Arc<dyn Host>,
+    )
+    .unwrap()
+    .with_tape(Arc::clone(&replay) as Arc<dyn Tape>);
+    let second = block_on(eval).outcome;
+    assert_eq!(format!("{first:?}"), format!("{second:?}"));
+    assert_eq!(replay.divergence(), None);
+    assert_eq!(
+        replay_calls.load(Ordering::SeqCst),
+        0,
+        "replay consumes recorded observations"
+    );
+    assert!(matches!(first, Outcome::Returned(_)));
+}
+
+#[test]
 fn call_contract_preflights_and_validates_results() {
     let program = program();
     let libraries = [library(&program, "user:first")];
@@ -251,5 +366,24 @@ fn rejects_empty_duplicate_stale_and_unresolved_exports() {
     assert_eq!(
         WorkflowCatalog::checked(&program, &[absent]).err(),
         Some(WorkflowLibraryError::Missing)
+    );
+    let mut overclaimed = export(
+        &program,
+        "user:first",
+        WorkflowKind::Task,
+        "shared",
+        "main.ratio",
+    );
+    overclaimed.contract.capabilities.push("write".to_owned());
+    let overclaimed = WorkflowLibrary::new(
+        "user:first",
+        "1.0.0",
+        package.closure_hash,
+        vec![overclaimed],
+    )
+    .unwrap();
+    assert_eq!(
+        WorkflowCatalog::checked(&program, &[overclaimed]).err(),
+        Some(WorkflowLibraryError::Contract)
     );
 }
