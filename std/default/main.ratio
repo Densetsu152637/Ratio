@@ -18,6 +18,22 @@ pub harness turn(turn: Turn) -> Reply
   { text: r.text, status: status }
 }
 
+/// Opt-in asynchronous tool loop. Existing `turn` keeps its wait-for-all behavior.
+@turn
+pub harness turn_streaming(turn: Turn) -> Reply
+  with { context: main }
+{
+  let conv = context.main()
+  if not tools.async_available() {
+    { text: "This host does not support streaming tool runs.", status: ReplyStatus.done }
+  } else {
+    context.append_turn(conv, turn)
+    let r = run_streaming(conv, session.info().max_steps)
+    let status = if r.stopped is max_steps { ReplyStatus.step_limit } else { ReplyStatus.done }
+    { text: r.text, status: status }
+  }
+}
+
 /// A subagent: one call per turn of its task (the brief, then any follow-up).
 /// `ok` says that the loop ended before its step cap; it is no verdict on the work, so the model's
 /// replies may decide it.
@@ -35,6 +51,55 @@ pub harness task(task: TaskInput) -> Report
 
 type LoopEnd = { text: Untrusted<Str>, stopped: LoopStop }
 enum LoopStop { done, max_steps }
+
+fn run_streaming(conv: Conversation, max_steps: Int) -> LoopEnd {
+  var steps = 0
+  var last: Untrusted<Str> = ""
+  var run: ToolRun? = none
+  var cursor = 0
+  var live = 0
+  loop {
+    if steps >= max_steps {
+      break { text: last, stopped: LoopStop.max_steps }
+    }
+    let reply = model.chat(conv)
+    steps += 1
+    last = reply.text
+    if reply.tool_calls.is_empty() {
+      if context.pending(conv).any(_.kind is steering) {
+        continue
+      }
+      // The runtime owns any tickets still pending after the final model response.
+      break { text: reply.text, stopped: LoopStop.done }
+    }
+
+    let receipt = if let active = run {
+      tools.start_more(active, reply.tool_calls)
+    } else {
+      tools.start(conv, reply.tool_calls)
+    }
+    run = receipt.run
+    live += receipt.accepted.len()
+
+    // Rejections are admission observations, not ToolResults. If no call is active, let the
+    // model continue so the host's typed admission projection can guide its next response.
+    if live == 0 {
+      continue
+    }
+
+    let first = tools.take(receipt.run, cursor, limit: 128)
+    let page = if first.completions.is_empty() and not first.closed {
+      tools.await_next(receipt.run, first.cursor)
+    } else {
+      first
+    }
+    cursor = page.cursor
+    if not page.completions.is_empty() {
+      tools.deliver(conv, receipt.run, page.completions)
+      live -= page.completions.len()
+    }
+  }
+}
 
 fn run(conv: Conversation, max_steps: Int) -> LoopEnd {
   var steps = 0
