@@ -82,6 +82,7 @@ fn every_embedded_standard_package_has_pinned_named_exports() {
     let expected = [
         ("std:default", WorkflowKind::Task, "task"),
         ("std:default", WorkflowKind::Turn, "turn"),
+        ("std:default", WorkflowKind::Turn, "turn_streaming"),
         ("std:consul_escalation", WorkflowKind::Task, "task"),
         ("std:consul_escalation", WorkflowKind::Turn, "turn"),
         ("std:deliberation", WorkflowKind::Verify, "assess"),
