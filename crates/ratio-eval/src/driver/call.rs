@@ -19,8 +19,7 @@ use crate::host::bridge::{self, Call};
 use crate::host::{
     CancelClass, ChatRequest, ConvId, Countable, EffectCtx, EffectKey, Guard, Host, HostError,
     HostFuture, MAX_DRAIN, MAX_TOOL_COMPLETION_PAGE, ModelRequest, ToolCall, ToolClass,
-    ToolCompletion, ToolInvocation,
-    ToolRun, ToolStartRequest, Usage,
+    ToolCompletion, ToolInvocation, ToolRun, ToolStartRequest, Usage,
 };
 use crate::machine::{CancelToken, EffectRequest};
 use crate::tape::Event;

@@ -326,7 +326,10 @@ fn queued_starts_across_owners_replay_without_live_tool_effects() {
     ));
     assert_eq!(replay_a.divergence(), None);
     assert_eq!(replay_b.divergence(), None);
-    assert!(fresh.starts().is_empty(), "tape replay does not start live tools");
+    assert!(
+        fresh.starts().is_empty(),
+        "tape replay does not start live tools"
+    );
     assert_eq!(fresh.active_count(), 0);
     assert_eq!(fresh.queued_count(), 0);
 }
@@ -371,7 +374,9 @@ fn run_async_with_calls(
 ) -> Outcome {
     let evaluation = ratio_eval::evaluate_with(
         Arc::clone(program),
-        program.find("main.ratio", "run").expect("queued tape entry"),
+        program
+            .find("main.ratio", "run")
+            .expect("queued tape entry"),
         vec![Value::list(calls).expect("tool calls form a list")],
         Limits::default(),
         CancelToken::new(),

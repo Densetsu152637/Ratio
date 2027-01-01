@@ -172,7 +172,10 @@ impl AsyncHost {
         };
         state.held.remove(&*ticket.call_id);
         let run_id = ticket.run.id.to_string();
-        let run = state.runs.get_mut(&run_id).expect("run remains in the ledger");
+        let run = state
+            .runs
+            .get_mut(&run_id)
+            .expect("run remains in the ledger");
         append_completion(run, completion(&call.call, call.ticket));
         promote_queued(&mut state);
         let waiters = state.waiters.remove(&run_id).unwrap_or_default();
@@ -365,7 +368,10 @@ impl AsyncHost {
         };
         state.starts.push(observation);
         let waiters = if had_immediate {
-            state.waiters.remove(&run.id.to_string()).unwrap_or_default()
+            state
+                .waiters
+                .remove(&run.id.to_string())
+                .unwrap_or_default()
         } else {
             Vec::new()
         };
@@ -419,7 +425,10 @@ impl AsyncHost {
         while let Some(queued) = state.queued.pop_front() {
             if queued.owner == self.owner && queued.run == *run {
                 aborted.push(queued.call.ticket.clone());
-                let run_state = state.runs.get_mut(&*run.id).expect("owned run remains recorded");
+                let run_state = state
+                    .runs
+                    .get_mut(&*run.id)
+                    .expect("owned run remains recorded");
                 append_completion(run_state, cancelled_completion(queued.call.ticket));
             } else {
                 kept.push_back(queued);
@@ -433,12 +442,18 @@ impl AsyncHost {
         });
         promote_queued(&mut state);
         let waiters = if !aborted.is_empty() {
-            state.waiters.remove(&run.id.to_string()).unwrap_or_default()
+            state
+                .waiters
+                .remove(&run.id.to_string())
+                .unwrap_or_default()
         } else {
             Vec::new()
         };
         state.await_wakes += waiters.len();
-        let run_state = state.runs.get(&*run.id).expect("owned run remains recorded");
+        let run_state = state
+            .runs
+            .get(&*run.id)
+            .expect("owned run remains recorded");
         let take = take_page(run_state, 0, MAX_ASYNC_TOOL_CALLS);
         drop(state);
         Ok((take, waiters))
@@ -499,7 +514,11 @@ fn unknown_run() -> HostError {
     }
 }
 
-fn owned_run<'a>(state: &'a AsyncState, owner: &str, run: &ToolRun) -> Result<&'a RunState, HostError> {
+fn owned_run<'a>(
+    state: &'a AsyncState,
+    owner: &str,
+    run: &ToolRun,
+) -> Result<&'a RunState, HostError> {
     state
         .runs
         .get(&*run.id)
@@ -507,7 +526,11 @@ fn owned_run<'a>(state: &'a AsyncState, owner: &str, run: &ToolRun) -> Result<&'
         .ok_or_else(unknown_run)
 }
 
-fn owned_run_mut<'a>(state: &'a mut AsyncState, owner: &str, run: &ToolRun) -> Result<&'a mut RunState, HostError> {
+fn owned_run_mut<'a>(
+    state: &'a mut AsyncState,
+    owner: &str,
+    run: &ToolRun,
+) -> Result<&'a mut RunState, HostError> {
     state
         .runs
         .get_mut(&*run.id)

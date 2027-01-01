@@ -327,10 +327,8 @@ impl<'a> ResolvedWorkflow<'a> {
     ) -> Result<WorkflowJsonOutcome, WorkflowLibraryError> {
         match &finished.outcome {
             Outcome::Returned(value) => {
-                if !crate::interp::args::workflow_result_json_supported(
-                    &self.prepared,
-                    self.entry,
-                ) {
+                if !crate::interp::args::workflow_result_json_supported(&self.prepared, self.entry)
+                {
                     return Err(WorkflowLibraryError::JsonUnsupported);
                 }
                 self.prepared

@@ -633,10 +633,7 @@ fn label_shape(value: &Value) -> J {
     value.for_each_child(&mut |child| children.push(label_shape(child)));
     tag(
         "labels",
-        [
-            J::Int(i64::from(value.labels().bits())),
-            J::Arr(children),
-        ],
+        [J::Int(i64::from(value.labels().bits())), J::Arr(children)],
     )
 }
 

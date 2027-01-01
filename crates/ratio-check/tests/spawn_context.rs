@@ -13,8 +13,16 @@ fn codes(source: &str) -> Vec<Code> {
         .load(&QualifiedName::parse("user:app").expect("qualified package"));
     assert!(loaded.is_clean(), "{:?}", loaded.diagnostics);
     let checked = ratio_check::check(&loaded);
-    assert!(checked.internal_errors().is_empty(), "{:?}", checked.internal_errors());
-    checked.diagnostics.iter().map(|diagnostic| diagnostic.code).collect()
+    assert!(
+        checked.internal_errors().is_empty(),
+        "{:?}",
+        checked.internal_errors()
+    );
+    checked
+        .diagnostics
+        .iter()
+        .map(|diagnostic| diagnostic.code)
+        .collect()
 }
 
 #[test]

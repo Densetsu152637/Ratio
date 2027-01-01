@@ -128,7 +128,8 @@ fn omitted_parallel_limit_overlaps_more_than_four_branches_and_preserves_order()
 fn omitted_run_width_inherits_the_session_width_above_the_old_eight_branch_cap() {
     let program = prepared();
     let host = Arc::new(ScriptedHost::new("turn", Scope::session()));
-    let Outcome::Returned(_) = evaluate(&program, "inherited_run_width", &host, CancelToken::new()) else {
+    let Outcome::Returned(_) = evaluate(&program, "inherited_run_width", &host, CancelToken::new())
+    else {
         panic!("parallel should settle the branches")
     };
     assert_all_start_before_end(&event_payloads(&program, &host));
@@ -164,18 +165,26 @@ fn empty_inputs_return_empty_results_and_invalid_width_fails_before_branch_effec
         let Outcome::Returned(value) = evaluate(&program, entry, &host, CancelToken::new()) else {
             panic!("{entry} should return an empty result")
         };
-        assert_eq!(ratio::interp::to_json_text(&program, &value), "[]", "{entry}");
+        assert_eq!(
+            ratio::interp::to_json_text(&program, &value),
+            "[]",
+            "{entry}"
+        );
         assert!(host.events().is_empty(), "{entry} started a callback");
         assert!(host.operations().is_empty(), "{entry} dispatched host work");
     }
 
     let host = Arc::new(ScriptedHost::new("turn", Scope::session()));
-    let Outcome::Raised(error) = evaluate(&program, "invalid_limit", &host, CancelToken::new()) else {
+    let Outcome::Raised(error) = evaluate(&program, "invalid_limit", &host, CancelToken::new())
+    else {
         panic!("zero width must be rejected")
     };
     assert_eq!(error.kind(&program), "Invalid");
     assert!(host.events().is_empty(), "invalid width ran its branch");
-    assert!(host.operations().is_empty(), "invalid width dispatched work");
+    assert!(
+        host.operations().is_empty(),
+        "invalid width dispatched work"
+    );
 }
 
 struct NoopWake;
@@ -205,8 +214,17 @@ fn cancellation_stops_sleeping_parallel_callbacks_before_their_completion_effect
     let mut context = Context::from_waker(&waker);
     assert!(evaluation.as_mut().poll(&mut context).is_pending());
     cancel.cancel();
-    assert!(matches!(ratio::block_on(evaluation).outcome, Outcome::Raised(_)));
+    assert!(matches!(
+        ratio::block_on(evaluation).outcome,
+        Outcome::Raised(_)
+    ));
     let events = event_payloads(&program, &host);
-    assert!(events.iter().any(|event| event.contains("start ")), "{events:?}");
-    assert!(!events.iter().any(|event| event.contains("end ")), "{events:?}");
+    assert!(
+        events.iter().any(|event| event.contains("start ")),
+        "{events:?}"
+    );
+    assert!(
+        !events.iter().any(|event| event.contains("end ")),
+        "{events:?}"
+    );
 }

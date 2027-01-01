@@ -46,7 +46,9 @@ fn prepared() -> Arc<Prepared> {
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 #[derive(Default)]
@@ -66,7 +68,11 @@ impl SpawnGate {
             if state.released {
                 Poll::Ready(())
             } else {
-                if !state.waiters.iter().any(|waiter| waiter.will_wake(cx.waker())) {
+                if !state
+                    .waiters
+                    .iter()
+                    .any(|waiter| waiter.will_wake(cx.waker()))
+                {
                     state.waiters.push(cx.waker().clone());
                 }
                 Poll::Pending
@@ -141,7 +147,12 @@ impl Host for PendingSpawnHost {
         fn approve(self: Arc<Self>, frame: FrameCtx, cx: EffectCtx, req: ApprovalRequest) -> HostFuture<Result<bool, HostError>>;
     }
 
-    fn operate(self: Arc<Self>, frame: FrameCtx, cx: EffectCtx, op: Operation) -> HostFuture<Result<Value, HostError>> {
+    fn operate(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        op: Operation,
+    ) -> HostFuture<Result<Value, HostError>> {
         if &*op.builtin != "agents.spawn" {
             return self.inner.clone().operate(frame, cx, op);
         }
@@ -156,11 +167,18 @@ impl Host for PendingSpawnHost {
         })
     }
 
-    fn call_tool(self: Arc<Self>, frame: FrameCtx, cx: EffectCtx, call: ToolInvocation) -> HostFuture<Result<ToolOutcome, HostError>> {
+    fn call_tool(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        call: ToolInvocation,
+    ) -> HostFuture<Result<ToolOutcome, HostError>> {
         let arguments = call.arg("arguments").cloned().unwrap_or_default();
         lock(&self.tools).push(SeenTool {
-            key: cx.key.clone(), builtin: call.builtin.to_string(),
-            name: call.tool.to_string(), arguments,
+            key: cx.key.clone(),
+            builtin: call.builtin.to_string(),
+            name: call.tool.to_string(),
+            arguments,
             width: frame.scope.width,
         });
         self.inner.clone().call_tool(frame, cx, call)
@@ -200,7 +218,9 @@ fn sibling_tool_completes_while_spawn_admission_is_pending() {
     });
     let evaluation = ratio::evaluate_with(
         Arc::clone(&program),
-        program.find_root("main.ratio", "spawn_and_call_sibling").unwrap(),
+        program
+            .find_root("main.ratio", "spawn_and_call_sibling")
+            .unwrap(),
         vec![],
         Limits::default(),
         CancelToken::new(),
@@ -213,34 +233,67 @@ fn sibling_tool_completes_while_spawn_admission_is_pending() {
     let waker = Waker::from(Arc::clone(&wake));
     let mut context = Context::from_waker(&waker);
 
-    assert!(matches!(evaluation.as_mut().poll(&mut context), Poll::Pending));
+    assert!(matches!(
+        evaluation.as_mut().poll(&mut context),
+        Poll::Pending
+    ));
     assert!(!gate.is_released(), "spawn admission remains parked");
     let spawn_attempts = lock(&host.spawn_attempts);
-    assert_eq!(spawn_attempts.len(), 1, "the first spawn reached the host once");
+    assert_eq!(
+        spawn_attempts.len(),
+        1,
+        "the first spawn reached the host once"
+    );
     let (spawn_key, spawn_op, spawn_width) = &spawn_attempts[0];
-    assert!(*spawn_width >= 2, "spawn runs in the configured width-two frame");
+    assert!(
+        *spawn_width >= 2,
+        "spawn runs in the configured width-two frame"
+    );
     assert_eq!(&*spawn_op.builtin, "agents.spawn");
     assert_eq!(
-        spawn_op.args.iter().find(|(name, _)| &**name == "brief").unwrap().1.as_text(),
+        spawn_op
+            .args
+            .iter()
+            .find(|(name, _)| &**name == "brief")
+            .unwrap()
+            .1
+            .as_text(),
         Some("first task"),
     );
     drop(spawn_attempts);
 
     let sibling_tools = lock(&host.tools);
-    assert_eq!(sibling_tools.len(), 1, "the sibling tool completes before spawn is released");
+    assert_eq!(
+        sibling_tools.len(),
+        1,
+        "the sibling tool completes before spawn is released"
+    );
     let sibling = &sibling_tools[0];
     assert_eq!(sibling.builtin, "tools.call_tool");
     assert_eq!(sibling.name, "sibling");
-    assert!(sibling.width >= 2, "the sibling runs in the same width-two frame");
+    assert!(
+        sibling.width >= 2,
+        "the sibling runs in the same width-two frame"
+    );
     assert_eq!(
         sibling.arguments.field("call_id").and_then(Value::as_text),
         Some("sibling-call"),
     );
-    assert_ne!(&sibling.key, spawn_key, "sibling and spawn retain distinct effect identities");
+    assert_ne!(
+        &sibling.key, spawn_key,
+        "sibling and spawn retain distinct effect identities"
+    );
     drop(sibling_tools);
     let seen = inner.seen();
-    assert_eq!(seen.len(), 1, "the sibling tool reached its terminal host result");
-    assert!(seen[0].finished.is_some(), "sibling completed while spawn stayed pending");
+    assert_eq!(
+        seen.len(),
+        1,
+        "the sibling tool reached its terminal host result"
+    );
+    assert!(
+        seen[0].finished.is_some(),
+        "sibling completed while spawn stayed pending"
+    );
 
     gate.release();
     let finished = ratio::block_on(evaluation);
@@ -250,12 +303,27 @@ fn sibling_tool_completes_while_spawn_admission_is_pending() {
         [Value::text("task-one")],
         "the pending spawn keeps its task identity",
     );
-    assert_eq!(lock(&host.spawn_attempts).len(), 1, "the pending effect is not duplicated");
-    assert_eq!(lock(&host.tools).len(), 1, "the sibling tool is not duplicated");
     assert_eq!(
-        inner.operations().iter().filter(|operation| &*operation.builtin == "agents.spawn").count(),
+        lock(&host.spawn_attempts).len(),
+        1,
+        "the pending effect is not duplicated"
+    );
+    assert_eq!(
+        lock(&host.tools).len(),
+        1,
+        "the sibling tool is not duplicated"
+    );
+    assert_eq!(
+        inner
+            .operations()
+            .iter()
+            .filter(|operation| &*operation.builtin == "agents.spawn")
+            .count(),
         1,
         "max_agents: 1 refuses the second spawn before host dispatch",
     );
-    assert!(wake.0.load(std::sync::atomic::Ordering::SeqCst) > 0, "release wakes the pending evaluation");
+    assert!(
+        wake.0.load(std::sync::atomic::Ordering::SeqCst) > 0,
+        "release wakes the pending evaluation"
+    );
 }

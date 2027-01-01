@@ -286,7 +286,11 @@ fn queue_is_unbounded_and_active_effect_cap_is_shared_across_owners() {
         "queue length has no 128-call admission cap",
     );
     assert_eq!(owner_a.active_count(), 256, "only active effects use slots");
-    assert_eq!(owner_a.queued_count(), 44, "excess accepted calls remain queued");
+    assert_eq!(
+        owner_a.queued_count(),
+        44,
+        "excess accepted calls remain queued"
+    );
 
     owner_b.hold("owner-b-queued");
     let host_b = owner_b.host_for(&program);
@@ -304,14 +308,25 @@ fn queue_is_unbounded_and_active_effect_cap_is_shared_across_owners() {
         panic!("second owner queues work instead of exceeding the shared active cap");
     };
     assert_eq!(
-        owner_b_receipt.field("accepted").unwrap().elements().unwrap().len(),
+        owner_b_receipt
+            .field("accepted")
+            .unwrap()
+            .elements()
+            .unwrap()
+            .len(),
         1
     );
-    assert_eq!(owner_a.active_count(), 256, "owner B cannot exceed shared cap");
+    assert_eq!(
+        owner_a.active_count(),
+        256,
+        "owner B cannot exceed shared cap"
+    );
     assert_eq!(owner_a.queued_count(), 45);
 
     // Agent lifecycle operations must use the host even when every async tool slot is occupied.
-    host_a.scripted().op("agents.spawn_as", Ok(Value::text("child")));
+    host_a
+        .scripted()
+        .op("agents.spawn_as", Ok(Value::text("child")));
     host_a.scripted().op(
         "agents.join_as",
         Ok(Value::json_from_str(r#"{"title":"done"}"#, ratio::Labels::NONE).unwrap()),
@@ -331,13 +346,20 @@ fn queue_is_unbounded_and_active_effect_cap_is_shared_across_owners() {
         Outcome::Returned(_)
     ));
     let operations = host_a.scripted().operations();
-    assert!(operations.iter().any(|op| &*op.builtin == "agents.spawn_as"));
+    assert!(
+        operations
+            .iter()
+            .any(|op| &*op.builtin == "agents.spawn_as")
+    );
     assert!(operations.iter().any(|op| &*op.builtin == "agents.join_as"));
 
     // A completion releases exactly one slot and promotes exactly one queued call.
     let first_ticket = owner_a.starts()[0].accepted[0].clone();
     assert!(owner_a.release(&first_ticket));
-    assert!(!owner_a.release(&first_ticket), "terminal completion refunds once");
+    assert!(
+        !owner_a.release(&first_ticket),
+        "terminal completion refunds once"
+    );
     assert_eq!(owner_a.active_count(), 256);
     assert_eq!(owner_a.queued_count(), 44);
     assert_eq!(
@@ -363,10 +385,7 @@ fn queue_is_unbounded_and_active_effect_cap_is_shared_across_owners() {
     let foreign_delivery = ratio::evaluate_with(
         Arc::clone(&program),
         program.find_root("main.ratio", "deliver_twice").unwrap(),
-        vec![
-            run_a.clone(),
-            page.field("completions").unwrap().clone(),
-        ],
+        vec![run_a.clone(), page.field("completions").unwrap().clone()],
         Limits::default(),
         CancelToken::new(),
         &host_b.scripted().session(),
@@ -377,7 +396,10 @@ fn queue_is_unbounded_and_active_effect_cap_is_shared_across_owners() {
         ratio::block_on(foreign_delivery).outcome,
         Outcome::Raised(_)
     ));
-    assert!(owner_a.deliveries().is_empty(), "foreign owner cannot deliver");
+    assert!(
+        owner_a.deliveries().is_empty(),
+        "foreign owner cannot deliver"
+    );
 
     let foreign_cancel = ratio::evaluate_with(
         Arc::clone(&program),
@@ -393,8 +415,15 @@ fn queue_is_unbounded_and_active_effect_cap_is_shared_across_owners() {
         ratio::block_on(foreign_cancel).outcome,
         Outcome::Raised(_)
     ));
-    assert!(owner_a.cancellations().is_empty(), "foreign owner cannot cancel");
-    assert_eq!(owner_a.active_count(), 256, "foreign cancel cannot refund slots");
+    assert!(
+        owner_a.cancellations().is_empty(),
+        "foreign owner cannot cancel"
+    );
+    assert_eq!(
+        owner_a.active_count(),
+        256,
+        "foreign cancel cannot refund slots"
+    );
     assert_eq!(owner_a.queued_count(), 44);
 }
 
@@ -424,12 +453,7 @@ fn a_129_call_batch_is_not_limited_by_the_old_per_owner_budget() {
         panic!("129 calls are admitted");
     };
     assert_eq!(
-        receipt
-            .field("accepted")
-            .unwrap()
-            .elements()
-            .unwrap()
-            .len(),
+        receipt.field("accepted").unwrap().elements().unwrap().len(),
         129,
     );
     assert_eq!(fixture.active_count(), 129);

@@ -135,7 +135,10 @@ impl std::fmt::Display for WorkflowArgumentsError {
         match self {
             Self::NotAWorkflow => f.write_str("not a checked workflow entry"),
             Self::JsonUnsupported { param } => {
-                write!(f, "JSON cannot construct the trusted or opaque parameter `{param}`")
+                write!(
+                    f,
+                    "JSON cannot construct the trusted or opaque parameter `{param}`"
+                )
             }
             Self::Arguments(error) => write!(f, "{error}"),
         }
@@ -431,28 +434,25 @@ pub fn decode_workflow_arguments(
             .signatures
             .get(&entry.0)
             .ok_or(WorkflowArgumentsError::NotAWorkflow)?;
-        return Err(WorkflowArgumentsError::Arguments(match signature
-            .params
-            .iter()
-            .find(|(name, _, _)| *name == key)
-        {
-            Some((name, _, _)) => ArgumentsError::Repeated {
-                param: name.clone(),
+        return Err(WorkflowArgumentsError::Arguments(
+            match signature.params.iter().find(|(name, _, _)| *name == key) {
+                Some((name, _, _)) => ArgumentsError::Repeated {
+                    param: name.clone(),
+                },
+                None => ArgumentsError::Unknown { key_index: index },
             },
-            None => ArgumentsError::Unknown { key_index: index },
-        }));
+        ));
     }
     let values = decode_workflow_object(p, &heap, entry, &json)
         .map_err(WorkflowArgumentsError::Arguments)?;
-    p.validate_workflow_args(entry, &values)
-        .map_err(|_| {
-            WorkflowArgumentsError::Arguments(ArgumentsError::Mismatch {
-                param: "arguments".to_owned(),
-                violations: vec![
-                    "decoded values do not match the checked workflow signature".to_owned(),
-                ],
-            })
-        })?;
+    p.validate_workflow_args(entry, &values).map_err(|_| {
+        WorkflowArgumentsError::Arguments(ArgumentsError::Mismatch {
+            param: "arguments".to_owned(),
+            violations: vec![
+                "decoded values do not match the checked workflow signature".to_owned(),
+            ],
+        })
+    })?;
     Ok(values)
 }
 

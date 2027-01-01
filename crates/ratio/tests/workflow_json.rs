@@ -105,13 +105,28 @@ fn call(
 #[test]
 fn workflow_json_decodes_checked_inputs_and_defaults() {
     let program = program();
-    let library = make_library(&program, vec![export(&program, "echo"), export(&program, "defaulted")]);
+    let library = make_library(
+        &program,
+        vec![export(&program, "echo"), export(&program, "defaulted")],
+    );
     let catalog = make_catalog(&program, &library);
     let echo = catalog
-        .resolve("user:jsonlib", "1.0.0", library.digest(), WorkflowKind::Verify, "echo")
+        .resolve(
+            "user:jsonlib",
+            "1.0.0",
+            library.digest(),
+            WorkflowKind::Verify,
+            "echo",
+        )
         .unwrap();
     let defaulted = catalog
-        .resolve("user:jsonlib", "1.0.0", library.digest(), WorkflowKind::Verify, "defaulted")
+        .resolve(
+            "user:jsonlib",
+            "1.0.0",
+            library.digest(),
+            WorkflowKind::Verify,
+            "defaulted",
+        )
         .unwrap();
 
     let values = echo
@@ -130,7 +145,13 @@ fn workflow_json_rejects_malformed_schema_and_heap_overflow() {
     let library = make_library(&program, vec![export(&program, "echo")]);
     let catalog = make_catalog(&program, &library);
     let echo = catalog
-        .resolve("user:jsonlib", "1.0.0", library.digest(), WorkflowKind::Verify, "echo")
+        .resolve(
+            "user:jsonlib",
+            "1.0.0",
+            library.digest(),
+            WorkflowKind::Verify,
+            "echo",
+        )
         .unwrap();
 
     assert!(matches!(
@@ -185,7 +206,13 @@ fn workflow_json_encoding_preserves_labels_and_checks_output_signature() {
     let library = make_library(&program, vec![export(&program, "echo")]);
     let catalog = make_catalog(&program, &library);
     let echo = catalog
-        .resolve("user:jsonlib", "1.0.0", library.digest(), WorkflowKind::Verify, "echo")
+        .resolve(
+            "user:jsonlib",
+            "1.0.0",
+            library.digest(),
+            WorkflowKind::Verify,
+            "echo",
+        )
         .unwrap();
     let host = Arc::new(ScriptedHost::new("workflow-json", Scope::session()));
     let labels = ratio::Labels::source(2);
@@ -221,7 +248,13 @@ fn workflow_json_encoding_keeps_declared_failures_as_failures() {
     let library = make_library(&program, vec![export(&program, "fails")]);
     let catalog = make_catalog(&program, &library);
     let fails = catalog
-        .resolve("user:jsonlib", "1.0.0", library.digest(), WorkflowKind::Verify, "fails")
+        .resolve(
+            "user:jsonlib",
+            "1.0.0",
+            library.digest(),
+            WorkflowKind::Verify,
+            "fails",
+        )
         .unwrap();
     let host = Arc::new(ScriptedHost::new("workflow-json", Scope::session()));
     let finished = call(&program, &fails, Vec::new(), &host);

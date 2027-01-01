@@ -70,11 +70,11 @@ pub use slot_admission::{
 };
 
 pub use ratio_eval as interp;
+pub use ratio_eval::args::WorkflowArgumentsError;
 pub use ratio_eval::{
     CancelToken, Evaluation, Finished, Image, Labels, Limits, Outcome, Prepared, RtError, Value,
     block_on, evaluate, prepare,
 };
-pub use ratio_eval::args::WorkflowArgumentsError;
 
 /// This library's version (the `ratio-lang` package's), as `ratio --version` prints it.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
