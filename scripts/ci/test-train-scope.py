@@ -63,7 +63,8 @@ class TrainScopeTests(unittest.TestCase):
 
         # Keep the owner pause aligned across scheduling, required checks and publication.
         self.assertIn("os: [ubuntu-latest, windows-latest]", text)
-        self.assertIn("export REQUIRED_JOBS='rust (ubuntu-latest);rust (windows-latest)'", text)
+        self.assertIn("REQUIRED_JOBS: quick", gate)
+        self.assertNotIn("REQUIRED_JOBS: rust", gate)
         self.assertNotIn("macos-", text.lower())
         release = workflow.with_name("release.yml").read_text(encoding="utf-8")
         markers = workflow.with_name("stable-markers.yml").read_text(encoding="utf-8")
@@ -134,9 +135,7 @@ class TrainScopeTests(unittest.TestCase):
             with self.subTest(label=label):
                 self.assertEqual(self.route(base="experimental", labels=[label]), "quick")
                 self.assertEqual(self.route(base="main", labels=[label]), "full")
-                self.assertEqual(
-                    self.route(labels=[label]), "full" if label == "full-ci" else "quick"
-                )
+                self.assertEqual(self.route(labels=[label]), "quick")
 
     def test_protected_and_ambiguous_diffs(self):
         for paths in (

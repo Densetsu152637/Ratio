@@ -9,11 +9,11 @@ use crate::commitments::refinement::{self, BEGIN, COMMIT, Snapshot};
 use crate::frame::{FrameCtx, check_within};
 use crate::host::{
     ApprovalRequest, ChatRequest, ConvId, ConvSelector, CountMethod, Countable, DeniedBy, Digest,
-    EffectCtx, EffectKey, FrameOutcome, Host, HostError, HostFuture, Labelled, ModelCard, ModelRef,
-    ModelRequest, ModelResponse, ModelStream, Operation, RatioEvent, TokenCount, ToolClass,
-    ToolAdmissionFailure, ToolCall, ToolCompletion, ToolDeliveryReceipt, ToolInvocation,
-    ToolOutcome, ToolRun, ToolStartReceipt, ToolStartRequest, ToolTake, WallClock,
-    MAX_ASYNC_TOOL_CALLS, bridge,
+    EffectCtx, EffectKey, FrameOutcome, Host, HostError, HostFuture, Labelled,
+    MAX_ASYNC_TOOL_CALLS, ModelCard, ModelRef, ModelRequest, ModelResponse, ModelStream, Operation,
+    RatioEvent, TokenCount, ToolAdmissionFailure, ToolCall, ToolClass, ToolCompletion,
+    ToolDeliveryReceipt, ToolInvocation, ToolOutcome, ToolRun, ToolStartReceipt, ToolStartRequest,
+    ToolTake, WallClock, bridge,
 };
 use crate::labels::Labels;
 use crate::value::Value;
@@ -84,9 +84,12 @@ fn merge_start_receipt(
         let position = usize::try_from(index).map_err(|_| HostError::Invalid {
             message: "an asynchronous admission returned an invalid input index".to_owned(),
         })?;
-        let call = input_calls.get(position).ok_or_else(|| HostError::Invalid {
-            message: "an asynchronous admission returned an out-of-range input index".to_owned(),
-        })?;
+        let call = input_calls
+            .get(position)
+            .ok_or_else(|| HostError::Invalid {
+                message: "an asynchronous admission returned an out-of-range input index"
+                    .to_owned(),
+            })?;
         if &*call.id != call_id || &*call.name != name {
             return Err(HostError::Invalid {
                 message: "an asynchronous admission changed a call's identity".to_owned(),
@@ -94,7 +97,8 @@ fn merge_start_receipt(
         }
         if !eligible_indices.contains(&index) {
             return Err(HostError::Invalid {
-                message: "an asynchronous host returned an outcome for a guard-refused call".to_owned(),
+                message: "an asynchronous host returned an outcome for a guard-refused call"
+                    .to_owned(),
             });
         }
         Ok(position)
@@ -104,9 +108,11 @@ fn merge_start_receipt(
         let position = usize::try_from(failure.input_index).map_err(|_| HostError::Invalid {
             message: "a guard preflight returned an invalid input index".to_owned(),
         })?;
-        let call = input_calls.get(position).ok_or_else(|| HostError::Invalid {
-            message: "a guard preflight returned an out-of-range input index".to_owned(),
-        })?;
+        let call = input_calls
+            .get(position)
+            .ok_or_else(|| HostError::Invalid {
+                message: "a guard preflight returned an out-of-range input index".to_owned(),
+            })?;
         if call.id != failure.call_id || call.name != failure.name || accounted[position] {
             return Err(HostError::Invalid {
                 message: "a guard preflight changed or duplicated a call identity".to_owned(),
@@ -121,9 +127,12 @@ fn merge_start_receipt(
             });
         }
         let position = validate_identity(ticket.input_index, &ticket.call_id, &ticket.name)?;
-        let slot = accounted.get_mut(position).ok_or_else(|| HostError::Invalid {
-            message: "an asynchronous admission returned an out-of-range input index".to_owned(),
-        })?;
+        let slot = accounted
+            .get_mut(position)
+            .ok_or_else(|| HostError::Invalid {
+                message: "an asynchronous admission returned an out-of-range input index"
+                    .to_owned(),
+            })?;
         if *slot {
             return Err(HostError::Invalid {
                 message: "an asynchronous admission returned a duplicate call outcome".to_owned(),
@@ -133,9 +142,12 @@ fn merge_start_receipt(
     }
     for failure in &mut receipt.rejected {
         let position = validate_identity(failure.input_index, &failure.call_id, &failure.name)?;
-        let slot = accounted.get_mut(position).ok_or_else(|| HostError::Invalid {
-            message: "an asynchronous admission returned an out-of-range input index".to_owned(),
-        })?;
+        let slot = accounted
+            .get_mut(position)
+            .ok_or_else(|| HostError::Invalid {
+                message: "an asynchronous admission returned an out-of-range input index"
+                    .to_owned(),
+            })?;
         if *slot {
             return Err(HostError::Invalid {
                 message: "an asynchronous admission returned a duplicate call outcome".to_owned(),
@@ -380,52 +392,137 @@ impl Host for Guard {
         self.inner.offers_async_tools()
     }
 
-    fn start_tools(self: Arc<Self>, frame: FrameCtx, cx: EffectCtx, conv: ConvId, request: ToolStartRequest) -> HostFuture<Result<ToolStartReceipt, HostError>> {
-        if !self.inner.offers_async_tools() { return refused(HostError::unsupported("this host does not offer asynchronous tools")); }
+    fn start_tools(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        conv: ConvId,
+        request: ToolStartRequest,
+    ) -> HostFuture<Result<ToolStartReceipt, HostError>> {
+        if !self.inner.offers_async_tools() {
+            return refused(HostError::unsupported(
+                "this host does not offer asynchronous tools",
+            ));
+        }
         // Reject oversized batches before running any per-call checks or host hooks. The host
         // still owns the aggregate active-call limit across existing runs.
-        if request.calls.len() > MAX_ASYNC_TOOL_CALLS { return oversized_async_batch(); }
-        let (eligible_indices, preflight_rejected) = preflight_async_calls(&self, &frame, &request.calls);
+        if request.calls.len() > MAX_ASYNC_TOOL_CALLS {
+            return oversized_async_batch();
+        }
+        let (eligible_indices, preflight_rejected) =
+            preflight_async_calls(&self, &frame, &request.calls);
         let input_calls = request.calls.clone();
-        let request = ToolStartRequest { calls: request.calls, eligible_indices: eligible_indices.clone() };
+        let request = ToolStartRequest {
+            calls: request.calls,
+            eligible_indices: eligible_indices.clone(),
+        };
         let host = Arc::clone(&self.inner);
         Box::pin(async move {
             let receipt = host.start_tools(frame, cx, conv, request).await?;
-            merge_start_receipt(receipt, &input_calls, &eligible_indices, preflight_rejected, None)
+            merge_start_receipt(
+                receipt,
+                &input_calls,
+                &eligible_indices,
+                preflight_rejected,
+                None,
+            )
         })
     }
 
-    fn start_more_tools(self: Arc<Self>, frame: FrameCtx, cx: EffectCtx, run: ToolRun, request: ToolStartRequest) -> HostFuture<Result<ToolStartReceipt, HostError>> {
-        if !self.inner.offers_async_tools() { return refused(HostError::unsupported("this host does not offer asynchronous tools")); }
-        if request.calls.len() > MAX_ASYNC_TOOL_CALLS { return oversized_async_batch(); }
-        let (eligible_indices, preflight_rejected) = preflight_async_calls(&self, &frame, &request.calls);
+    fn start_more_tools(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        run: ToolRun,
+        request: ToolStartRequest,
+    ) -> HostFuture<Result<ToolStartReceipt, HostError>> {
+        if !self.inner.offers_async_tools() {
+            return refused(HostError::unsupported(
+                "this host does not offer asynchronous tools",
+            ));
+        }
+        if request.calls.len() > MAX_ASYNC_TOOL_CALLS {
+            return oversized_async_batch();
+        }
+        let (eligible_indices, preflight_rejected) =
+            preflight_async_calls(&self, &frame, &request.calls);
         let input_calls = request.calls.clone();
-        let request = ToolStartRequest { calls: request.calls, eligible_indices: eligible_indices.clone() };
+        let request = ToolStartRequest {
+            calls: request.calls,
+            eligible_indices: eligible_indices.clone(),
+        };
         let expected_run = run.clone();
         let host = Arc::clone(&self.inner);
         Box::pin(async move {
             let receipt = host.start_more_tools(frame, cx, run, request).await?;
-            merge_start_receipt(receipt, &input_calls, &eligible_indices, preflight_rejected, Some(&expected_run))
+            merge_start_receipt(
+                receipt,
+                &input_calls,
+                &eligible_indices,
+                preflight_rejected,
+                Some(&expected_run),
+            )
         })
     }
 
-    fn take_tools(self: Arc<Self>, frame: FrameCtx, cx: EffectCtx, run: ToolRun, after: u64, limit: usize) -> HostFuture<Result<ToolTake, HostError>> {
-        if !self.inner.offers_async_tools() { return refused(HostError::unsupported("this host does not offer asynchronous tools")); }
+    fn take_tools(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        run: ToolRun,
+        after: u64,
+        limit: usize,
+    ) -> HostFuture<Result<ToolTake, HostError>> {
+        if !self.inner.offers_async_tools() {
+            return refused(HostError::unsupported(
+                "this host does not offer asynchronous tools",
+            ));
+        }
         Arc::clone(&self.inner).take_tools(frame, cx, run, after, limit)
     }
 
-    fn await_tools_next(self: Arc<Self>, frame: FrameCtx, cx: EffectCtx, run: ToolRun, after: u64) -> HostFuture<Result<ToolTake, HostError>> {
-        if !self.inner.offers_async_tools() { return refused(HostError::unsupported("this host does not offer asynchronous tools")); }
+    fn await_tools_next(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        run: ToolRun,
+        after: u64,
+    ) -> HostFuture<Result<ToolTake, HostError>> {
+        if !self.inner.offers_async_tools() {
+            return refused(HostError::unsupported(
+                "this host does not offer asynchronous tools",
+            ));
+        }
         Arc::clone(&self.inner).await_tools_next(frame, cx, run, after)
     }
 
-    fn cancel_tools(self: Arc<Self>, frame: FrameCtx, cx: EffectCtx, run: ToolRun) -> HostFuture<Result<ToolTake, HostError>> {
-        if !self.inner.offers_async_tools() { return refused(HostError::unsupported("this host does not offer asynchronous tools")); }
+    fn cancel_tools(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        run: ToolRun,
+    ) -> HostFuture<Result<ToolTake, HostError>> {
+        if !self.inner.offers_async_tools() {
+            return refused(HostError::unsupported(
+                "this host does not offer asynchronous tools",
+            ));
+        }
         Arc::clone(&self.inner).cancel_tools(frame, cx, run)
     }
 
-    fn deliver_tools(self: Arc<Self>, frame: FrameCtx, cx: EffectCtx, conv: ConvId, run: ToolRun, completions: Vec<ToolCompletion>) -> HostFuture<Result<ToolDeliveryReceipt, HostError>> {
-        if !self.inner.offers_async_tools() { return refused(HostError::unsupported("this host does not offer asynchronous tools")); }
+    fn deliver_tools(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        conv: ConvId,
+        run: ToolRun,
+        completions: Vec<ToolCompletion>,
+    ) -> HostFuture<Result<ToolDeliveryReceipt, HostError>> {
+        if !self.inner.offers_async_tools() {
+            return refused(HostError::unsupported(
+                "this host does not offer asynchronous tools",
+            ));
+        }
         Arc::clone(&self.inner).deliver_tools(frame, cx, conv, run, completions)
     }
 
@@ -565,7 +662,9 @@ impl Host for Guard {
         mut op: Operation,
     ) -> HostFuture<Result<Value, HostError>> {
         if &*op.builtin == "tools.async_available" {
-            return Box::pin(std::future::ready(Ok(Value::bool(self.inner.offers_async_tools()))));
+            return Box::pin(std::future::ready(Ok(Value::bool(
+                self.inner.offers_async_tools(),
+            ))));
         }
         if matches!(&*op.builtin, BEGIN | COMMIT) {
             return refused(HostError::Invalid {

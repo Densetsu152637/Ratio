@@ -22,7 +22,10 @@ fn passing_evidence() -> CanaryEvidence {
 
 #[test]
 fn exact_pinned_fixture_set_passes() {
-    assert_eq!(check_canary(&required(), [7; 32], Some(&passing_evidence())), Ok(()));
+    assert_eq!(
+        check_canary(&required(), [7; 32], Some(&passing_evidence())),
+        Ok(())
+    );
     let mut shuffled = passing_evidence();
     shuffled.fixtures.reverse();
     assert_eq!(check_canary(&required(), [7; 32], Some(&shuffled)), Ok(()));
@@ -31,17 +34,26 @@ fn exact_pinned_fixture_set_passes() {
 #[test]
 fn missing_evidence_wrong_digest_disabled_checks_and_disabled_tls_fail() {
     let required = required();
-    assert_eq!(check_canary(&required, [7; 32], None), Err(CanaryFailure::MissingEvidence));
+    assert_eq!(
+        check_canary(&required, [7; 32], None),
+        Err(CanaryFailure::MissingEvidence)
+    );
     assert_eq!(
         check_canary(&required, [8; 32], Some(&passing_evidence())),
         Err(CanaryFailure::DigestMismatch)
     );
-    let disabled = CanaryEvidence { enabled: false, ..passing_evidence() };
+    let disabled = CanaryEvidence {
+        enabled: false,
+        ..passing_evidence()
+    };
     assert_eq!(
         check_canary(&required, [7; 32], Some(&disabled)),
         Err(CanaryFailure::Disabled)
     );
-    let disabled_tls = CanaryEvidence { tls_validation: false, ..passing_evidence() };
+    let disabled_tls = CanaryEvidence {
+        tls_validation: false,
+        ..passing_evidence()
+    };
     assert_eq!(
         check_canary(&required, [7; 32], Some(&disabled_tls)),
         Err(CanaryFailure::TlsValidationDisabled)
