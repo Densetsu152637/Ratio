@@ -543,7 +543,11 @@ fn run_with_ledger(p: &Arc<Prepared>, answer: Option<Value>, refuse: bool) -> (S
     let out = match &interp::block_on(eval).outcome {
         Outcome::Returned(value) => interp::to_json_text(p, value),
         Outcome::Raised(error) => {
-            format!("raise {} {}", error.kind(p), error.message().unwrap_or_default())
+            format!(
+                "raise {} {}",
+                error.kind(p),
+                error.message().unwrap_or_default()
+            )
         }
     };
     let frame = observed
@@ -572,7 +576,12 @@ fn invalid_unknown_and_refused_harness_requests_are_catchable_without_model_or_t
         assert_eq!(out, "\"caught\"");
         let spent = frame.ledgers.spent(frame.node);
         assert_eq!(
-            (spent.tokens, spent.cost, spent.model_calls, spent.tool_calls),
+            (
+                spent.tokens,
+                spent.cost,
+                spent.model_calls,
+                spent.tool_calls
+            ),
             (0, 0, 0, 0),
             "caught harness lookup errors must have no model or tool cost"
         );
