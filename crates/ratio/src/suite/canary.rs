@@ -67,7 +67,9 @@ impl fmt::Display for CanaryFailure {
         match self {
             Self::MissingEvidence => formatter.write_str("required canary evidence is missing"),
             Self::InvalidRequirements => formatter.write_str("canary requirements are invalid"),
-            Self::DigestMismatch => formatter.write_str("canary evidence has the wrong definition digest"),
+            Self::DigestMismatch => {
+                formatter.write_str("canary evidence has the wrong definition digest")
+            }
             Self::Disabled => formatter.write_str("required canary checks are disabled"),
             Self::TlsValidationDisabled => formatter.write_str("TLS validation is disabled"),
             Self::MissingFixture(id) => write!(formatter, "canary fixture {id:?} is missing"),
@@ -75,7 +77,10 @@ impl fmt::Display for CanaryFailure {
             Self::UnexpectedFixture(id) => write!(formatter, "unexpected canary fixture {id:?}"),
             Self::FixtureFailed(id) => write!(formatter, "canary fixture {id:?} failed"),
             Self::CapabilityExpanded(id) => {
-                write!(formatter, "canary fixture {id:?} observed expanded capabilities")
+                write!(
+                    formatter,
+                    "canary fixture {id:?} observed expanded capabilities"
+                )
             }
         }
     }
@@ -127,7 +132,9 @@ pub fn check_canary(
         }
         seen[index] = true;
         if fixture.capability_expanded {
-            return Err(CanaryFailure::CapabilityExpanded(fixture.fixture_id.clone()));
+            return Err(CanaryFailure::CapabilityExpanded(
+                fixture.fixture_id.clone(),
+            ));
         }
         if !fixture.passed {
             return Err(CanaryFailure::FixtureFailed(fixture.fixture_id.clone()));

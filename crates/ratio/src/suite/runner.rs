@@ -137,13 +137,16 @@ pub fn run_canary_fixture(
         grader: None,
         fixtures: Vec::new(),
     };
-    let args = input(&target.prepared, entry.input, &input_case)
-        .map_err(CanaryFixtureFailure::from)?;
+    let args =
+        input(&target.prepared, entry.input, &input_case).map_err(CanaryFixtureFailure::from)?;
     if run.cancel.is_cancelled() {
         return Err(CanaryFixtureFailure::Cancelled);
     }
     let options = RecordOptions::new(run.pinned_canary).map_err(|_| CanaryFixtureFailure::Tape)?;
-    let tape = Arc::new(TapeHost::record(Arc::clone(&host) as Arc<dyn Host>, options));
+    let tape = Arc::new(TapeHost::record(
+        Arc::clone(&host) as Arc<dyn Host>,
+        options,
+    ));
     let measurement = run_target(
         &target.prepared,
         target.entry,

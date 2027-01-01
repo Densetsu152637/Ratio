@@ -16,11 +16,11 @@ use crate::{
 };
 
 use super::{
-    CanaryEvidence, CanaryFailure, CanaryFixtureOutcome, CanaryRequirements, CanaryRun, CaseVisibility,
-    DeterministicGrader, EvaluationBinding, EvaluationLab, Evidence, HostLabServices, InputKind,
-    JudgePrompt, JudgeRequest, LabCandidate, LabCase, LabConfig, LabEntry, LabError, LabOverlay,
-    LabRun, LabServices, LabSpec, LabVersions, Prediction, PromotionRefusal,
-    ReplayError, Reviewed, Side, SuiteHashes, evaluate, evaluate_cancellable,
+    CanaryEvidence, CanaryFailure, CanaryFixtureOutcome, CanaryRequirements, CanaryRun,
+    CaseVisibility, DeterministicGrader, EvaluationBinding, EvaluationLab, Evidence,
+    HostLabServices, InputKind, JudgePrompt, JudgeRequest, LabCandidate, LabCase, LabConfig,
+    LabEntry, LabError, LabOverlay, LabRun, LabServices, LabSpec, LabVersions, Prediction,
+    PromotionRefusal, ReplayError, Reviewed, Side, SuiteHashes, evaluate, evaluate_cancellable,
 };
 
 const TEST_CANARY_FIXTURES: [&str; 3] = ["alpha", "beta", "gamma"];

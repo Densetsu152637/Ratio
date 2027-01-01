@@ -571,7 +571,10 @@ fn red_team_guarded_dispatch_weakenings_are_all_caught() {
     let mut invalid = Vec::new();
     let mut caught = 0;
     for (what, old, new) in patches {
-        assert!(GUARDED_DISPATCH.contains(old), "{what}: the patch does not apply");
+        assert!(
+            GUARDED_DISPATCH.contains(old),
+            "{what}: the patch does not apply"
+        );
         let source = GUARDED_DISPATCH.replacen(old, new, 1);
         let version = check(&source);
         // Every patch is a well-typed program: only the obligation check may refuse it.
