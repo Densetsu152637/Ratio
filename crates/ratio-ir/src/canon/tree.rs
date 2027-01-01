@@ -148,7 +148,15 @@ impl Writer<'_> {
             ExprKind::Raise(x) => self.wrap_expr("raise", x),
             ExprKind::Try { body, catch } => self.try_expr(body, catch),
             ExprKind::Closure(f) => self.closure(f),
-            ExprKind::Prompt(parts) => self.prompt_expr(parts),
+            ExprKind::Prompt { parts, trusted } => {
+                if *trusted {
+                    self.out.push_str("(trusted ");
+                }
+                self.prompt_expr(parts);
+                if *trusted {
+                    self.out.push(')');
+                }
+            }
             ExprKind::Par(xs) => self.sequence("par", xs),
             ExprKind::Race(xs) => self.sequence("race", xs),
             ExprKind::WithTimeout {

@@ -111,7 +111,7 @@ impl Machine {
                 self.unwind_frame_close(s);
                 None
             }
-            K::PromptRoot => {
+            K::PromptRoot { .. } => {
                 self.prompts.pop();
                 Some(s)
             }

@@ -166,7 +166,7 @@ pub(crate) enum PKind {
     Raise(NodeId),
     Try(NodeId, PCatch),
     Closure(u32),
-    Prompt(u32),
+    Prompt { list: u32, trusted: bool },
     Par(Box<[NodeId]>),
     Race(Box<[NodeId]>),
     /// A construct that needs a later stage (frames, the scheduler, a host): raises

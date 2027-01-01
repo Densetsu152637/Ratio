@@ -237,28 +237,20 @@ impl Lowerer<'_> {
                 });
             }
         };
-        let mut types = self.checked.types.clone();
-        let input_digest = params
-            .iter()
-            .map(|param| ratio_check::canonical_form(&mut types, *param).ok())
-            .collect::<Option<Vec<_>>>()
-            .map(|schemas| {
-                let mut bytes = Vec::new();
-                for (index, schema) in schemas.into_iter().enumerate() {
-                    bytes.extend_from_slice(&(schema.len() as u64).to_be_bytes());
-                    bytes.extend_from_slice(schema.as_bytes());
-                    bytes.push(u8::from(required.get(index).copied().unwrap_or(false)));
-                }
-                ratio_check::sha256(&bytes)
-            });
-        let output_digest = ratio_check::canonical_form(&mut types, returns)
-            .ok()
-            .map(|schema| ratio_check::sha256(schema.as_bytes()));
         let input_types = params
             .iter()
             .map(|param| self.type_index(*param))
             .collect::<Res_<Vec<_>>>()?;
         let output_type = self.type_index(returns)?;
+        let input_digest = crate::canon::workflow_type_digest(
+            &self.prog,
+            &input_types
+                .iter()
+                .enumerate()
+                .map(|(index, ty)| (*ty, Some(required.get(index).copied().unwrap_or(false))))
+                .collect::<Vec<_>>(),
+        );
+        let output_digest = crate::canon::workflow_type_digest(&self.prog, &[(output_type, None)]);
         let mut capabilities = self
             .checked
             .summary(self.module, index)

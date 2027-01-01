@@ -47,15 +47,15 @@ pub struct Program {
 pub struct WorkflowSignature {
     /// The exact source item.
     pub item: ItemId,
-    /// Canonical ordered parameter schema digest, if schema-able.
+    /// Versioned canonical checked-type identity for the ordered parameters and required flags.
     pub input_digest: Option<[u8; 32]>,
     /// Runtime type indexes for each argument, in declaration order.
     pub input_types: Vec<u32>,
     /// Whether each input is required, in the same order as its input schema.
     pub required: Vec<bool>,
-    /// Canonical return schema digest, if schema-able.
+    /// Versioned canonical checked-type identity for the return type.
     pub output_digest: Option<[u8; 32]>,
-    /// Runtime return type index when the return schema is available.
+    /// Runtime return type index for validating the actual returned value.
     pub output_type: Option<u32>,
     /// Transitive checked effects and tool names, in canonical order.
     pub capabilities: Vec<String>,
@@ -598,7 +598,11 @@ pub enum ExprKind {
         catch: Catch,
     },
     Closure(Box<Func>),
-    Prompt(Vec<PromptPart>),
+    Prompt {
+        parts: Vec<PromptPart>,
+        /// Whether the checker proved every section has trusted content.
+        trusted: bool,
+    },
     Par(Vec<Expr>),
     Race(Vec<Expr>),
     WithTimeout {

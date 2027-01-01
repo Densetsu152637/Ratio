@@ -11,7 +11,10 @@ use ratio_syntax::ast::{self, Arg};
 impl Lowerer<'_> {
     pub(super) fn prompt_expr(&mut self, body: &ast::PromptBody) -> Res_<Expr> {
         let parts = self.prompt_parts(body)?;
-        Ok(self.expr_of(ExprKind::Prompt(parts), body.span))
+        let trusted = self
+            .type_at(body.span)
+            .is_some_and(|ty| matches!(self.checked.types.get(ty), Ty::TrustedPrompt));
+        Ok(self.expr_of(ExprKind::Prompt { parts, trusted }, body.span))
     }
 
     fn prompt_parts(&mut self, body: &ast::PromptBody) -> Res_<Vec<PromptPart>> {
@@ -156,7 +159,13 @@ impl Lowerer<'_> {
         priority: &ast::Priority,
         span: Span,
     ) -> Res_<PromptPart> {
-        let prompt = self.expr_of(ExprKind::Prompt(vec![part]), span);
+        let prompt = self.expr_of(
+            ExprKind::Prompt {
+                parts: vec![part],
+                trusted: false,
+            },
+            span,
+        );
         let level = self.expr(&priority.value)?;
         let call = self.sugar_builtin(priority.at, span, vec![prompt, level])?;
         Ok(PromptPart::Section(SectionKind::IncludeInline, vec![call]))

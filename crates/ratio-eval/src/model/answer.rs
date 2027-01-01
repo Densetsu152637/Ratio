@@ -244,7 +244,7 @@ impl AnswerFrom {
             None,
             vec![text(&format).map_err(|f| self.fault(f))?].into_boxed_slice(),
         ))?;
-        Value::new_prompt(heap, sections).map_err(|f| self.fault(f))
+        Value::new_prompt(heap, sections, false).map_err(|f| self.fault(f))
     }
 
     fn begin(&mut self, cx: &mut Cx<'_>) -> Result<TaskStep, RtError> {

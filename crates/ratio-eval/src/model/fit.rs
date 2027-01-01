@@ -609,7 +609,7 @@ impl Fit {
             .plan
             .build(&self.heap, &self.p, self.summary.as_ref().map(|s| &s.msg))
             .map_err(|f| self.fault(f))?;
-        let cand = Value::new_prompt(&self.heap, sections)
+        let cand = Value::new_prompt(&self.heap, sections, false)
             .map_err(|f| self.fault(f))?
             .with_labels(self.labels);
         let mut r = Renderer::new(&self.c.p);

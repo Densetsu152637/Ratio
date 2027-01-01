@@ -145,9 +145,9 @@ impl Machine {
                 self.consts[i as usize] = Some(v.clone());
                 self.mode = Mode::Ret(v);
             }
-            K::PromptRoot => {
+            K::PromptRoot { trusted } => {
                 let sections = self.prompts.pop().unwrap_or_default();
-                match Value::new_prompt(&self.heap, sections) {
+                match Value::new_prompt(&self.heap, sections, trusted) {
                     Ok(v) => self.mode = Mode::Ret(v),
                     Err(f) => self.fault_at(f, Labels::NONE, Loc::default()),
                 }

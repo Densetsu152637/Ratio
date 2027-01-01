@@ -143,7 +143,8 @@ pub(crate) fn eq(a: &Value, b: &Value) -> bool {
         (Repr::Native(x), Repr::Native(y)) => std::sync::Arc::ptr_eq(x, y),
         (Repr::Json(_), Repr::Json(_)) => crate::jsonedit::json_equal(a, b),
         (Repr::Prompt(x), Repr::Prompt(y)) => {
-            x.sections.len() == y.sections.len()
+            x.trusted == y.trusted
+                && x.sections.len() == y.sections.len()
                 && x.sections.iter().zip(y.sections.iter()).all(|(s, t)| {
                     s.kind == t.kind
                         && s.included == t.included

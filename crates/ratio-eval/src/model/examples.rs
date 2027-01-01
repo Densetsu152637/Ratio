@@ -968,7 +968,7 @@ impl Select {
                 sections.push(section(SectionKind::Example, vec![input, output])?);
             }
         }
-        Value::new_prompt(heap, sections).map_err(|f| self.fault(f))
+        Value::new_prompt(heap, sections, false).map_err(|f| self.fault(f))
     }
 
     /// The choice, as the tape records it.

@@ -269,7 +269,7 @@ pub(super) enum K {
         scope: TimeoutScope,
     },
     Const(u32),
-    PromptRoot,
+    PromptRoot { trusted: bool },
     PromptRun {
         list: u32,
         idx: u32,

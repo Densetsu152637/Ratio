@@ -21,6 +21,11 @@ const TASK: &str = concat!(
     r#"
 pub fn required(value: Int) -> Int { value }
 pub fn defaulted(value: Int = 1) -> Int { value }
+pub fn trusted_instructions() -> TrustedPrompt {
+  prompt { system "Use the approved review rules." }
+}
+pub fn untrusted_instructions(text: Brief) -> Prompt { prompt { task text } }
+pub fn same_prompt(a: Prompt, b: Prompt) -> Bool { a == b }
 "#
 );
 
@@ -132,6 +137,143 @@ fn task_args(prepared: &ratio::Prepared) -> Vec<Value> {
         ])
         .unwrap(),
     ]
+}
+
+#[test]
+fn workflow_opaque_input_types_validate_task_prompts_and_turn_images() {
+    let program = program();
+    let prepared = Arc::new(ratio::prepare(&program).unwrap());
+    let task_entry = prepared
+        .find_in("user:first", "main.ratio", "shared")
+        .unwrap();
+    let turn_entry = prepared
+        .find_in("user:first", "main.ratio", "on_turn")
+        .unwrap();
+    let host = Arc::new(ScriptedHost::new("workflow-library", Scope::session()));
+    host.load(&prepared);
+    let trusted_entry = prepared
+        .find_in("user:first", "main.ratio", "trusted_instructions")
+        .unwrap();
+    let trusted = ratio::block_on(
+        ratio::evaluate_with(
+            Arc::clone(&prepared),
+            trusted_entry,
+            Vec::new(),
+            Limits::default(),
+            CancelToken::new(),
+            &host.session(),
+            Arc::clone(&host) as Arc<dyn Host>,
+        )
+        .unwrap(),
+    )
+    .outcome;
+    let Outcome::Returned(trusted) = trusted else {
+        panic!("expected the checked trusted prompt, got {trusted:?}");
+    };
+    let plain_entry = prepared
+        .find_in("user:first", "main.ratio", "untrusted_instructions")
+        .unwrap();
+    let plain = ratio::block_on(
+        ratio::evaluate_with(
+            Arc::clone(&prepared),
+            plain_entry,
+            vec![Value::text("caller supplied text")],
+            Limits::default(),
+            CancelToken::new(),
+            &host.session(),
+            Arc::clone(&host) as Arc<dyn Host>,
+        )
+        .unwrap(),
+    )
+    .outcome;
+    let Outcome::Returned(plain) = plain else {
+        panic!("expected the checked plain prompt, got {plain:?}");
+    };
+    let equality_entry = prepared
+        .find_in("user:first", "main.ratio", "same_prompt")
+        .unwrap();
+    let equality = ratio::block_on(
+        ratio::evaluate_with(
+            Arc::clone(&prepared),
+            equality_entry,
+            vec![trusted.clone(), plain.clone()],
+            Limits::default(),
+            CancelToken::new(),
+            &host.session(),
+            Arc::clone(&host) as Arc<dyn Host>,
+        )
+        .unwrap(),
+    )
+    .outcome;
+    let Outcome::Returned(equality) = equality else {
+        panic!("expected a Bool prompt comparison, got {equality:?}");
+    };
+    assert_eq!(equality.as_bool(), Some(false));
+
+    let task = Value::record(vec![
+        ("brief", Value::text("Review")),
+        ("title", Value::text("Review")),
+        (
+            "access",
+            prepared.enum_value("Access", "read", None).unwrap(),
+        ),
+        (
+            "profile",
+            Value::record(vec![
+                ("name", Value::text("reviewer")),
+                ("file_instructions", trusted.clone()),
+            ])
+            .unwrap(),
+        ),
+        ("follow_up", Value::bool(false)),
+        ("keys", Value::list(Vec::new()).unwrap()),
+    ])
+    .unwrap();
+    assert!(prepared.validate_workflow_args(task_entry, &[task]).is_ok());
+    let untrusted = Value::record(vec![
+        ("brief", Value::text("Review")),
+        ("title", Value::text("Review")),
+        (
+            "access",
+            prepared.enum_value("Access", "read", None).unwrap(),
+        ),
+        (
+            "profile",
+            Value::record(vec![
+                ("name", Value::text("reviewer")),
+                ("file_instructions", plain),
+            ])
+            .unwrap(),
+        ),
+        ("follow_up", Value::bool(false)),
+        ("keys", Value::list(Vec::new()).unwrap()),
+    ])
+    .unwrap();
+    assert!(prepared.validate_workflow_args(task_entry, &[untrusted]).is_err());
+
+    let image = Value::host_image(
+        "image/png",
+        1,
+        1,
+        b"\x89PNG\r\n\x1a\n".to_vec(),
+    )
+    .unwrap();
+    let attachment = Value::record(vec![
+        ("name", Value::text("screen.png")),
+        ("kind", Value::text("image")),
+        ("image", image),
+        ("bytes", Value::int(8)),
+    ])
+    .unwrap();
+    let turn = Value::record(vec![
+        ("message", Value::text("Inspect this image.")),
+        ("payloads", Value::list(Vec::new()).unwrap()),
+        ("attachments", Value::list(vec![attachment]).unwrap()),
+        ("index", Value::int(0)),
+        ("resumed", Value::bool(false)),
+    ])
+    .unwrap();
+    assert!(prepared.validate_workflow_args(turn_entry, &[turn]).is_ok());
 }
 
 #[test]

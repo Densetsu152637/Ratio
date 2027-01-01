@@ -178,7 +178,10 @@ impl Preparer<'_> {
             E::Raise(x) => PKind::Raise(self.expr(x)),
             E::Try { body, catch } => self.try_kind(body, catch),
             E::Closure(f) => PKind::Closure(self.func(f, FuncKind::Closure, Arc::from("closure"))),
-            E::Prompt(parts) => PKind::Prompt(self.prompt(parts)),
+            E::Prompt { parts, trusted } => PKind::Prompt {
+                list: self.prompt(parts),
+                trusted: *trusted,
+            },
             E::Par(xs) => PKind::Par(self.exprs(xs)),
             E::Race(xs) => PKind::Race(self.exprs(xs)),
             E::WithTimeout {
