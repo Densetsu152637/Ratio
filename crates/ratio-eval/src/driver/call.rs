@@ -19,7 +19,7 @@ use crate::host::bridge::{self, Call};
 use crate::host::{
     CancelClass, ChatRequest, ConvId, Countable, EffectCtx, EffectKey, Guard, Host, HostError,
     HostFuture, MAX_DRAIN, ModelRequest, ToolCall, ToolClass, ToolCompletion, ToolRun,
-    ToolInvocation, Usage,
+    ToolInvocation, ToolStartRequest, Usage,
 };
 use crate::machine::{CancelToken, EffectRequest};
 use crate::tape::Event;
@@ -50,12 +50,16 @@ fn async_tool_future(host: Arc<Guard>, frame: FrameCtx, cx: EffectCtx, op: crate
         "tools.start" => {
             let conv = ConvId(u64::try_from(op_arg(&op, "conv")?.as_int().ok_or_else(|| HostError::Invalid { message: "`conv` is not an integer".to_owned() })?).map_err(|_| HostError::Invalid { message: "`conv` is negative".to_owned() })?);
             let calls = op_calls(&op, "calls")?;
-            answer(host.start_tools(frame, cx, conv, calls), |receipt| (receipt.into_value(), Amounts::default()))
+            let eligible_indices = (0..calls.len()).map(|index| index as u64).collect();
+            let request = ToolStartRequest { calls, eligible_indices };
+            answer(host.start_tools(frame, cx, conv, request), |receipt| (receipt.into_value(), Amounts::default()))
         }
         "tools.start_more" => {
             let run = ToolRun::from_value(&op_arg(&op, "run")?)?;
             let calls = op_calls(&op, "deferred")?;
-            answer(host.start_more_tools(frame, cx, run, calls), |receipt| (receipt.into_value(), Amounts::default()))
+            let eligible_indices = (0..calls.len()).map(|index| index as u64).collect();
+            let request = ToolStartRequest { calls, eligible_indices };
+            answer(host.start_more_tools(frame, cx, run, request), |receipt| (receipt.into_value(), Amounts::default()))
         }
         "tools.take" => {
             let run = ToolRun::from_value(&op_arg(&op, "run")?)?;

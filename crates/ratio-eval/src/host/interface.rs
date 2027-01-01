@@ -8,7 +8,7 @@ use super::{
     FrameOutcome, HostError, HostFuture, Labelled, ModelCard, ModelRef, ModelRequest,
     ModelResponse, ModelStream, OpFamily, Operation, RatioEvent, StreamEnd, StreamItem, TokenCount,
     ToolClass, ToolCompletion, ToolDeliveryReceipt, ToolInvocation,
-    ToolOutcome, ToolRun, ToolStartReceipt, ToolTake, ToolCall, WallClock, unsupported,
+    ToolOutcome, ToolRun, ToolStartReceipt, ToolStartRequest, ToolTake, ToolCall, WallClock, unsupported,
 };
 use crate::commitments::refinement::Snapshot;
 use crate::frame::FrameCtx;
@@ -168,25 +168,29 @@ pub trait Host: Send + Sync + 'static {
     }
 
     /// Starts provider calls in a durable asynchronous run. Repeating the same effect key and
-    /// request fingerprint returns the same receipt and never launches a duplicate call. The
-    /// aggregate active-call limit is 128 across all runs in the host's shared runtime; an
-    /// addition that would exceed it is rejected atomically before any call starts. Individual
-    /// policy refusals may appear in `rejected`, which is not a terminal tool result.
+    /// request fingerprint returns the same receipt and never launches a duplicate call. Before
+    /// any host per-call policy hook or external effect, the host atomically reserves capacity
+    /// against the 128 aggregate active-call limit across all runs, counting only eligible
+    /// indices. An over-limit request rejects the whole addition without changing existing runs
+    /// or tickets. For an admitted batch, apply the same tool offer, authorization, argument,
+    /// and cancellation-class rules as `call_tool` to each eligible call independently; report
+    /// child refusals with their original `input_index`, call id and name in `rejected`. The full
+    /// request and eligibility list are part of the idempotency fingerprint. A refusal is not a
+    /// terminal tool result.
     fn start_tools(
-        self: Arc<Self>, frame: FrameCtx, cx: EffectCtx, conv: ConvId, calls: Vec<ToolCall>,
+        self: Arc<Self>, frame: FrameCtx, cx: EffectCtx, conv: ConvId, request: ToolStartRequest,
     ) -> HostFuture<Result<ToolStartReceipt, HostError>> {
-        let calls = Value::list(calls.into_iter().map(ToolCall::into_value).collect()).unwrap_or_default();
-        let op = async_tool_operation("tools.start", vec![("conv", Value::int(i64::try_from(conv.0).unwrap_or(i64::MAX))), ("calls", calls)]);
+        let op = async_tool_operation("tools.start", vec![("conv", Value::int(i64::try_from(conv.0).unwrap_or(i64::MAX))), ("request", request.into_value())]);
         Box::pin(async move { let value = self.operate(frame, cx, op).await?; ToolStartReceipt::from_value(&value) })
     }
 
-    /// Adds fresh provider calls to an existing run, preserving run-global ticket ordinals.
-    /// The same aggregate limit and atomic over-limit rejection as [`Host::start_tools`] apply.
+    /// Adds fresh provider calls to an existing run, preserving prior tickets and run-global
+    /// ordinals. The same aggregate limit, atomic over-limit rejection, and per-child policy
+    /// checks as [`Host::start_tools`] apply. An admission error leaves the prior run intact.
     fn start_more_tools(
-        self: Arc<Self>, frame: FrameCtx, cx: EffectCtx, run: ToolRun, calls: Vec<ToolCall>,
+        self: Arc<Self>, frame: FrameCtx, cx: EffectCtx, run: ToolRun, request: ToolStartRequest,
     ) -> HostFuture<Result<ToolStartReceipt, HostError>> {
-        let calls = Value::list(calls.into_iter().map(ToolCall::into_value).collect()).unwrap_or_default();
-        let op = async_tool_operation("tools.start_more", vec![("run", run.into_value()), ("deferred", calls)]);
+        let op = async_tool_operation("tools.start_more", vec![("run", run.into_value()), ("request", request.into_value())]);
         Box::pin(async move { let value = self.operate(frame, cx, op).await?; ToolStartReceipt::from_value(&value) })
     }
 

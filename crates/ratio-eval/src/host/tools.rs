@@ -71,6 +71,8 @@ pub struct ToolTicket {
     pub run: ToolRun,
     /// Run-global ordinal, assigned once and never reused.
     pub ordinal: u64,
+    /// Position in the specific `start` or `start_more` input batch.
+    pub input_index: u64,
     /// Original provider call id.
     pub call_id: Arc<str>,
     /// Original provider tool name.
@@ -84,6 +86,7 @@ impl ToolTicket {
         Value::record(vec![
             ("run", self.run.into_value()),
             ("ordinal", Value::int(i64::try_from(self.ordinal).unwrap_or(i64::MAX))),
+            ("input_index", Value::int(i64::try_from(self.input_index).unwrap_or(i64::MAX))),
             ("call_id", Value::text(self.call_id)),
             ("name", Value::text(self.name)),
         ]).unwrap_or_default()
@@ -92,8 +95,9 @@ impl ToolTicket {
     pub(crate) fn from_value(value: &Value) -> Result<Self, HostError> {
         let run = value.field("run").ok_or_else(|| HostError::Invalid { message: "a tool ticket has no `run`".to_owned() }).and_then(|value| ToolRun::from_value(&value))?;
         let ordinal = value.field("ordinal").and_then(|value| value.as_int()).and_then(|n| u64::try_from(n).ok()).ok_or_else(|| HostError::Invalid { message: "a tool ticket has no nonnegative `ordinal`".to_owned() })?;
+        let input_index = value.field("input_index").and_then(|value| value.as_int()).and_then(|n| u64::try_from(n).ok()).ok_or_else(|| HostError::Invalid { message: "a tool ticket has no nonnegative `input_index`".to_owned() })?;
         let text = |field: &str| value.field(field).and_then(|value| value.as_text()).map(Arc::from).ok_or_else(|| HostError::Invalid { message: format!("a tool ticket has no text `{field}`") });
-        Ok(Self { run, ordinal, call_id: text("call_id")?, name: text("name")? })
+        Ok(Self { run, ordinal, input_index, call_id: text("call_id")?, name: text("name")? })
     }
 }
 
@@ -102,6 +106,8 @@ impl ToolTicket {
 /// This is not a [`ToolResult`]: no call ran and it is not a terminal provider result.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ToolAdmissionFailure {
+    /// Position in the specific `start` or `start_more` input batch, or the delivery completion batch.
+    pub input_index: u64,
     /// Original provider call id.
     pub call_id: Arc<str>,
     /// Original provider tool name.
@@ -112,12 +118,13 @@ pub struct ToolAdmissionFailure {
 
 impl ToolAdmissionFailure {
     fn into_value(self) -> Value {
-        Value::record(vec![("call_id", Value::text(self.call_id)), ("name", Value::text(self.name)), ("reason", Value::text(self.reason))]).unwrap_or_default()
+        Value::record(vec![("input_index", Value::int(i64::try_from(self.input_index).unwrap_or(i64::MAX))), ("call_id", Value::text(self.call_id)), ("name", Value::text(self.name)), ("reason", Value::text(self.reason))]).unwrap_or_default()
     }
 
     fn from_value(value: &Value) -> Result<Self, HostError> {
         let text = |field: &str| value.field(field).and_then(|value| value.as_text()).map(Arc::from).ok_or_else(|| HostError::Invalid { message: format!("an admission failure has no text `{field}`") });
-        Ok(Self { call_id: text("call_id")?, name: text("name")?, reason: text("reason")? })
+        let input_index = value.field("input_index").and_then(|value| value.as_int()).and_then(|n| u64::try_from(n).ok()).ok_or_else(|| HostError::Invalid { message: "an admission failure has no nonnegative `input_index`".to_owned() })?;
+        Ok(Self { input_index, call_id: text("call_id")?, name: text("name")?, reason: text("reason")? })
     }
 }
 
@@ -250,6 +257,40 @@ impl ToolCall {
         let arguments = value.field("arguments").ok_or_else(|| HostError::Invalid { message: "a tool call has no `arguments`".to_owned() })?;
         let json = arguments.as_text().ok_or_else(|| HostError::Invalid { message: "tool call arguments are not JSON text".to_owned() })?;
         Ok(Self { id: get_text("id")?, name: get_text("name")?, arguments: Labelled::new(json.to_owned(), arguments.quick()) })
+    }
+}
+
+/// The original start batch plus the indices allowed by Ratio's Guard.
+///
+/// The host fingerprints all calls and this eligibility list, but starts only eligible calls.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToolStartRequest {
+    /// Calls in original input order, including preflight refusals.
+    pub calls: Vec<ToolCall>,
+    /// Original input positions that passed Guard preflight.
+    pub eligible_indices: Vec<u64>,
+}
+
+impl ToolStartRequest {
+    /// Encodes the full request fingerprint and the eligible subset.
+    #[must_use]
+    pub fn into_value(self) -> Value {
+        let calls = Value::list(self.calls.into_iter().map(ToolCall::into_value).collect()).unwrap_or_default();
+        let eligible = Value::list(self.eligible_indices.into_iter().map(|index| Value::int(i64::try_from(index).unwrap_or(i64::MAX))).collect()).unwrap_or_default();
+        Value::record(vec![("calls", calls), ("eligible_indices", eligible)]).unwrap_or_default()
+    }
+
+    pub(crate) fn from_value(value: &Value) -> Result<Self, HostError> {
+        let calls = value.field("calls").and_then(|value| value.elements()).ok_or_else(|| HostError::Invalid { message: "an asynchronous start request has no calls".to_owned() })?.iter().map(ToolCall::from_value).collect::<Result<Vec<_>, _>>()?;
+        let eligible_indices = value.field("eligible_indices").and_then(|value| value.elements()).ok_or_else(|| HostError::Invalid { message: "an asynchronous start request has no eligible indices".to_owned() })?.iter().map(|value| value.as_int().and_then(|n| u64::try_from(n).ok()).ok_or_else(|| HostError::Invalid { message: "an asynchronous eligible index is negative or not an integer".to_owned() })).collect::<Result<Vec<_>, _>>()?;
+        let mut seen = vec![false; calls.len()];
+        for index in &eligible_indices {
+            let position = usize::try_from(*index).map_err(|_| HostError::Invalid { message: "an asynchronous eligible index is out of range".to_owned() })?;
+            let slot = seen.get_mut(position).ok_or_else(|| HostError::Invalid { message: "an asynchronous eligible index is out of range".to_owned() })?;
+            if *slot { return Err(HostError::Invalid { message: "an asynchronous eligible index is duplicated".to_owned() }); }
+            *slot = true;
+        }
+        Ok(Self { calls, eligible_indices })
     }
 }
 

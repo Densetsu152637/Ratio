@@ -64,8 +64,8 @@ enum Role { system, user, assistant, tool }
 type ToolCall = { id: Untrusted<Str>, name: Untrusted<Str>, arguments: Json }
 type ToolResult = { call_id: Untrusted<Str>, name: Untrusted<Str>, outcome: Outcome, text: Untrusted<Str> }
 type ToolRun = { id: Str }
-type ToolTicket = { run: ToolRun, ordinal: Int, call_id: Untrusted<Str>, name: Untrusted<Str> }
-type ToolAdmissionFailure = { call_id: Untrusted<Str>, name: Untrusted<Str>, reason: Untrusted<Str> }
+type ToolTicket = { run: ToolRun, ordinal: Int, input_index: Int, call_id: Untrusted<Str>, name: Untrusted<Str> }
+type ToolAdmissionFailure = { input_index: Int, call_id: Untrusted<Str>, name: Untrusted<Str>, reason: Untrusted<Str> }
 type ToolStartReceipt = { run: ToolRun, accepted: [ToolTicket], rejected: [ToolAdmissionFailure] }
 type ToolCompletion = { ticket: ToolTicket, result: ToolResult }
 type ToolTake = { completions: [ToolCompletion], cursor: Int, closed: Bool }

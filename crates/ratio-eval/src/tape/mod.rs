@@ -120,6 +120,7 @@ use crate::host::{
     ApprovalRequest, ChatRequest, ConvId, ConvSelector, Countable, Digest, EffectCtx, EffectKey,
     FrameOutcome, Host, HostError, HostFuture, Labelled, ModelCard, ModelRef, ModelRequest,
     ModelResponse, Operation, RatioEvent, TokenCount, ToolClass, ToolInvocation, ToolOutcome,
+    ToolStartRequest,
 };
 use crate::labels::Labels;
 use crate::machine::{EffectRequest, Outcome};
@@ -2810,10 +2811,7 @@ fn offered(
 
 fn async_tape_operation(host: Arc<dyn Host>, frame: FrameCtx, cx: EffectCtx, op: Operation) -> Option<HostFuture<Result<Value, HostError>>> {
     let arg = |name: &str| op.args.iter().find(|(key, _)| &**key == name).map(|(_, value)| value.clone()).ok_or_else(|| HostError::Invalid { message: format!("`{}` has no `{name}`", op.builtin) });
-    let calls = |name: &str| -> Result<Vec<ToolCall>, HostError> {
-        let value = arg(name)?;
-        value.elements().ok_or_else(|| HostError::Invalid { message: format!("`{name}` is not a list") })?.iter().map(ToolCall::from_value).collect()
-    };
+    let request = || arg("request").and_then(|value| ToolStartRequest::from_value(&value));
     let conv = || -> Result<ConvId, HostError> {
         let n = arg("conv")?.as_int().ok_or_else(|| HostError::Invalid { message: "`conv` is not an integer".to_owned() })?;
         u64::try_from(n).map(ConvId).map_err(|_| HostError::Invalid { message: "`conv` is negative".to_owned() })
@@ -2821,13 +2819,13 @@ fn async_tape_operation(host: Arc<dyn Host>, frame: FrameCtx, cx: EffectCtx, op:
     Some(match &*op.builtin {
         "tools.async_available" => Box::pin(async move { Ok(Value::bool(host.offers_async_tools())) }),
         "tools.start" => {
-            let (conv, calls) = match (conv(), calls("calls")) { (Ok(conv), Ok(calls)) => (conv, calls), (Err(error), _) | (_, Err(error)) => return Some(Box::pin(async move { Err(error) })) };
-            Box::pin(async move { host.start_tools(frame, cx, conv, calls).await.map(ToolStartReceipt::into_value) })
+            let (conv, request) = match (conv(), request()) { (Ok(conv), Ok(request)) => (conv, request), (Err(error), _) | (_, Err(error)) => return Some(Box::pin(async move { Err(error) })) };
+            Box::pin(async move { host.start_tools(frame, cx, conv, request).await.map(ToolStartReceipt::into_value) })
         }
         "tools.start_more" => {
             let run = match arg("run").and_then(|v| ToolRun::from_value(&v)) { Ok(run) => run, Err(error) => return Some(Box::pin(async move { Err(error) })) };
-            let calls = match calls("deferred") { Ok(calls) => calls, Err(error) => return Some(Box::pin(async move { Err(error) })) };
-            Box::pin(async move { host.start_more_tools(frame, cx, run, calls).await.map(ToolStartReceipt::into_value) })
+            let request = match request() { Ok(request) => request, Err(error) => return Some(Box::pin(async move { Err(error) })) };
+            Box::pin(async move { host.start_more_tools(frame, cx, run, request).await.map(ToolStartReceipt::into_value) })
         }
         "tools.take" => {
             let run = match arg("run").and_then(|v| ToolRun::from_value(&v)) { Ok(run) => run, Err(error) => return Some(Box::pin(async move { Err(error) })) };

@@ -11,8 +11,9 @@ use crate::host::{
     ApprovalRequest, ChatRequest, ConvId, ConvSelector, CountMethod, Countable, DeniedBy, Digest,
     EffectCtx, EffectKey, FrameOutcome, Host, HostError, HostFuture, Labelled, ModelCard, ModelRef,
     ModelRequest, ModelResponse, ModelStream, Operation, RatioEvent, TokenCount, ToolClass,
-    ToolCall, ToolCompletion, ToolDeliveryReceipt, ToolInvocation, ToolOutcome, ToolRun,
-    ToolStartReceipt, ToolTake, WallClock, bridge,
+    ToolAdmissionFailure, ToolCall, ToolCompletion, ToolDeliveryReceipt, ToolInvocation,
+    ToolOutcome, ToolRun, ToolStartReceipt, ToolStartRequest, ToolTake, WallClock,
+    MAX_ASYNC_TOOL_CALLS, bridge,
 };
 use crate::labels::Labels;
 use crate::value::Value;
@@ -24,6 +25,142 @@ fn no_tool_calls(
     builtin: &str,
 ) -> HostFuture<Result<ModelResponse, HostError>> {
     only_tool_calls(fut, builtin, crate::frame::ToolSet::none(), Vec::new())
+}
+
+fn async_dispatch_invocation(call: &ToolCall) -> ToolInvocation {
+    let calls = Value::list(vec![call.clone().into_value()]).unwrap_or_default();
+    ToolInvocation {
+        tool: Arc::from("dispatch"),
+        builtin: Arc::from("tools.dispatch"),
+        args: vec![(Arc::from("calls"), calls)],
+        secret: false,
+        in_defer: false,
+    }
+}
+
+fn admission_reason(error: HostError) -> Arc<str> {
+    match error {
+        HostError::Denied { message, .. } | HostError::Invalid { message } => Arc::from(message),
+        _ => Arc::from("the call was refused by the Ratio guard"),
+    }
+}
+
+fn preflight_async_calls(
+    guard: &Guard,
+    frame: &FrameCtx,
+    calls: &[ToolCall],
+) -> (Vec<u64>, Vec<ToolAdmissionFailure>) {
+    let mut eligible = Vec::with_capacity(calls.len());
+    let mut rejected = Vec::new();
+    for (index, call) in calls.iter().enumerate() {
+        let input_index = u64::try_from(index).unwrap_or(u64::MAX);
+        let mut invocation = async_dispatch_invocation(call);
+        match guard.check_tool(frame, &mut invocation) {
+            Ok(()) => eligible.push(input_index),
+            Err(error) => rejected.push(ToolAdmissionFailure {
+                input_index,
+                call_id: Arc::clone(&call.id),
+                name: Arc::clone(&call.name),
+                reason: admission_reason(error),
+            }),
+        }
+    }
+    (eligible, rejected)
+}
+
+fn merge_start_receipt(
+    mut receipt: ToolStartReceipt,
+    input_calls: &[ToolCall],
+    eligible_indices: &[u64],
+    mut preflight_rejected: Vec<ToolAdmissionFailure>,
+    expected_run: Option<&ToolRun>,
+) -> Result<ToolStartReceipt, HostError> {
+    if expected_run.is_some_and(|run| run != &receipt.run) {
+        return Err(HostError::Invalid {
+            message: "an asynchronous start changed its existing run".to_owned(),
+        });
+    }
+    let validate_identity = |index: u64, call_id: &str, name: &str| {
+        let position = usize::try_from(index).map_err(|_| HostError::Invalid {
+            message: "an asynchronous admission returned an invalid input index".to_owned(),
+        })?;
+        let call = input_calls.get(position).ok_or_else(|| HostError::Invalid {
+            message: "an asynchronous admission returned an out-of-range input index".to_owned(),
+        })?;
+        if &*call.id != call_id || &*call.name != name {
+            return Err(HostError::Invalid {
+                message: "an asynchronous admission changed a call's identity".to_owned(),
+            });
+        }
+        if !eligible_indices.contains(&index) {
+            return Err(HostError::Invalid {
+                message: "an asynchronous host returned an outcome for a guard-refused call".to_owned(),
+            });
+        }
+        Ok(position)
+    };
+    let mut accounted = vec![false; input_calls.len()];
+    for failure in &preflight_rejected {
+        let position = usize::try_from(failure.input_index).map_err(|_| HostError::Invalid {
+            message: "a guard preflight returned an invalid input index".to_owned(),
+        })?;
+        let call = input_calls.get(position).ok_or_else(|| HostError::Invalid {
+            message: "a guard preflight returned an out-of-range input index".to_owned(),
+        })?;
+        if call.id != failure.call_id || call.name != failure.name || accounted[position] {
+            return Err(HostError::Invalid {
+                message: "a guard preflight changed or duplicated a call identity".to_owned(),
+            });
+        }
+        accounted[position] = true;
+    }
+    for ticket in &mut receipt.accepted {
+        if ticket.run != receipt.run {
+            return Err(HostError::Invalid {
+                message: "an asynchronous start returned a ticket for another run".to_owned(),
+            });
+        }
+        let position = validate_identity(ticket.input_index, &ticket.call_id, &ticket.name)?;
+        let slot = accounted.get_mut(position).ok_or_else(|| HostError::Invalid {
+            message: "an asynchronous admission returned an out-of-range input index".to_owned(),
+        })?;
+        if *slot {
+            return Err(HostError::Invalid {
+                message: "an asynchronous admission returned a duplicate call outcome".to_owned(),
+            });
+        }
+        *slot = true;
+    }
+    for failure in &mut receipt.rejected {
+        let position = validate_identity(failure.input_index, &failure.call_id, &failure.name)?;
+        let slot = accounted.get_mut(position).ok_or_else(|| HostError::Invalid {
+            message: "an asynchronous admission returned an out-of-range input index".to_owned(),
+        })?;
+        if *slot {
+            return Err(HostError::Invalid {
+                message: "an asynchronous admission returned a duplicate call outcome".to_owned(),
+            });
+        }
+        *slot = true;
+    }
+    if accounted.iter().any(|was_reported| !was_reported) {
+        return Err(HostError::Invalid {
+            message: "an asynchronous admission omitted one or more call outcomes".to_owned(),
+        });
+    }
+    preflight_rejected.append(&mut receipt.rejected);
+    preflight_rejected.sort_by_key(|failure| failure.input_index);
+    receipt.accepted.sort_by_key(|ticket| ticket.input_index);
+    receipt.rejected = preflight_rejected;
+    Ok(receipt)
+}
+
+fn oversized_async_batch() -> HostFuture<Result<ToolStartReceipt, HostError>> {
+    refused(HostError::Invalid {
+        message: format!(
+            "an asynchronous tool start may contain at most {MAX_ASYNC_TOOL_CALLS} calls"
+        ),
+    })
 }
 
 /// A reply to a request that offered the engine tools `offered` and the Ratio tools `ratio`
@@ -243,14 +380,33 @@ impl Host for Guard {
         self.inner.offers_async_tools()
     }
 
-    fn start_tools(self: Arc<Self>, frame: FrameCtx, cx: EffectCtx, conv: ConvId, calls: Vec<ToolCall>) -> HostFuture<Result<ToolStartReceipt, HostError>> {
+    fn start_tools(self: Arc<Self>, frame: FrameCtx, cx: EffectCtx, conv: ConvId, request: ToolStartRequest) -> HostFuture<Result<ToolStartReceipt, HostError>> {
         if !self.inner.offers_async_tools() { return refused(HostError::unsupported("this host does not offer asynchronous tools")); }
-        Arc::clone(&self.inner).start_tools(frame, cx, conv, calls)
+        // Reject oversized batches before running any per-call checks or host hooks. The host
+        // still owns the aggregate active-call limit across existing runs.
+        if request.calls.len() > MAX_ASYNC_TOOL_CALLS { return oversized_async_batch(); }
+        let (eligible_indices, preflight_rejected) = preflight_async_calls(&self, &frame, &request.calls);
+        let input_calls = request.calls.clone();
+        let request = ToolStartRequest { calls: request.calls, eligible_indices: eligible_indices.clone() };
+        let host = Arc::clone(&self.inner);
+        Box::pin(async move {
+            let receipt = host.start_tools(frame, cx, conv, request).await?;
+            merge_start_receipt(receipt, &input_calls, &eligible_indices, preflight_rejected, None)
+        })
     }
 
-    fn start_more_tools(self: Arc<Self>, frame: FrameCtx, cx: EffectCtx, run: ToolRun, calls: Vec<ToolCall>) -> HostFuture<Result<ToolStartReceipt, HostError>> {
+    fn start_more_tools(self: Arc<Self>, frame: FrameCtx, cx: EffectCtx, run: ToolRun, request: ToolStartRequest) -> HostFuture<Result<ToolStartReceipt, HostError>> {
         if !self.inner.offers_async_tools() { return refused(HostError::unsupported("this host does not offer asynchronous tools")); }
-        Arc::clone(&self.inner).start_more_tools(frame, cx, run, calls)
+        if request.calls.len() > MAX_ASYNC_TOOL_CALLS { return oversized_async_batch(); }
+        let (eligible_indices, preflight_rejected) = preflight_async_calls(&self, &frame, &request.calls);
+        let input_calls = request.calls.clone();
+        let request = ToolStartRequest { calls: request.calls, eligible_indices: eligible_indices.clone() };
+        let expected_run = run.clone();
+        let host = Arc::clone(&self.inner);
+        Box::pin(async move {
+            let receipt = host.start_more_tools(frame, cx, run, request).await?;
+            merge_start_receipt(receipt, &input_calls, &eligible_indices, preflight_rejected, Some(&expected_run))
+        })
     }
 
     fn take_tools(self: Arc<Self>, frame: FrameCtx, cx: EffectCtx, run: ToolRun, after: u64, limit: usize) -> HostFuture<Result<ToolTake, HostError>> {
