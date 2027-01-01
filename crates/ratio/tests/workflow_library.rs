@@ -32,6 +32,8 @@ pub harness on_turn(turn: Turn) -> Reply
 }
 
 pub fn verify(report: Report) -> Bool { report.ok }
+pub fn required(value: Int) -> Int { value }
+pub fn defaulted(value: Int = 1) -> Int { value }
 "#;
 
 fn source_package(name: &str) -> PackageId {
@@ -97,8 +99,9 @@ fn export(
         path: path.to_owned(),
         contract: WorkflowContract {
             input: evidence.input_digest.unwrap(),
+            required: evidence.required.clone(),
             output: evidence.output_digest.unwrap(),
-            errors: Vec::new(),
+            errors: evidence.errors.clone(),
             capabilities: evidence.capabilities.clone(),
         },
     }
@@ -171,7 +174,6 @@ fn same_name_resolves_by_source_and_pinned_manifest_and_package() {
             "shared",
         )
         .unwrap();
-    assert_ne!(first.entry(), second.entry());
     assert_eq!(first.library().source(), "user:first");
     assert_eq!(second.library().source(), "user:second");
     for (kind, name) in [
@@ -184,6 +186,71 @@ fn same_name_resolves_by_source_and_pinned_manifest_and_package() {
                 .is_ok()
         );
     }
+}
+
+#[test]
+fn defaulted_and_required_inputs_have_different_checked_digests() {
+    let program = program();
+    let signature = |name: &str| {
+        let (module, item) = program
+            .modules
+            .iter()
+            .enumerate()
+            .find_map(|(module, module_ir)| {
+                module_ir
+                    .items
+                    .iter()
+                    .enumerate()
+                    .find_map(|(item, maybe)| {
+                        maybe
+                            .as_ref()
+                            .is_some_and(|entry| entry.name == name)
+                            .then_some((module, item))
+                    })
+            })
+            .unwrap();
+        let id = ratio::ir::ItemId {
+            module: u32::try_from(module).unwrap(),
+            item: u32::try_from(item).unwrap(),
+        };
+        program
+            .workflow_signatures
+            .iter()
+            .find(|signature| signature.item == id)
+            .unwrap()
+    };
+    assert_eq!(signature("required").required, [true]);
+    assert_eq!(signature("defaulted").required, [false]);
+    assert_ne!(
+        signature("required").input_digest,
+        signature("defaulted").input_digest
+    );
+}
+
+#[test]
+fn rejects_versions_outside_ratio_version_syntax() {
+    let program = program();
+    let package = program
+        .packages
+        .iter()
+        .find(|package| package.name == "user:first")
+        .unwrap();
+    assert_eq!(
+        WorkflowLibrary::new(
+            "user:first",
+            "01.2.3",
+            package.closure_hash,
+            vec![export(
+                &program,
+                "user:first",
+                WorkflowKind::Task,
+                "shared",
+                "main.ratio"
+            )]
+        )
+        .unwrap_err(),
+        WorkflowLibraryError::Malformed
+    );
 }
 
 #[test]
@@ -201,7 +268,45 @@ fn pinned_export_replays_recorded_host_effect_once_and_keeps_output() {
         )
         .unwrap();
     let prepared = Arc::new(ratio::prepare(&program).unwrap());
-    let entry = resolved.entry();
+    let capabilities = resolved
+        .export()
+        .contract
+        .capabilities
+        .iter()
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    for (input_digest, provided_capabilities, expected) in [
+        (
+            [9; 32],
+            capabilities.clone(),
+            WorkflowLibraryError::Contract,
+        ),
+        (
+            resolved.export().contract.input,
+            BTreeSet::new(),
+            WorkflowLibraryError::Capability,
+        ),
+    ] {
+        let effect_calls = Arc::new(AtomicUsize::new(0));
+        let guard_host = Arc::new(ScriptedHost::new("workflow-library", Scope::session()));
+        let observed = Arc::clone(&effect_calls);
+        guard_host.operation_handler(move |_, _| {
+            observed.fetch_add(1, Ordering::SeqCst);
+            Some(Ok(Value::unit()))
+        });
+        let refusal = block_on(resolved.invoke(
+            task_args(&prepared),
+            input_digest,
+            &provided_capabilities,
+            Limits::default(),
+            CancelToken::new(),
+            &guard_host.session(),
+            Arc::clone(&guard_host) as Arc<dyn Host>,
+            None,
+        ));
+        assert_eq!(refusal.err(), Some(expected));
+        assert_eq!(effect_calls.load(Ordering::SeqCst), 0);
+    }
     let calls = Arc::new(AtomicUsize::new(0));
     let host = Arc::new(ScriptedHost::new("workflow-library", Scope::session()));
     host.op("context.main", Ok(Value::int(5)));
@@ -215,18 +320,18 @@ fn pinned_export_replays_recorded_host_effect_once_and_keeps_output() {
         Arc::clone(&host) as Arc<dyn Host>,
         RecordOptions::new([19; 32]).unwrap(),
     ));
-    let eval = ratio::evaluate_with(
-        Arc::clone(&prepared),
-        entry,
+    let first = block_on(resolved.invoke(
         task_args(&prepared),
+        resolved.export().contract.input,
+        &capabilities,
         Limits::default(),
         CancelToken::new(),
         &host.session(),
         Arc::clone(&recording) as Arc<dyn Host>,
-    )
+        Some(Arc::clone(&recording) as Arc<dyn Tape>),
+    ))
     .unwrap()
-    .with_tape(Arc::clone(&recording) as Arc<dyn Tape>);
-    let first = block_on(eval).outcome;
+    .outcome;
     assert!(
         calls.load(Ordering::SeqCst) > 0,
         "the recording observed host effects"
@@ -249,18 +354,18 @@ fn pinned_export_replays_recorded_host_effect_once_and_keeps_output() {
         )
         .unwrap(),
     );
-    let eval = ratio::evaluate_with(
-        Arc::clone(&prepared),
-        entry,
+    let second = block_on(resolved.invoke(
         task_args(&prepared),
+        resolved.export().contract.input,
+        &capabilities,
         Limits::default(),
         CancelToken::new(),
         &replay_host.session(),
         Arc::clone(&replay) as Arc<dyn Host>,
-    )
+        Some(Arc::clone(&replay) as Arc<dyn Tape>),
+    ))
     .unwrap()
-    .with_tape(Arc::clone(&replay) as Arc<dyn Tape>);
-    let second = block_on(eval).outcome;
+    .outcome;
     assert_eq!(format!("{first:?}"), format!("{second:?}"));
     assert_eq!(replay.divergence(), None);
     assert_eq!(
@@ -289,19 +394,17 @@ fn pinned_export_replays_recorded_host_effect_once_and_keeps_output() {
         Arc::clone(&failing_host) as Arc<dyn Host>,
         RecordOptions::new([20; 32]).unwrap(),
     ));
-    let failed = block_on(
-        ratio::evaluate_with(
-            Arc::clone(&prepared),
-            entry,
-            task_args(&prepared),
-            Limits::default(),
-            CancelToken::new(),
-            &failing_host.session(),
-            Arc::clone(&failure_recording) as Arc<dyn Host>,
-        )
-        .unwrap()
-        .with_tape(Arc::clone(&failure_recording) as Arc<dyn Tape>),
-    )
+    let failed = block_on(resolved.invoke(
+        task_args(&prepared),
+        resolved.export().contract.input,
+        &capabilities,
+        Limits::default(),
+        CancelToken::new(),
+        &failing_host.session(),
+        Arc::clone(&failure_recording) as Arc<dyn Host>,
+        Some(Arc::clone(&failure_recording) as Arc<dyn Tape>),
+    ))
+    .unwrap()
     .outcome;
     assert!(matches!(failed, Outcome::Raised(_)));
     assert!(failing_calls.load(Ordering::SeqCst) > 0);
@@ -324,19 +427,17 @@ fn pinned_export_replays_recorded_host_effect_once_and_keeps_output() {
         )
         .unwrap(),
     );
-    let replayed_failure = block_on(
-        ratio::evaluate_with(
-            Arc::clone(&prepared),
-            entry,
-            task_args(&prepared),
-            Limits::default(),
-            CancelToken::new(),
-            &failure_replay_host.session(),
-            Arc::clone(&failure_replay) as Arc<dyn Host>,
-        )
-        .unwrap()
-        .with_tape(Arc::clone(&failure_replay) as Arc<dyn Tape>),
-    )
+    let replayed_failure = block_on(resolved.invoke(
+        task_args(&prepared),
+        resolved.export().contract.input,
+        &capabilities,
+        Limits::default(),
+        CancelToken::new(),
+        &failure_replay_host.session(),
+        Arc::clone(&failure_replay) as Arc<dyn Host>,
+        Some(Arc::clone(&failure_replay) as Arc<dyn Tape>),
+    ))
+    .unwrap()
     .outcome;
     assert!(matches!(replayed_failure, Outcome::Raised(_)));
     assert_eq!(format!("{failed:?}"), format!("{replayed_failure:?}"));
@@ -376,8 +477,9 @@ fn call_contract_preflights_and_validates_results() {
         resolved.validate_result(Ok(resolved.export().contract.output)),
         Ok(())
     );
+    assert_eq!(resolved.validate_result(Err("Invalid")), Ok(()));
     assert_eq!(
-        resolved.validate_result(Err("Denied")),
+        resolved.validate_result(Err("NotAnErrorKind")),
         Err(WorkflowLibraryError::UndeclaredError)
     );
 }
@@ -449,6 +551,47 @@ fn rejects_empty_duplicate_stale_and_unresolved_exports() {
     .unwrap();
     assert_eq!(
         WorkflowCatalog::checked(&program, &[overclaimed]).err(),
+        Some(WorkflowLibraryError::Contract)
+    );
+    let mut invalid_error = export(
+        &program,
+        "user:first",
+        WorkflowKind::Task,
+        "shared",
+        "main.ratio",
+    );
+    invalid_error
+        .contract
+        .errors
+        .push("NotAnErrorKind".to_owned());
+    let invalid_error = WorkflowLibrary::new(
+        "user:first",
+        "1.0.0",
+        package.closure_hash,
+        vec![invalid_error],
+    )
+    .unwrap();
+    assert_eq!(
+        WorkflowCatalog::checked(&program, &[invalid_error]).err(),
+        Some(WorkflowLibraryError::Contract)
+    );
+    let mut invalid_output = export(
+        &program,
+        "user:first",
+        WorkflowKind::Task,
+        "shared",
+        "main.ratio",
+    );
+    invalid_output.contract.output = [9; 32];
+    let invalid_output = WorkflowLibrary::new(
+        "user:first",
+        "1.0.0",
+        package.closure_hash,
+        vec![invalid_output],
+    )
+    .unwrap();
+    assert_eq!(
+        WorkflowCatalog::checked(&program, &[invalid_output]).err(),
         Some(WorkflowLibraryError::Contract)
     );
 }

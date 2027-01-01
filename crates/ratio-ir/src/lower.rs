@@ -225,6 +225,22 @@ fn lower_on(loaded: &Loaded, checked: &Checked, max_depth: usize, tests: bool) -
         });
     }
     l.prog.packages = packages;
+    let errors = l
+        .prog
+        .enums
+        .iter()
+        .find(|definition| definition.name == "ErrorKind")
+        .map(|definition| {
+            definition
+                .variants
+                .iter()
+                .map(|variant| variant.name.clone())
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    for signature in &mut l.prog.workflow_signatures {
+        signature.errors.clone_from(&errors);
+    }
     Ok(l.prog)
 }
 

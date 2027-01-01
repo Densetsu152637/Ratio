@@ -46,20 +46,25 @@ pub fn verify(report: Report) -> Bool {
 Build manifests from a clean checked/lowered program. Set `package_digest` to the owning
 `ir::Package::closure_hash`; this binds the export to that source package and its imported
 versions. The manifest digest additionally covers the library version, ordered selectors,
-canonical input and output schema digests, declared error names and required capability names.
-The lowerer carries compiler-derived input/output schema digests and transitive effect/tool
-capabilities on public callable items. Catalog construction requires the declared metadata to
-match this evidence exactly. Unsupported schemas and declared raised-error lists fail closed;
-Ratio does not currently infer a closed set of raised errors for arbitrary functions.
+canonical input and output schema digests, ordered required/defaulted parameter flags, declared
+error names and required capability names.
+The lowerer carries compiler-derived input/output schema digests, required/defaulted flags,
+transitive effect/tool capabilities and supported error kinds on public callable items. Catalog
+construction requires schema and capability metadata to match exactly; declared errors must be a
+subset of the checked error kinds. Unsupported schemas fail closed.
 
 Construct `WorkflowCatalog::checked(program, libraries)` before invoking any export. It rejects
 empty or malformed manifests, duplicate selectors, missing packages, closure mismatches and
 exports that do not resolve uniquely to a public entry of the requested kind. Then resolve with
 all five selector fields: source, version, manifest digest, kind and name.
 
-Call `ResolvedWorkflow::preflight` before evaluation with the actual input schema digest and the
-host's available capabilities. After evaluation, call `validate_result` with the returned output
-schema digest or error name. A mismatch is a failed contract and must be reported as such.
+Call `ResolvedWorkflow::invoke` with the actual arguments, their schema digest, and the host's
+available capabilities. It checks the pinned input contract and capabilities before evaluation;
+Ratio checks runtime argument values against the compiled signature before the body runs. The
+wrapper validates the returned value against the compiled return schema and rejects raised errors
+outside the declared subset of checked `ErrorKind` variants. Tape recording or replay is supplied
+through the same invocation. An input digest or capability mismatch returns before evaluation,
+so the body cannot run.
 
 The catalog does not make fresh model calls deterministic. Ratio's tape replay reproduces the
 same pinned code and input against recorded model, tool and host observations; it returns the

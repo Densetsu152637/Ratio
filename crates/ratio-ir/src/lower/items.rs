@@ -180,7 +180,16 @@ impl Lowerer<'_> {
             | ast::ItemKind::Obligation(_) => return Ok(None),
         };
         if item.public && matches!(&item.kind, ast::ItemKind::Fn(_) | ast::ItemKind::Harness(_)) {
-            let signature = self.workflow_signature(index);
+            let required = match &item.kind {
+                ast::ItemKind::Fn(decl) => {
+                    decl.params.iter().map(|p| p.default.is_none()).collect()
+                }
+                ast::ItemKind::Harness(decl) => {
+                    decl.params.iter().map(|p| p.default.is_none()).collect()
+                }
+                _ => Vec::new(),
+            };
+            let signature = self.workflow_signature(index, required);
             self.prog.workflow_signatures.push(signature);
         }
         Ok(Some(Item {
@@ -192,7 +201,11 @@ impl Lowerer<'_> {
         }))
     }
 
-    fn workflow_signature(&self, index: usize) -> crate::ir::WorkflowSignature {
+    fn workflow_signature(
+        &self,
+        index: usize,
+        required: Vec<bool>,
+    ) -> crate::ir::WorkflowSignature {
         let item = crate::ir::ItemId {
             module: u32::try_from(self.module.0).unwrap_or(u32::MAX),
             item: u32::try_from(index).unwrap_or(u32::MAX),
@@ -201,8 +214,10 @@ impl Lowerer<'_> {
             return crate::ir::WorkflowSignature {
                 item,
                 input_digest: None,
+                required,
                 output_digest: None,
                 capabilities: Vec::new(),
+                errors: Vec::new(),
             };
         };
         let (params, returns) = match self.checked.types.get(ty) {
@@ -211,8 +226,10 @@ impl Lowerer<'_> {
                 return crate::ir::WorkflowSignature {
                     item,
                     input_digest: None,
+                    required,
                     output_digest: None,
                     capabilities: Vec::new(),
+                    errors: Vec::new(),
                 };
             }
         };
@@ -223,9 +240,10 @@ impl Lowerer<'_> {
             .collect::<Option<Vec<_>>>()
             .map(|schemas| {
                 let mut bytes = Vec::new();
-                for schema in schemas {
+                for (index, schema) in schemas.into_iter().enumerate() {
                     bytes.extend_from_slice(&(schema.len() as u64).to_be_bytes());
                     bytes.extend_from_slice(schema.as_bytes());
+                    bytes.push(u8::from(required.get(index).copied().unwrap_or(false)));
                 }
                 ratio_check::sha256(&bytes)
             });
@@ -251,8 +269,10 @@ impl Lowerer<'_> {
         crate::ir::WorkflowSignature {
             item,
             input_digest,
+            required,
             output_digest,
             capabilities,
+            errors: Vec::new(),
         }
     }
 

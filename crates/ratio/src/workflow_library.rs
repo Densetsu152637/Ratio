@@ -5,8 +5,11 @@
 //! binds those declarations to the exact checked package and its dependencies.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
-use crate::{interp::Entry, ir};
+use crate::{
+    CancelToken, Finished, Host, Limits, Outcome, Prepared, frame::Session, interp::Entry, ir,
+};
 
 /// The entry category selected by a workflow host.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -34,6 +37,8 @@ impl WorkflowKind {
 pub struct WorkflowContract {
     /// Digest of the canonical input schema.
     pub input: [u8; 32],
+    /// Whether each parameter is required, in declaration order.
+    pub required: Vec<bool>,
     /// Digest of the canonical output schema.
     pub output: [u8; 32],
     /// Closed set of declared error names accepted from the entry.
@@ -89,6 +94,8 @@ pub enum WorkflowLibraryError {
     Capability,
     /// The returned error is not declared by the checked contract.
     UndeclaredError,
+    /// Ratio could not start the checked entry.
+    Invocation,
 }
 
 impl std::fmt::Display for WorkflowLibraryError {
@@ -104,6 +111,7 @@ impl std::fmt::Display for WorkflowLibraryError {
             Self::Contract => "workflow call contract does not match",
             Self::Capability => "workflow host lacks a required capability",
             Self::UndeclaredError => "workflow returned an undeclared error",
+            Self::Invocation => "workflow invocation could not start",
         };
         f.write_str(message)
     }
@@ -127,6 +135,9 @@ impl WorkflowLibrary {
     ) -> Result<Self, WorkflowLibraryError> {
         let source = source.into();
         let version = version.into();
+        let version = crate::names::Version::parse(&version)
+            .ok_or(WorkflowLibraryError::Malformed)?
+            .to_string();
         if source.trim().is_empty() || version.trim().is_empty() || package_digest == [0; 32] {
             return Err(WorkflowLibraryError::Malformed);
         }
@@ -210,39 +221,34 @@ impl WorkflowLibrary {
 }
 
 /// An export selected from a fully checked catalog.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone)]
 pub struct ResolvedWorkflow<'a> {
     library: &'a WorkflowLibrary,
     export: &'a WorkflowExport,
     entry: Entry,
+    prepared: Arc<Prepared>,
 }
 
 impl<'a> ResolvedWorkflow<'a> {
-    /// The exact package entry to pass to Ratio's evaluator.
-    #[must_use]
-    pub const fn entry(self) -> Entry {
-        self.entry
-    }
-
     /// The source-qualified library that owns this export.
     #[must_use]
-    pub fn library(self) -> &'a WorkflowLibrary {
+    pub fn library(&self) -> &'a WorkflowLibrary {
         self.library
     }
 
     /// The checked export declaration.
     #[must_use]
-    pub fn export(self) -> &'a WorkflowExport {
+    pub fn export(&self) -> &'a WorkflowExport {
         self.export
     }
 
-    /// Preflights an invocation before any effects are run.
+    /// Checks the declared input contract and host capabilities before invocation.
     ///
     /// # Errors
     ///
     /// Rejects mismatched input contracts or unavailable capabilities.
     pub fn preflight(
-        self,
+        &self,
         input_digest: [u8; 32],
         capabilities: &BTreeSet<String>,
     ) -> Result<(), WorkflowLibraryError> {
@@ -261,13 +267,59 @@ impl<'a> ResolvedWorkflow<'a> {
         Ok(())
     }
 
+    /// Runs this export through the checked entry boundary and validates its result.
+    ///
+    /// Ratio checks actual argument values against the entry's compiled signature before the
+    /// body runs. The pinned input digest and available capabilities are checked here first.
+    /// When supplied, `tape` records or replays the evaluation through Ratio's effect boundary.
+    ///
+    /// # Errors
+    ///
+    /// Rejects a mismatched input contract, unavailable capability, invalid runtime arguments,
+    /// an unsupported raised error, or an entry that cannot start.
+    pub async fn invoke(
+        &self,
+        args: Vec<crate::Value>,
+        input_digest: [u8; 32],
+        capabilities: &BTreeSet<String>,
+        limits: Limits,
+        cancel: CancelToken,
+        session: &Session,
+        host: Arc<dyn Host>,
+        tape: Option<Arc<dyn crate::Tape>>,
+    ) -> Result<Finished, WorkflowLibraryError> {
+        self.preflight(input_digest, capabilities)?;
+        let mut evaluation = crate::evaluate_with(
+            Arc::clone(&self.prepared),
+            self.entry,
+            args,
+            limits,
+            cancel,
+            session,
+            host,
+        )
+        .map_err(|_| WorkflowLibraryError::Invocation)?;
+        if let Some(tape) = tape {
+            evaluation = evaluation.with_tape(tape);
+        }
+        let finished = evaluation.await;
+        match &finished.outcome {
+            Outcome::Returned(_) => self.validate_result(Ok(self.export.contract.output))?,
+            Outcome::Raised(error) => {
+                let kind = error.kind(&self.prepared);
+                self.validate_result(Err(&kind))?;
+            }
+        }
+        Ok(finished)
+    }
+
     /// Validates the returned schema digest or declared error after evaluation.
     ///
     /// # Errors
     ///
     /// Rejects an output with another schema or an undeclared error.
     pub fn validate_result(
-        self,
+        &self,
         output_digest: Result<[u8; 32], &str>,
     ) -> Result<(), WorkflowLibraryError> {
         match output_digest {
@@ -292,6 +344,7 @@ impl<'a> ResolvedWorkflow<'a> {
 pub struct WorkflowCatalog<'a> {
     libraries: &'a [WorkflowLibrary],
     entries: Vec<Vec<Entry>>,
+    prepared: Arc<Prepared>,
 }
 
 impl<'a> WorkflowCatalog<'a> {
@@ -305,7 +358,8 @@ impl<'a> WorkflowCatalog<'a> {
         program: &'a ir::Program,
         libraries: &'a [WorkflowLibrary],
     ) -> Result<Self, WorkflowLibraryError> {
-        let prepared = crate::prepare(program).map_err(|_| WorkflowLibraryError::Missing)?;
+        let prepared =
+            Arc::new(crate::prepare(program).map_err(|_| WorkflowLibraryError::Missing)?);
         let mut entries = Vec::with_capacity(libraries.len());
         for (index, library) in libraries.iter().enumerate() {
             if libraries[..index]
@@ -381,9 +435,14 @@ impl<'a> WorkflowCatalog<'a> {
                     .find(|signature| signature.item == matches[0])
                     .ok_or(WorkflowLibraryError::Contract)?;
                 if evidence.input_digest != Some(export.contract.input)
+                    || evidence.required != export.contract.required
                     || evidence.output_digest != Some(export.contract.output)
                     || evidence.capabilities != export.contract.capabilities
-                    || !export.contract.errors.is_empty()
+                    || export
+                        .contract
+                        .errors
+                        .iter()
+                        .any(|error| !evidence.errors.contains(error))
                 {
                     return Err(WorkflowLibraryError::Contract);
                 }
@@ -394,7 +453,11 @@ impl<'a> WorkflowCatalog<'a> {
             }
             entries.push(resolved);
         }
-        Ok(Self { libraries, entries })
+        Ok(Self {
+            libraries,
+            entries,
+            prepared,
+        })
     }
 
     /// Selects an export by package source, library version and digest, kind and name.
@@ -435,6 +498,7 @@ impl<'a> WorkflowCatalog<'a> {
             library,
             export,
             entry,
+            prepared: Arc::clone(&self.prepared),
         })
     }
 }
@@ -463,6 +527,13 @@ fn manifest_digest(
         field(&mut bytes, export.name.as_bytes());
         field(&mut bytes, export.path.as_bytes());
         field(&mut bytes, &export.contract.input);
+        field(
+            &mut bytes,
+            &(export.contract.required.len() as u64).to_be_bytes(),
+        );
+        for required in &export.contract.required {
+            field(&mut bytes, &[u8::from(*required)]);
+        }
         field(&mut bytes, &export.contract.output);
         field(
             &mut bytes,
