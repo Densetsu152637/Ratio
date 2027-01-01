@@ -406,26 +406,63 @@ fn one_release_wakes_128_independently_waiting_evaluations() {
     let run = receipt.field("run").unwrap().clone();
     let first_ticket = fixture.starts()[0].accepted[0].clone();
 
-    let mut waiters = (0..128).map(|_| {
+    let mut waiters = (0..128).map(|index| {
         Box::pin(ratio::evaluate_with(
             Arc::clone(&program), program.find_root("main.ratio", "await_page").unwrap(),
-            vec![run.clone(), Value::int(0)], Limits::default(), CancelToken::new(), &session,
+            vec![run.clone(), Value::int(index as i64)], Limits::default(), CancelToken::new(), &session,
             Arc::clone(&host) as Arc<dyn Host>,
         ).unwrap())
     }).collect::<Vec<_>>();
-    let wake = Arc::new(WakeCount(std::sync::atomic::AtomicUsize::new(0)));
-    let waker = Waker::from(Arc::clone(&wake));
-    let mut context = Context::from_waker(&waker);
-    for waiter in &mut waiters {
+    let wakes = (0..128).map(|_| {
+        Arc::new(WakeCount(std::sync::atomic::AtomicUsize::new(0)))
+    }).collect::<Vec<_>>();
+    for (index, waiter) in waiters.iter_mut().enumerate() {
+        let waker = Waker::from(Arc::clone(&wakes[index]));
+        let mut context = Context::from_waker(&waker);
         assert!(matches!(waiter.as_mut().poll(&mut context), Poll::Pending));
     }
     assert_eq!(fixture.await_wake_count(), 0);
 
-    assert!(fixture.release(&first_ticket));
-    assert_eq!(fixture.await_wake_count(), 128, "each suspended caller is woken once");
-    assert_eq!(wake.0.load(std::sync::atomic::Ordering::SeqCst), 128);
-    for waiter in &mut waiters {
-        assert!(matches!(waiter.as_mut().poll(&mut context), Poll::Ready(_)));
+    for index in 0..128 {
+        let ticket = if index == 0 {
+            first_ticket.clone()
+        } else {
+            fixture.starts()[0].accepted[index].clone()
+        };
+        assert!(fixture.release(&ticket));
+        for waiter_index in index..128 {
+            let waker = Waker::from(Arc::clone(&wakes[waiter_index]));
+            let mut context = Context::from_waker(&waker);
+            let poll = waiters[waiter_index].as_mut().poll(&mut context);
+            if waiter_index == index {
+                let Poll::Ready(result) = poll else {
+                    panic!("waiter {waiter_index} completes when its own ticket is released");
+                };
+                let Outcome::Returned(page) = result.outcome else {
+                    panic!("waiter {waiter_index} returns a take page");
+                };
+                let completion = &page.field("completions").unwrap().elements().unwrap()[0];
+                let ticket = completion.field("ticket").unwrap();
+                let expected_call_id = format!("waiter-{index}");
+                assert_eq!(ticket.field("ordinal").and_then(Value::as_int), Some(index as i64 + 1));
+                assert_eq!(ticket.field("input_index").and_then(Value::as_int), Some(index as i64));
+                assert_eq!(ticket.field("call_id").and_then(Value::as_text), Some(expected_call_id.as_str()));
+                assert_eq!(
+                    completion.field("result").and_then(|result| result.field("call_id")).and_then(Value::as_text),
+                    Some(expected_call_id.as_str()),
+                );
+                assert_eq!(
+                    completion.field("result").and_then(|result| result.field("outcome")).and_then(Value::as_text),
+                    Some("ok"),
+                );
+            } else {
+                assert!(matches!(poll, Poll::Pending));
+            }
+        }
+    }
+    assert_eq!(fixture.await_wake_count(), (1..=128).sum::<usize>());
+    for (index, wake) in wakes.iter().enumerate() {
+        assert_eq!(wake.0.load(std::sync::atomic::Ordering::SeqCst), index + 1);
     }
     assert_eq!(fixture.starts().len(), 1, "waiting and waking never starts another tool");
 }
