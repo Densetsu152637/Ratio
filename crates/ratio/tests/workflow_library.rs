@@ -242,7 +242,7 @@ fn rejects_versions_outside_ratio_version_syntax() {
 }
 
 #[test]
-fn pinned_export_replays_recorded_host_effect_once_and_keeps_output() {
+fn preflight_rejects_bad_digest_and_missing_capability_before_effects() {
     let program = program();
     let libraries = [library(&program, "user:first")];
     let catalog = WorkflowCatalog::checked(&program, &libraries).unwrap();
@@ -256,14 +256,6 @@ fn pinned_export_replays_recorded_host_effect_once_and_keeps_output() {
         )
         .unwrap();
     let prepared = ratio::prepare(&program).unwrap();
-    let entry = prepared
-        .find_in("user:first", "main.ratio", "shared")
-        .unwrap();
-    assert!(
-        prepared
-            .validate_workflow_result(entry, &Value::int(7))
-            .is_err()
-    );
     let capabilities = resolved
         .export()
         .contract
@@ -303,6 +295,30 @@ fn pinned_export_replays_recorded_host_effect_once_and_keeps_output() {
         assert_eq!(refusal.err(), Some(expected));
         assert_eq!(effect_calls.load(Ordering::SeqCst), 0);
     }
+}
+
+#[test]
+fn malformed_args_are_rejected_before_host_effects() {
+    let program = program();
+    let libraries = [library(&program, "user:first")];
+    let catalog = WorkflowCatalog::checked(&program, &libraries).unwrap();
+    let resolved = catalog
+        .resolve(
+            "user:first",
+            "1.0.0",
+            libraries[0].digest(),
+            WorkflowKind::Task,
+            "shared",
+        )
+        .unwrap();
+    let prepared = ratio::prepare(&program).unwrap();
+    let capabilities = resolved
+        .export()
+        .contract
+        .capabilities
+        .iter()
+        .cloned()
+        .collect::<BTreeSet<_>>();
     let bad_effects = Arc::new(AtomicUsize::new(0));
     let bad_host = Arc::new(ScriptedHost::new("workflow-library", Scope::session()));
     let observed = Arc::clone(&bad_effects);
@@ -334,7 +350,30 @@ fn pinned_export_replays_recorded_host_effect_once_and_keeps_output() {
     }));
     assert_eq!(rejected.err(), Some(WorkflowLibraryError::Contract));
     assert_eq!(bad_effects.load(Ordering::SeqCst), 0);
+}
 
+#[test]
+fn recorded_host_effects_replay_without_repeating_effects() {
+    let program = program();
+    let libraries = [library(&program, "user:first")];
+    let catalog = WorkflowCatalog::checked(&program, &libraries).unwrap();
+    let resolved = catalog
+        .resolve(
+            "user:first",
+            "1.0.0",
+            libraries[0].digest(),
+            WorkflowKind::Task,
+            "shared",
+        )
+        .unwrap();
+    let prepared = ratio::prepare(&program).unwrap();
+    let capabilities = resolved
+        .export()
+        .contract
+        .capabilities
+        .iter()
+        .cloned()
+        .collect::<BTreeSet<_>>();
     let calls = Arc::new(AtomicUsize::new(0));
     let host = Arc::new(ScriptedHost::new("workflow-library", Scope::session()));
     host.op("context.main", Ok(Value::int(5)));
@@ -402,7 +441,30 @@ fn pinned_export_replays_recorded_host_effect_once_and_keeps_output() {
         "replay consumes recorded observations"
     );
     assert!(matches!(first, Outcome::Returned(_)));
+}
 
+#[test]
+fn recorded_host_failures_replay_without_repeating_effects() {
+    let program = program();
+    let libraries = [library(&program, "user:first")];
+    let catalog = WorkflowCatalog::checked(&program, &libraries).unwrap();
+    let resolved = catalog
+        .resolve(
+            "user:first",
+            "1.0.0",
+            libraries[0].digest(),
+            WorkflowKind::Task,
+            "shared",
+        )
+        .unwrap();
+    let prepared = ratio::prepare(&program).unwrap();
+    let capabilities = resolved
+        .export()
+        .contract
+        .capabilities
+        .iter()
+        .cloned()
+        .collect::<BTreeSet<_>>();
     let failing_calls = Arc::new(AtomicUsize::new(0));
     let failing_host = Arc::new(ScriptedHost::new("workflow-library", Scope::session()));
     failing_host.op("context.main", Ok(Value::int(5)));
@@ -485,6 +547,15 @@ fn call_contract_preflights_and_validates_results() {
             "shared",
         )
         .unwrap();
+    let prepared = ratio::prepare(&program).unwrap();
+    let entry = prepared
+        .find_in("user:first", "main.ratio", "shared")
+        .unwrap();
+    assert!(
+        prepared
+            .validate_workflow_result(entry, &Value::int(7))
+            .is_err()
+    );
     let mut capabilities = BTreeSet::new();
     assert_eq!(
         resolved.preflight(resolved.export().contract.input, &capabilities),
@@ -511,7 +582,7 @@ fn call_contract_preflights_and_validates_results() {
 }
 
 #[test]
-fn rejects_empty_duplicate_stale_and_unresolved_exports() {
+fn rejects_empty_and_duplicate_libraries() {
     let program = program();
     assert_eq!(
         WorkflowLibrary::new("user:first", "1.0.0", [1; 32], vec![]).unwrap_err(),
@@ -536,6 +607,16 @@ fn rejects_empty_duplicate_stale_and_unresolved_exports() {
         WorkflowLibrary::new("user:first", "1.0.0", package.closure_hash, duplicate).unwrap_err(),
         WorkflowLibraryError::Duplicate
     );
+}
+
+#[test]
+fn rejects_stale_pins_and_unresolved_exports() {
+    let program = program();
+    let package = program
+        .packages
+        .iter()
+        .find(|item| item.name == "user:first")
+        .unwrap();
     let old = library(&program, "user:first");
     let stale =
         WorkflowLibrary::new("user:first", "1.0.0", [7; 32], old.exports().to_vec()).unwrap();
@@ -560,6 +641,16 @@ fn rejects_empty_duplicate_stale_and_unresolved_exports() {
         WorkflowCatalog::checked(&program, &[absent]).err(),
         Some(WorkflowLibraryError::Missing)
     );
+}
+
+#[test]
+fn rejects_overclaimed_capabilities_and_errors() {
+    let program = program();
+    let package = program
+        .packages
+        .iter()
+        .find(|item| item.name == "user:first")
+        .unwrap();
     let mut overclaimed = export(
         &program,
         "user:first",
@@ -601,6 +692,16 @@ fn rejects_empty_duplicate_stale_and_unresolved_exports() {
         WorkflowCatalog::checked(&program, &[invalid_error]).err(),
         Some(WorkflowLibraryError::Contract)
     );
+}
+
+#[test]
+fn rejects_invalid_output_contract() {
+    let program = program();
+    let package = program
+        .packages
+        .iter()
+        .find(|item| item.name == "user:first")
+        .unwrap();
     let mut invalid_output = export(
         &program,
         "user:first",
