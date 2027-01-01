@@ -9,7 +9,7 @@ use ratio_eval::frame::{FrameCtx, FrameOrigin, Scope};
 use ratio_eval::host::{
     ApprovalRequest, CallOutcome, ChatRequest, ConvId, ConvSelector, Countable, Digest,
     EffectCtx, Host, HostError, HostFuture, Labelled, ModelCard, ModelRef, ModelRequest,
-    ModelResponse, Operation, RatioEvent, TokenCount,
+    ModelResponse, ModelStream, Operation, RatioEvent, TokenCount,
     ToolAdmissionFailure, ToolCall, ToolClass, ToolCompletion, ToolDeliveryReceipt, ToolInvocation,
     ToolOutcome, ToolResult, ToolRun, ToolStartReceipt, ToolTake, ToolTicket, WallClock,
     MAX_ASYNC_TOOL_CALLS,
@@ -285,10 +285,15 @@ fn completion(call: &ToolCall, ticket: ToolTicket) -> ToolCompletion {
 }
 
 impl Host for AsyncHost {
+    fn generate_images(self: Arc<Self>, frame: FrameCtx, cx: EffectCtx, req: ModelRequest) -> HostFuture<Result<ModelResponse, HostError>> { self.inner.clone().generate_images(frame, cx, req) }
+    fn stream(self: Arc<Self>, frame: FrameCtx, cx: EffectCtx, req: ModelRequest) -> Box<dyn ModelStream> { self.inner.clone().stream(frame, cx, req) }
+    fn stream_images(self: Arc<Self>, frame: FrameCtx, cx: EffectCtx, req: ModelRequest) -> Box<dyn ModelStream> { self.inner.clone().stream_images(frame, cx, req) }
     fn generate(self: Arc<Self>, frame: FrameCtx, cx: EffectCtx, req: ModelRequest) -> HostFuture<Result<ModelResponse, HostError>> { self.inner.clone().generate(frame, cx, req) }
     fn embed(self: Arc<Self>, frame: FrameCtx, cx: EffectCtx, texts: Vec<Labelled<String>>, model: Option<ModelRef>) -> HostFuture<Result<Vec<Vec<f32>>, HostError>> { self.inner.clone().embed(frame, cx, texts, model) }
     fn count_tokens(self: Arc<Self>, frame: FrameCtx, cx: Option<EffectCtx>, model: ModelRef, what: Countable) -> HostFuture<Result<TokenCount, HostError>> { self.inner.clone().count_tokens(frame, cx, model, what) }
+    fn count_image_tokens(self: Arc<Self>, frame: FrameCtx, cx: Option<EffectCtx>, model: ModelRef, what: Countable) -> HostFuture<Result<TokenCount, HostError>> { self.inner.clone().count_image_tokens(frame, cx, model, what) }
     fn resolve_model(&self, frame: &FrameCtx, model: &ModelRef) -> Result<ModelCard, HostError> { self.inner.resolve_model(frame, model) }
+    fn supports_images(&self, frame: &FrameCtx, model: &ModelRef) -> bool { self.inner.supports_images(frame, model) }
     fn call_tool(self: Arc<Self>, frame: FrameCtx, cx: EffectCtx, call: ToolInvocation) -> HostFuture<Result<ToolOutcome, HostError>> { self.inner.clone().call_tool(frame, cx, call) }
     fn tool_class(&self, frame: &FrameCtx, tool: &str) -> ToolClass { self.inner.tool_class(frame, tool) }
     fn is_secret_path(&self, frame: &FrameCtx, path: &str) -> bool { self.inner.is_secret_path(frame, path) }
@@ -302,11 +307,16 @@ impl Host for AsyncHost {
     fn operate(self: Arc<Self>, frame: FrameCtx, cx: EffectCtx, op: Operation) -> HostFuture<Result<Value, HostError>> { self.inner.clone().operate(frame, cx, op) }
     fn approve(self: Arc<Self>, frame: FrameCtx, cx: EffectCtx, req: ApprovalRequest) -> HostFuture<Result<bool, HostError>> { self.inner.clone().approve(frame, cx, req) }
     fn now(&self) -> Instant { self.inner.now() }
+    fn wall_clock(&self) -> WallClock { self.inner.wall_clock() }
     fn seed(&self) -> [u8; 32] { self.inner.seed() }
     fn timer(&self, at: Instant) -> HostFuture<()> { self.inner.timer(at) }
     fn emit(&self, frame: &FrameCtx, event: RatioEvent) -> Result<(), HostError> { self.inner.emit(frame, event) }
 
     fn offers_async_tools(&self) -> bool { true }
+    fn offers_ratio_tools(&self) -> bool { self.inner.offers_ratio_tools() }
+    fn offers_typed_agent_reports(&self) -> bool { self.inner.offers_typed_agent_reports() }
+    fn offers_context_policy(&self) -> bool { self.inner.offers_context_policy() }
+    fn offers_scoped_context(&self) -> bool { self.inner.offers_scoped_context() }
 
     fn start_tools(self: Arc<Self>, frame: FrameCtx, _: EffectCtx, _: ConvId, calls: Vec<ToolCall>) -> HostFuture<Result<ToolStartReceipt, HostError>> {
         let mut state = lock(&self.state);
