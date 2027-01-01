@@ -34,6 +34,10 @@
     {
       "id": "RLIB-AGENT-WAITS",
       "commit": "05b9ca51371a22168b86662a46b3fa88f35b3fd2"
+    },
+    {
+      "id": "RLIB-JSON",
+      "commit": "6ae237536cc6751b7e8a73f05301c0b380b65b4a"
     }
   ]
 }
