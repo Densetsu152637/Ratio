@@ -38,7 +38,7 @@ fn every_embedded_standard_package_has_pinned_named_exports() {
             .collect::<BTreeSet<_>>(),
         ratio::std_packages()
             .iter()
-            .map(|package| package.qualified_name())
+            .map(PackageId::qualified_name)
             .collect::<BTreeSet<_>>()
     );
 

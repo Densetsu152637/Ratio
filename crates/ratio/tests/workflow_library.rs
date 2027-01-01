@@ -139,6 +139,30 @@ fn task_args(prepared: &ratio::Prepared) -> Vec<Value> {
     ]
 }
 
+fn returned_value(
+    prepared: &Arc<ratio::Prepared>,
+    host: &Arc<ScriptedHost>,
+    entry: ratio::interp::Entry,
+    args: Vec<Value>,
+    expected: &str,
+) -> Value {
+    let outcome = ratio::block_on(ratio::evaluate_with(
+        Arc::clone(prepared),
+        entry,
+        args,
+        Limits::default(),
+        CancelToken::new(),
+        &host.session(),
+        Arc::clone(host) as Arc<dyn Host>,
+    ))
+    .unwrap()
+    .outcome;
+    let Outcome::Returned(value) = outcome else {
+        panic!("{expected}, got {outcome:?}");
+    };
+    value
+}
+
 #[test]
 fn workflow_opaque_input_types_validate_task_prompts_and_turn_images() {
     let program = program();
@@ -154,60 +178,33 @@ fn workflow_opaque_input_types_validate_task_prompts_and_turn_images() {
     let trusted_entry = prepared
         .find_in("user:first", "main.ratio", "trusted_instructions")
         .unwrap();
-    let trusted = ratio::block_on(
-        ratio::evaluate_with(
-            Arc::clone(&prepared),
-            trusted_entry,
-            Vec::new(),
-            Limits::default(),
-            CancelToken::new(),
-            &host.session(),
-            Arc::clone(&host) as Arc<dyn Host>,
-        )
-        .unwrap(),
-    )
-    .outcome;
-    let Outcome::Returned(trusted) = trusted else {
-        panic!("expected the checked trusted prompt, got {trusted:?}");
-    };
+    let trusted = returned_value(
+        &prepared,
+        &host,
+        trusted_entry,
+        Vec::new(),
+        "expected the checked trusted prompt",
+    );
     let plain_entry = prepared
         .find_in("user:first", "main.ratio", "untrusted_instructions")
         .unwrap();
-    let plain = ratio::block_on(
-        ratio::evaluate_with(
-            Arc::clone(&prepared),
-            plain_entry,
-            vec![Value::text("caller supplied text")],
-            Limits::default(),
-            CancelToken::new(),
-            &host.session(),
-            Arc::clone(&host) as Arc<dyn Host>,
-        )
-        .unwrap(),
-    )
-    .outcome;
-    let Outcome::Returned(plain) = plain else {
-        panic!("expected the checked plain prompt, got {plain:?}");
-    };
+    let plain = returned_value(
+        &prepared,
+        &host,
+        plain_entry,
+        vec![Value::text("caller supplied text")],
+        "expected the checked plain prompt",
+    );
     let equality_entry = prepared
         .find_in("user:first", "main.ratio", "same_prompt")
         .unwrap();
-    let equality = ratio::block_on(
-        ratio::evaluate_with(
-            Arc::clone(&prepared),
-            equality_entry,
-            vec![trusted.clone(), plain.clone()],
-            Limits::default(),
-            CancelToken::new(),
-            &host.session(),
-            Arc::clone(&host) as Arc<dyn Host>,
-        )
-        .unwrap(),
-    )
-    .outcome;
-    let Outcome::Returned(equality) = equality else {
-        panic!("expected a Bool prompt comparison, got {equality:?}");
-    };
+    let equality = returned_value(
+        &prepared,
+        &host,
+        equality_entry,
+        vec![trusted.clone(), plain.clone()],
+        "expected a Bool prompt comparison",
+    );
     assert_eq!(equality.as_bool(), Some(false));
 
     let task = Value::record(vec![
