@@ -1,4 +1,5 @@
 name: CI
+run-name: ${{ github.event_name == 'workflow_dispatch' && format('promotion proof pr={0} head={1} merge={2} base={3} tree={4}', inputs.promotion_pr, inputs.promotion_head, inputs.promotion_merge_sha, inputs.promotion_base, inputs.promotion_tree) || format('Ratio CI {0}', github.event_name) }}
 
 on:
   pull_request:
@@ -22,6 +23,10 @@ on:
         type: string
       promotion_head:
         description: Experimental head SHA
+        required: true
+        type: string
+      promotion_merge_sha:
+        description: Exact synthetic merge candidate SHA
         required: true
         type: string
       promotion_base:
@@ -85,6 +90,7 @@ jobs:
           REPO: ${{ github.repository }}
           PROMOTION_PR: ${{ inputs.promotion_pr }}
           PROMOTION_HEAD: ${{ inputs.promotion_head }}
+          PROMOTION_MERGE_SHA: ${{ inputs.promotion_merge_sha }}
           PROMOTION_BASE: ${{ inputs.promotion_base }}
           PROMOTION_TREE: ${{ inputs.promotion_tree }}
         run: python3 scripts/ci/promotion.py validate-context
@@ -577,7 +583,7 @@ jobs:
   # This named, declarative check is the final proof for the exact tuple passed by the promotion
   # writer. It cannot pass until the ordinary main gate and every enabled full-suite job pass.
   promotion-proof:
-    name: promotion proof pr=${{ inputs.promotion_pr }} head=${{ inputs.promotion_head }} base=${{ inputs.promotion_base }} tree=${{ inputs.promotion_tree }}
+    name: promotion proof pr=${{ inputs.promotion_pr }} head=${{ inputs.promotion_head }} merge=${{ inputs.promotion_merge_sha }} base=${{ inputs.promotion_base }} tree=${{ inputs.promotion_tree }}
     if: ${{ always() }}
     needs: [changes, quick, quick-windows, rust, conformance, msrv, docs, license, workflows, gate]
     runs-on: ubuntu-latest

@@ -34,11 +34,11 @@ and explicit promotion dispatches (not on pushes to `main`, `experimental` or a 
 | `workflows` | actionlint (the image pinned by digest), and the runner-routing guard with its tests |
 | `CI gate` | Requires the checks selected for this run. A full-suite run must pass every OS leg, conformance and MSRV as well as the always-run checks |
 | `CI gate (experimental)` | Requires the Linux quick lane and always-run checks for PRs into `experimental`; no OS Rust legs are scheduled |
-| `promotion proof` | On a promotion dispatch, verifies the exact full-suite job results and the intentional quick-lane skips |
+| `promotion proof` | On a promotion dispatch, verifies the exact PR/head/merge/base/tree tuple, full-suite jobs and intentional quick-lane skips |
 
 An experimental merge opens or reuses a same-repository PR into `main`. The promotion writer checks
-the live PR, branch tips and synthetic merge tree, dispatches the complete main suite for that exact
-candidate, and requests a normal PR merge only after its dynamic `promotion proof` and `CI gate`
+the live PR, branch tips, synthetic merge SHA and tree, dispatches the complete main suite for that
+exact candidate, and requests a normal PR merge only after its dynamic `promotion proof` and `CI gate`
 pass. See [promotion details](docs/promotion.md). These dispatches do not enable macOS or phone tests.
 
 ### Dependency updates
