@@ -135,8 +135,8 @@ The existing `std:default` `turn` is unchanged; this interface is used by the op
 | Built-in | Signature | Semantics | Fails with | Needs |
 | --- | --- | --- | --- | --- |
 | `tools.async_available` | `() -> Bool` | Whether the host offers the async tool-run contract; no host call or side effect | — | `engine` |
-| `tools.start` | `(conv: Conversation, calls: [ToolCall]) -> ToolStartReceipt` | Creates a run and returns admission decisions without waiting for provider completion. Starts accepted calls asynchronously; returns accepted tickets and admission failures for rejected calls. Acceptance is not a `ToolResult` and does not mean the call has completed | `Unsupported`, `Invalid` | `engine` |
-| `tools.start_more` | `(run: ToolRun, deferred: [ToolCall]) -> ToolStartReceipt` | Returns admission decisions without waiting for provider completion. Starts fresh accepted calls from a later model response in the same run, assigning new run-wide ordinals. The aggregate cap applies across all starts | `Unsupported`, `Invalid` | `engine` |
+| `tools.start` | `(conv: Conversation, calls: [ToolCall]) -> ToolStartReceipt` | Creates a run and returns admission decisions without waiting for provider completion. Queues accepted calls and returns their tickets alongside any admission failures. A ticket records acceptance without promising immediate execution or a terminal result | `Unsupported`, `Invalid` | `engine` |
+| `tools.start_more` | `(run: ToolRun, deferred: [ToolCall]) -> ToolStartReceipt` | Returns admission decisions without waiting for provider completion. Queues newly accepted calls from a later model response in the same run, assigning new run-wide ordinals even when all active slots are occupied | `Unsupported`, `Invalid` | `engine` |
 | `tools.take` | `(run: ToolRun, after: Int, limit: Int = 128) -> ToolTake` | Nonblocking, idempotently reads terminal completions after the cursor, up to the limit; returns the next cursor and whether the run is closed | `Unsupported`, `Invalid` | `engine` |
 | `tools.await_next` | `(run: ToolRun, after: Int) -> ToolTake` | When no completion is ready after the cursor, waits on a host waker until a page is available and returns that page with its cursor. It does not poll or repeatedly wake while nothing is ready | `Unsupported`, `Invalid` | `engine` |
 | `tools.cancel` | `(run: ToolRun) -> ToolTake` | Requests cancellation, asks active calls to abort or drain under their cancellation classes, and returns only confirmed terminal completions. The result may remain open while drain-class calls finish; take or await again to observe later terminal results | `Unsupported`, `Invalid` | `engine` |
@@ -152,24 +152,33 @@ accepted ticket has no result yet. `ToolCompletion` pairs a ticket with the actu
 reports delivered, duplicate and rejected items. Cursors and delivery identity are stable so a
 consumer may resume after interruption without repeating work or appending a result twice.
 
-Across all active runs, a host may have at most 256 accepted, nonterminal calls. A batch that
-would exceed that bound is rejected atomically before any call in that batch starts; it is not
-partially admitted. A smaller batch may be started while earlier calls remain active. There is no separate per-agent or per-queue call cap.
-Starting
-work does not create a provisional `ToolResult`: only the terminal outcome is delivered to the
-canonical conversation. The App host may project a provider-closed pending-ticket observation
-for continuation display, but that host projection is not a Ratio result or a tape conversation
-message.
+For hosts that opt in, `tools.start` and `tools.start_more` place accepted calls in an unbounded
+session queue. The root agent and all its descendants share at most 256 running tool effects
+per session. There is no per-agent cap. Queued and terminal calls consume no active slots.
+Spawning a subagent and waiting for a subagent are exempt and remain available at capacity.
+The host derives ownership from its session and frame records and applies the usual per-call
+policy checks.
+
+Before starting a queued call, the host reserves one active slot atomically. When all slots are
+occupied, additional accepted calls stay queued. Each confirmed terminal outcome, including an
+acknowledged abort, releases its slot exactly once and wakes eligible queued work.
+
+Transport limits apply independently. One model reply may carry at most 1,024 tool calls.
+Each page from `tools.take`, `tools.await_next` or `tools.cancel` contains at most 128 completions.
+Neither limit bounds the session queue.
+
+Only terminal outcomes enter the canonical conversation as `ToolResult` values. The App host
+may project a provider-closed observation of a pending ticket for continuation display. That
+projection stays outside Ratio's canonical conversation and tape.
 
 For example, if A and B start together and B finishes first, the harness takes and delivers B,
 then resumes the model while A remains active. A later model response can start C in the same
 run. If the model instead returns a final answer, the run and A's ticket remain live; the final
 answer does not cancel, drop, or reissue A. A lone long call likewise need not block unrelated
-work. The same rules hold for any submitted batch of up to 256 calls. After a restart, a consumer
-uses the stable run, ticket and cursor to continue taking completions and idempotently deliver
-them. On explicit cancellation, abort-class calls are asked to stop and count as terminal only
-after the host acknowledges; drain-class calls remain active until they finish within their
-declared bound. The returned snapshot can remain open, so the consumer takes or awaits again for
+work. After a restart, a consumer uses the stable run, ticket and cursor to resume taking and
+delivering completions idempotently. On explicit cancellation, abort-class calls count as
+terminal only after the host acknowledges the abort. Drain-class calls remain active until
+they finish within their declared bound. The returned snapshot can remain open, so the consumer takes or awaits again for
 later terminal results before the run closes.
 
 An all-rejected `start_more` does not require waiting for older active calls before the model can
