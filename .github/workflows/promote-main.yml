@@ -23,6 +23,7 @@ jobs:
   promote:
     runs-on: ubuntu-latest
     timeout-minutes: 150
+    environment: promotion-pr
     permissions:
       actions: write
       checks: read
@@ -35,9 +36,26 @@ jobs:
           ref: refs/heads/main
       - id: trusted-main
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Guard trusted main workflow and repository
+        env:
+          HELPER_SHA: ${{ steps.trusted-main.outputs.sha }}
+        run: |
+          test "$GITHUB_REPOSITORY" = "Densetsu152637/Ratio"
+          test "$GITHUB_REF" = "refs/heads/main"
+          test "$GITHUB_SHA" = "$HELPER_SHA"
+      - id: pr-token
+        name: Mint repository-scoped promotion PR token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: ${{ secrets.PROMOTION_APP_ID }}
+          private-key: ${{ secrets.PROMOTION_APP_PRIVATE_KEY }}
+          owner: Densetsu152637
+          repositories: Ratio
+          permission-pull-requests: write
       - name: Validate source PR, prove exact full-suite candidate and merge normally
         env:
           GH_TOKEN: ${{ github.token }}
+          PR_CREATE_TOKEN: ${{ steps.pr-token.outputs.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_API_URL: ${{ github.api_url }}
           SOURCE_PR: ${{ inputs.source_pr }}

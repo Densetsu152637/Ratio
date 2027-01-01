@@ -158,16 +158,19 @@ def validate_live_proof(api: "GitHub", jobs: list[dict], inputs: dict) -> None:
 class GitHub:
     """Small REST client whose reads always come from GitHub's current API state."""
 
-    def __init__(self, repository: str, token: str, api_url: str) -> None:
+    def __init__(self, repository: str, token: str, api_url: str, pr_create_token: str = "") -> None:
         self.repository = repository
         self.root = f"{api_url.rstrip('/')}/repos/{repository}"
         self.token = token
+        self.pr_create_token = pr_create_token
 
-    def request(self, path: str, method: str = "GET", body: dict | None = None) -> object:
+    def request(self, path: str, method: str = "GET", body: dict | None = None,
+                token: str | None = None) -> object:
         data = json.dumps(body).encode() if body is not None else None
+        request_token = self.token if token is None else token
         req = urllib.request.Request(self.root + path, data=data, method=method, headers={
             "Accept": "application/vnd.github+json",
-            "Authorization": f"Bearer {self.token}",
+            "Authorization": f"Bearer {request_token}",
             "X-GitHub-Api-Version": "2022-11-28",
             **({"Content-Type": "application/json"} if data else {}),
         })
@@ -194,13 +197,14 @@ class GitHub:
         return self.request(f"/pulls?{query}")
 
     def create_promotion(self) -> dict:
+        require(bool(self.pr_create_token), "promotion PR App token is unavailable")
         return self.request("/pulls", "POST", {
             "head": EXPERIMENTAL,
             "base": MAIN,
             "title": "[CI-RATIO-PROMOTE] Promote experimental to main",
             "body": "This same-repository pull request promotes the tested experimental branch. "
                     "The promotion workflow validates the exact synthetic merge candidate through full main CI.",
-        })
+        }, token=self.pr_create_token)
 
     def dispatch(self, inputs: dict) -> None:
         self.request(f"/actions/workflows/{CI_FILE}/dispatches", "POST",
@@ -325,7 +329,8 @@ def main() -> None:
     """Run one trusted helper command selected by the promotion workflow."""
     repository = os.environ["GITHUB_REPOSITORY"]
     api = GitHub(repository, os.environ.get("GH_TOKEN", ""),
-                 os.environ.get("GITHUB_API_URL", "https://api.github.com"))
+                 os.environ.get("GITHUB_API_URL", "https://api.github.com"),
+                 os.environ.get("PR_CREATE_TOKEN", ""))
     require(api.token, "GH_TOKEN is unavailable")
     if len(sys.argv) != 2:
         raise PromotionError("usage: promotion.py validate-context|promote")

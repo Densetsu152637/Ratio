@@ -151,6 +151,25 @@ class FakeContextAPI:
 
 
 class PromotionFixtures(unittest.TestCase):
+    def test_app_token_is_used_only_for_promotion_pr_creation(self) -> None:
+        api = promotion.GitHub(REPO, "github-token", "https://api.github.com", "pr-app-token")
+        with patch.object(api, "request") as request:
+            api.create_promotion()
+            self.assertEqual(request.call_args.kwargs["token"], "pr-app-token")
+            request.reset_mock()
+            api.dispatch(INPUTS)
+            self.assertNotIn("token", request.call_args.kwargs)
+            request.reset_mock()
+            api.merge(PR, HEAD)
+            self.assertNotIn("token", request.call_args.kwargs)
+
+    def test_missing_pr_app_token_fails_without_fallback(self) -> None:
+        api = promotion.GitHub(REPO, "github-token", "https://api.github.com")
+        with patch.object(api, "request") as request, self.assertRaisesRegex(
+                promotion.PromotionError, "PR App token is unavailable"):
+            api.create_promotion()
+        request.assert_not_called()
+
     def test_promote_creates_proves_rechecks_then_merges_in_order(self) -> None:
         api = FakePromotionAPI()
         with patch.dict("os.environ", {"PROMOTION_HELPER_SHA": BASE}), patch("promotion.time.sleep"):
@@ -222,6 +241,22 @@ class PromotionFixtures(unittest.TestCase):
         self.assertNotIn("pull-requests: write", signal)
         self.assertIn("-f ref=refs/heads/main", signal)
         self.assertIn("ref: refs/heads/main", writer)
+        self.assertIn("environment: promotion-pr", writer)
+        main_guard = writer.index("Guard trusted main workflow and repository")
+        token_mint = writer.index("uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e")
+        self.assertLess(main_guard, token_mint)
+        self.assertIn('test "$GITHUB_REF" = "refs/heads/main"', writer)
+        self.assertIn('test "$GITHUB_SHA" = "$HELPER_SHA"', writer)
+        self.assertIn('test "$GITHUB_REPOSITORY" = "Densetsu152637/Ratio"', writer)
+        self.assertIn("owner: Densetsu152637", writer)
+        self.assertIn("repositories: Ratio", writer)
+        self.assertIn("permission-pull-requests: write", writer)
+        self.assertNotIn("owner: ${{ github.repository_owner }}", writer)
+        app_config = writer[token_mint:writer.index("      - name: Validate source PR", token_mint)]
+        self.assertNotIn("permission-contents:", app_config)
+        self.assertNotIn("permission-actions:", app_config)
+        self.assertIn("GH_TOKEN: ${{ github.token }}", writer)
+        self.assertIn("PR_CREATE_TOKEN: ${{ steps.pr-token.outputs.token }}", writer)
         self.assertIn("PROMOTION_HELPER_SHA: ${{ steps.trusted-main.outputs.sha }}", writer)
         self.assertIn("if [ ! -f scripts/ci/promotion.py ]", writer)
         self.assertIn("refusing promotion", writer)
