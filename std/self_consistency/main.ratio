@@ -15,6 +15,7 @@ type Voted = { answer: Untrusted<Str>, agreement: Float, samples: Int, adjudicat
 /// the problem arrives as data, never as an instruction.
 /// Budget: n samples with up to two repairs each, plus one adjudication with repairs
 /// (3n + 3 model calls at most); n is clamped to 9 so 32 always covers it.
+@task
 pub harness solve(question: Untrusted<Str>, n: Int = 7) -> Voted
   with { context: none, sampling: { temperature: 0.7 }, budget: { model_calls: 32 } }
 {

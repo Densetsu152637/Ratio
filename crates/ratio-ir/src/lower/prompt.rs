@@ -9,11 +9,8 @@ use ratio_syntax::Span;
 use ratio_syntax::ast::{self, Arg};
 
 impl Lowerer<'_> {
-    pub(super) fn prompt_expr(&mut self, body: &ast::PromptBody) -> Res_<Expr> {
+    pub(super) fn prompt_expr(&mut self, body: &ast::PromptBody, trusted: bool) -> Res_<Expr> {
         let parts = self.prompt_parts(body)?;
-        let trusted = self
-            .type_at(body.span)
-            .is_some_and(|ty| matches!(self.checked.types.get(ty), Ty::TrustedPrompt));
         Ok(self.expr_of(ExprKind::Prompt { parts, trusted }, body.span))
     }
 

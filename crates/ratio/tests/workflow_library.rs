@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use ratio::frame::Scope;
+use ratio::frame::{FrameOrigin, Scope};
 use ratio::tape::{RecordOptions, ReplayOptions, Tape, TapeHost};
 use ratio::{
     CancelToken, Host, Limits, Loader, MemoryRegistry, Outcome, PackageId, PackageName,
@@ -180,6 +180,29 @@ fn task_with_profile(prepared: &ratio::Prepared, profile: Option<Value>) -> Valu
         fields.push(("profile", profile));
     }
     Value::record(fields).unwrap()
+}
+
+fn start_shared_entry(host: &ScriptedHost, prepared: &ratio::Prepared) {
+    let entry = prepared
+        .loaded()
+        .harnesses
+        .into_iter()
+        .find_map(|origin| match origin {
+            FrameOrigin::Harness {
+                package,
+                entry_hash,
+                key,
+            } if package.as_ref() == "user:first" && key.as_ref() == "main.ratio::shared" => {
+                Some(FrameOrigin::Entry {
+                    package,
+                    entry_hash,
+                    key,
+                })
+            }
+            _ => None,
+        })
+        .expect("the checked shared task entry is loaded");
+    host.start_entry(entry);
 }
 
 #[test]
@@ -524,6 +547,7 @@ fn recorded_host_effects_replay_without_repeating_effects() {
     host.op("context.main", Ok(Value::int(5)));
     host.op("context.append_task", Ok(Value::unit()));
     host.load(&prepared);
+    start_shared_entry(&host, &prepared);
     let recording = Arc::new(TapeHost::record(
         Arc::clone(&host) as Arc<dyn Host>,
         RecordOptions::new([19; 32]).unwrap(),
@@ -556,6 +580,7 @@ fn recorded_host_effects_replay_without_repeating_effects() {
     replay_host.op("context.main", Ok(Value::int(5)));
     replay_host.op("context.append_task", Ok(Value::unit()));
     replay_host.load(&prepared);
+    start_shared_entry(&replay_host, &prepared);
     let replay = Arc::new(
         TapeHost::replay(
             Arc::clone(&replay_host) as Arc<dyn Host>,
@@ -614,6 +639,7 @@ fn recorded_host_failures_replay_without_repeating_effects() {
         Err("recorded host failure".to_owned()),
     );
     failing_host.load(&prepared);
+    start_shared_entry(&failing_host, &prepared);
     let failure_recording = Arc::new(TapeHost::record(
         Arc::clone(&failing_host) as Arc<dyn Host>,
         RecordOptions::new([20; 32]).unwrap(),
@@ -643,6 +669,7 @@ fn recorded_host_failures_replay_without_repeating_effects() {
     failure_replay_host.op("context.main", Ok(Value::int(5)));
     failure_replay_host.op("context.append_task", Ok(Value::unit()));
     failure_replay_host.load(&prepared);
+    start_shared_entry(&failure_replay_host, &prepared);
     let failure_replay = Arc::new(
         TapeHost::replay(
             Arc::clone(&failure_replay_host) as Arc<dyn Host>,

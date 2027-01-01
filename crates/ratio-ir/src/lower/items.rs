@@ -138,7 +138,7 @@ impl Lowerer<'_> {
             ),
             ast::ItemKind::Harness(d) => (d.name.name.clone(), self.harness_item(d, &item.docs)?),
             ast::ItemKind::Slot(d) => (d.name.name.clone(), self.slot_item(index, d)?),
-            ast::ItemKind::Prompt(d) => (d.name.name.clone(), self.prompt_item(d)?),
+            ast::ItemKind::Prompt(d) => (d.name.name.clone(), self.prompt_item(index, d)?),
             ast::ItemKind::Const(d) => {
                 let (value, slots) = self.value_item(&d.value)?;
                 let ty = self.table().items[index];
@@ -328,10 +328,14 @@ impl Lowerer<'_> {
         })
     }
 
-    fn prompt_item(&mut self, d: &ast::PromptDecl) -> Res_<ItemKind> {
+    fn prompt_item(&mut self, index: usize, d: &ast::PromptDecl) -> Res_<ItemKind> {
         self.push_frame();
         let params = self.params(&d.params)?;
-        let body = self.prompt_expr(&d.body)?;
+        let trusted = self.table().items[index].is_some_and(|ty| {
+            matches!(self.checked.types.get(ty), Ty::Fn(_, result)
+                if matches!(self.checked.types.get(*result), Ty::TrustedPrompt))
+        });
+        let body = self.prompt_expr(&d.body, trusted)?;
         let frame = self.pop_frame()?;
         Ok(ItemKind::Prompt(Func {
             params,
