@@ -179,6 +179,10 @@ impl Lowerer<'_> {
             | ast::ItemKind::Protocol(_)
             | ast::ItemKind::Obligation(_) => return Ok(None),
         };
+        if item.public && matches!(&item.kind, ast::ItemKind::Fn(_) | ast::ItemKind::Harness(_)) {
+            let signature = self.workflow_signature(index);
+            self.prog.workflow_signatures.push(signature);
+        }
         Ok(Some(Item {
             name,
             public: item.public,
@@ -186,6 +190,70 @@ impl Lowerer<'_> {
             kind,
             test,
         }))
+    }
+
+    fn workflow_signature(&self, index: usize) -> crate::ir::WorkflowSignature {
+        let item = crate::ir::ItemId {
+            module: u32::try_from(self.module.0).unwrap_or(u32::MAX),
+            item: u32::try_from(index).unwrap_or(u32::MAX),
+        };
+        let Some(ty) = self.table().items.get(index).copied().flatten() else {
+            return crate::ir::WorkflowSignature {
+                item,
+                input_digest: None,
+                output_digest: None,
+                capabilities: Vec::new(),
+            };
+        };
+        let (params, returns) = match self.checked.types.get(ty) {
+            Ty::Fn(params, returns) | Ty::Harness(params, returns) => (params, *returns),
+            _ => {
+                return crate::ir::WorkflowSignature {
+                    item,
+                    input_digest: None,
+                    output_digest: None,
+                    capabilities: Vec::new(),
+                };
+            }
+        };
+        let mut types = self.checked.types.clone();
+        let input_digest = params
+            .iter()
+            .map(|param| ratio_check::canonical_form(&mut types, *param).ok())
+            .collect::<Option<Vec<_>>>()
+            .map(|schemas| {
+                let mut bytes = Vec::new();
+                for schema in schemas {
+                    bytes.extend_from_slice(&(schema.len() as u64).to_be_bytes());
+                    bytes.extend_from_slice(schema.as_bytes());
+                }
+                ratio_check::sha256(&bytes)
+            });
+        let output_digest = ratio_check::canonical_form(&mut types, returns)
+            .ok()
+            .map(|schema| ratio_check::sha256(schema.as_bytes()));
+        let mut capabilities = self
+            .checked
+            .summary(self.module, index)
+            .map(|summary| {
+                let mut values = summary
+                    .effects
+                    .names()
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>();
+                values.extend(summary.tools.iter().map(|tool| format!("tool:{tool}")));
+                values
+            })
+            .unwrap_or_default();
+        capabilities.sort();
+        capabilities.dedup();
+        crate::ir::WorkflowSignature {
+            item,
+            input_digest,
+            output_digest,
+            capabilities,
+        }
     }
 
     /// A harness: the declared configuration is evaluated with the parameters bound, in the

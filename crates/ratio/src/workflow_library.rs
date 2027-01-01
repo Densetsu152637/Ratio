@@ -327,25 +327,65 @@ impl<'a> WorkflowCatalog<'a> {
                 let matches = program
                     .modules
                     .iter()
-                    .filter(|module| module.package == library.source && module.path == export.path)
-                    .flat_map(|module| module.items.iter())
-                    .flatten()
-                    .filter(|item| {
-                        if item.name != export.name || !item.public {
-                            return false;
-                        }
-                        match export.kind {
-                            WorkflowKind::Task => item.attrs.iter().any(|attr| attr == "task"),
-                            WorkflowKind::Turn => item.attrs.iter().any(|attr| attr == "turn"),
-                            WorkflowKind::Verify => matches!(&item.kind, ir::ItemKind::Fn(_)),
+                    .enumerate()
+                    .flat_map(|(module_index, module)| {
+                        if module.package != library.source || module.path != export.path {
+                            Vec::new()
+                        } else {
+                            module
+                                .items
+                                .iter()
+                                .enumerate()
+                                .filter_map(move |(item_index, item)| {
+                                    let item = item.as_ref()?;
+                                    if item.name != export.name || !item.public {
+                                        return None;
+                                    }
+                                    match export.kind {
+                                        WorkflowKind::Task
+                                            if item.attrs.iter().any(|attr| attr == "task") =>
+                                        {
+                                            ()
+                                        }
+                                        WorkflowKind::Turn
+                                            if item.attrs.iter().any(|attr| attr == "turn") =>
+                                        {
+                                            ()
+                                        }
+                                        WorkflowKind::Verify
+                                            if matches!(&item.kind, ir::ItemKind::Fn(_)) =>
+                                        {
+                                            ()
+                                        }
+                                        _ => return None,
+                                    }
+                                    Some(ir::ItemId {
+                                        module: u32::try_from(module_index).unwrap_or(u32::MAX),
+                                        item: u32::try_from(item_index).unwrap_or(u32::MAX),
+                                    })
+                                })
+                                .collect::<Vec<_>>()
                         }
                     })
-                    .count();
+                    .flatten()
+                    .collect::<Vec<_>>();
                 if matches.is_empty() {
                     return Err(WorkflowLibraryError::Missing);
                 }
                 if matches.len() != 1 {
                     return Err(WorkflowLibraryError::Ambiguous);
+                }
+                let evidence = program
+                    .workflow_signatures
+                    .iter()
+                    .find(|signature| signature.item == matches[0])
+                    .ok_or(WorkflowLibraryError::Contract)?;
+                if evidence.input_digest != Some(export.contract.input)
+                    || evidence.output_digest != Some(export.contract.output)
+                    || evidence.capabilities != export.contract.capabilities
+                    || !export.contract.errors.is_empty()
+                {
+                    return Err(WorkflowLibraryError::Contract);
                 }
                 let entry = prepared
                     .find_in(&library.source, &export.path, &export.name)

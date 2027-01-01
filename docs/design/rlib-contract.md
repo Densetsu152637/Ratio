@@ -8,7 +8,7 @@ computing a stable manifest digest. Persist both the version and digest; selecti
 ## Export kinds
 
 Use `WorkflowKind::Task` for a public `@task` harness, `Turn` for a public `@turn` harness, and
-`Verify` for a public pure function used to check a result. Each export declares one package
+`Verify` for a public function used to check a result. Each export declares one package
 relative module path and name. Two libraries may export the same kind and name; callers select
 with the source-qualified package plus version and digest. Duplicate names inside one library
 and kind are rejected.
@@ -47,8 +47,10 @@ Build manifests from a clean checked/lowered program. Set `package_digest` to th
 `ir::Package::closure_hash`; this binds the export to that source package and its imported
 versions. The manifest digest additionally covers the library version, ordered selectors,
 canonical input and output schema digests, declared error names and required capability names.
-Callers obtain schema digests and capability/error metadata from their checked build process and
-store the resulting library digest as the selection pin.
+The lowerer carries compiler-derived input/output schema digests and transitive effect/tool
+capabilities on public callable items. Catalog construction requires the declared metadata to
+match this evidence exactly. Unsupported schemas and declared raised-error lists fail closed;
+Ratio does not currently infer a closed set of raised errors for arbitrary functions.
 
 Construct `WorkflowCatalog::checked(program, libraries)` before invoking any export. It rejects
 empty or malformed manifests, duplicate selectors, missing packages, closure mismatches and

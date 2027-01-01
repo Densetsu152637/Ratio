@@ -8,7 +8,7 @@ declared errors and capabilities.
 | --- | --- | --- |
 | `task` | [`task.ratio`](task.ratio) | Public `@task` harness |
 | `turn` | [`turn.ratio`](turn.ratio) | Public `@turn` harness |
-| `verify` | [`verify.ratio`](verify.ratio) | Public pure verifier function |
+| `verify` | [`verify.ratio`](verify.ratio) | Public verifier function |
 
 Selectors include source-qualified library, version, manifest digest, kind and name. Identical
 names in different libraries remain distinct. Construction and catalog checking reject empty,

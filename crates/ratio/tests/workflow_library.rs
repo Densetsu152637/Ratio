@@ -59,16 +59,41 @@ fn program() -> ratio::ir::Program {
     ratio::lower(&loaded, &checked).unwrap()
 }
 
-fn export(kind: WorkflowKind, name: &str, path: &str) -> WorkflowExport {
+fn export(
+    program: &ratio::ir::Program,
+    source: &str,
+    kind: WorkflowKind,
+    name: &str,
+    path: &str,
+) -> WorkflowExport {
+    let module = program
+        .modules
+        .iter()
+        .position(|module| module.package == source && module.path == path)
+        .unwrap();
+    let item = program.modules[module]
+        .items
+        .iter()
+        .position(|item| item.as_ref().is_some_and(|item| item.name == name))
+        .unwrap();
+    let item_id = ratio::ir::ItemId {
+        module: u32::try_from(module).unwrap(),
+        item: u32::try_from(item).unwrap(),
+    };
+    let evidence = program
+        .workflow_signatures
+        .iter()
+        .find(|signature| signature.item == item_id)
+        .unwrap();
     WorkflowExport {
         kind,
         name: name.to_owned(),
         path: path.to_owned(),
         contract: WorkflowContract {
-            input: [1; 32],
-            output: [2; 32],
-            errors: vec!["Invalid".to_owned()],
-            capabilities: vec!["model".to_owned()],
+            input: evidence.input_digest.unwrap(),
+            output: evidence.output_digest.unwrap(),
+            errors: Vec::new(),
+            capabilities: evidence.capabilities.clone(),
         },
     }
 }
@@ -84,9 +109,15 @@ fn library(program: &ratio::ir::Program, source: &str) -> WorkflowLibrary {
         "1.0.0",
         package.closure_hash,
         vec![
-            export(WorkflowKind::Task, "shared", "main.ratio"),
-            export(WorkflowKind::Turn, "on_turn", "main.ratio"),
-            export(WorkflowKind::Verify, "verify", "main.ratio"),
+            export(program, source, WorkflowKind::Task, "shared", "main.ratio"),
+            export(program, source, WorkflowKind::Turn, "on_turn", "main.ratio"),
+            export(
+                program,
+                source,
+                WorkflowKind::Verify,
+                "verify",
+                "main.ratio",
+            ),
         ],
     )
     .unwrap()
@@ -149,17 +180,22 @@ fn call_contract_preflights_and_validates_results() {
         .unwrap();
     let mut capabilities = BTreeSet::new();
     assert_eq!(
-        resolved.preflight([1; 32], &capabilities),
+        resolved.preflight(resolved.export().contract.input, &capabilities),
         Err(WorkflowLibraryError::Capability)
     );
-    capabilities.insert("model".to_owned());
+    capabilities.extend(resolved.export().contract.capabilities.iter().cloned());
     assert_eq!(
         resolved.preflight([9; 32], &capabilities),
         Err(WorkflowLibraryError::Contract)
     );
-    assert_eq!(resolved.preflight([1; 32], &capabilities), Ok(()));
-    assert_eq!(resolved.validate_result(Ok([2; 32])), Ok(()));
-    assert_eq!(resolved.validate_result(Err("Invalid")), Ok(()));
+    assert_eq!(
+        resolved.preflight(resolved.export().contract.input, &capabilities),
+        Ok(())
+    );
+    assert_eq!(
+        resolved.validate_result(Ok(resolved.export().contract.output)),
+        Ok(())
+    );
     assert_eq!(
         resolved.validate_result(Err("Denied")),
         Err(WorkflowLibraryError::UndeclaredError)
@@ -178,7 +214,16 @@ fn rejects_empty_duplicate_stale_and_unresolved_exports() {
         .iter()
         .find(|item| item.name == "user:first")
         .unwrap();
-    let duplicate = vec![export(WorkflowKind::Task, "shared", "main.ratio"); 2];
+    let duplicate = vec![
+        export(
+            &program,
+            "user:first",
+            WorkflowKind::Task,
+            "shared",
+            "main.ratio"
+        );
+        2
+    ];
     assert_eq!(
         WorkflowLibrary::new("user:first", "1.0.0", package.closure_hash, duplicate).unwrap_err(),
         WorkflowLibraryError::Duplicate
@@ -194,7 +239,13 @@ fn rejects_empty_duplicate_stale_and_unresolved_exports() {
         "user:first",
         "1.0.0",
         package.closure_hash,
-        vec![export(WorkflowKind::Turn, "shared", "main.ratio")],
+        vec![export(
+            &program,
+            "user:first",
+            WorkflowKind::Turn,
+            "shared",
+            "main.ratio",
+        )],
     )
     .unwrap();
     assert_eq!(

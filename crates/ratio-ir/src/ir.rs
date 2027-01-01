@@ -36,6 +36,23 @@ pub struct Program {
     /// a model's `run_harness` arguments through (chapter 07). Not part of the canonical form
     /// (the items' declarations are), so it changes no hash.
     pub signatures: Vec<Signature>,
+    /// Checked input/output schemas and transitive capabilities of public callable items.
+    /// Entries whose schemas cannot be represented safely have missing digests and cannot be
+    /// exported through the workflow library contract.
+    pub workflow_signatures: Vec<WorkflowSignature>,
+}
+
+/// Compiler-derived evidence for a public function or harness export.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkflowSignature {
+    /// The exact source item.
+    pub item: ItemId,
+    /// Canonical ordered parameter schema digest, if schema-able.
+    pub input_digest: Option<[u8; 32]>,
+    /// Canonical return schema digest, if schema-able.
+    pub output_digest: Option<[u8; 32]>,
+    /// Transitive checked effects and tool names, in canonical order.
+    pub capabilities: Vec<String>,
 }
 
 impl std::fmt::Debug for Program {
@@ -48,6 +65,7 @@ impl std::fmt::Debug for Program {
             types,
             packages,
             signatures,
+            workflow_signatures,
         } = self;
         formatter
             .debug_struct("Program")
@@ -56,6 +74,7 @@ impl std::fmt::Debug for Program {
             .field("types", types)
             .field("packages", packages)
             .field("signatures", signatures)
+            .field("workflow_signatures", workflow_signatures)
             .finish()
     }
 }
