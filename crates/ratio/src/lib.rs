@@ -90,14 +90,15 @@ pub use ratio_eval::context_policy;
 /// Stage 11a: the host boundary. [`Host`] is the trait a host implements;
 /// [`host::Guard`] is the sink guard every evaluation wraps it in; [`host::HOST_API_VERSION`]
 /// changes whenever the trait or a type crossing it changes (assert it at compile time:
-/// `const _: () = assert!(ratio::HOST_API_VERSION == 14);`; version 5 carries a model's tool
+/// `const _: () = assert!(ratio::HOST_API_VERSION == 15);`; version 5 carries a model's tool
 /// calls and typed tool results, version 7 Ratio tools, version 8 the `commitments` operations,
 /// version 9 opt-in typed agent reports, ordered image attachments, and dedicated host operations and evidence checks
 /// for commitment refinement, version 10 the report of a compactor's model calls
 /// (`EffectCtx::compactor`), version 11 an entry's section policy ([`context_policy`]), and
 /// version 12 the loop watch ([`host::LoopDetector`]), version 13 task scopes and culling
-/// ([`host::Host::offers_scoped_context`]) and stored screenshot answers, and version 14 the
-/// opt-in asynchronous tool-run contract ([`host::Host::offers_async_tools`]).
+/// ([`host::Host::offers_scoped_context`]) and stored screenshot answers, and version 15 the
+/// opt-in asynchronous tool-run contract ([`host::Host::offers_async_tools`]) with session-wide
+/// active-effect capacity.
 pub use ratio_eval::host;
 pub use ratio_eval::host::{HOST_API_VERSION, Host};
 /// Stage 11a: the host contract suite, for a host in another crate (feature `host-tests`).

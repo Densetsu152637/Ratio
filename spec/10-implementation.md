@@ -67,7 +67,8 @@ boxed `Send + 'static` future: the trait is object-safe (a host is held as `Arc<
 future borrows nothing (the interpreter keeps many in flight; a host may spawn them on its
 runtime), and the library needs no async runtime and no `async_trait`.
 
-`HOST_API_VERSION` 14 adds opt-in asynchronous tool runs. `Host::offers_async_tools()` defaults
+`HOST_API_VERSION` 15 adds opt-in asynchronous tool runs with session-wide active-effect
+capacity. `Host::offers_async_tools()` defaults
 to `false`; a supporting host implements the typed `start_tools`, `start_more_tools`,
 `take_tools`, `await_tools_next`, `cancel_tools` and `deliver_tools` methods used by
 `tools.start`, `tools.start_more`, `tools.take`, `tools.await_next`, `tools.cancel` and
@@ -78,15 +79,17 @@ host it returns `false`, and the async operations fail with `Unsupported` before
 
 A run assigns each accepted call a stable `ToolTicket` with a run-wide ordinal and the model's
 call id and tool name. Admission receipts distinguish accepted tickets from rejected admissions;
-a rejection is an admission failure, not a terminal `ToolResult`, while acceptance never
+a rejection is a per-call admission failure, not a terminal `ToolResult`, while acceptance never
 fabricates a pending `ToolResult`. A completion carries the ticket and the actual terminal
-`ToolResult`. The active-call limit is 128 per host-owned agent runtime/frame lineage, shared
-across every run owned by that agent. The host derives and binds the owner from its own
-turn/frame records; the run id and caller arguments do not choose the owner. A parent agent and
-each child agent have separate limits, so there is no session-wide sum. An over-limit batch is
-rejected atomically before its calls have effects, including a batch that would raise one owner's
-active count from 127 to 129. `start_more` adds fresh calls from a later model response to the
-same run and ordinal sequence and consumes that same owner's allowance.
+`ToolResult`. The host accepts calls into an unbounded session queue. Only running tool effects
+consume the shared session capacity of 256 across the parent agent and every child agent; there
+is no per-agent cap. The host derives and binds session and agent ownership from its own records
+for start, wait, cancellation and delivery; run ids and caller arguments do not choose owners.
+Queued and terminal calls do not consume
+active slots. On a confirmed terminal state, including an acknowledged abort, the host refunds
+the slot exactly once and wakes eligible queued work. Agent creation and wait operations remain
+serviceable while all slots are occupied. `start_more` adds fresh calls from a later model
+response to the same run and ordinal sequence without checking active capacity at queue admission.
 
 `take` is cursor-based and idempotent. `await_next` is waker-driven and waits for an available
 page instead of polling. Delivery pairs actual terminal results with conversation calls;
@@ -105,7 +108,9 @@ The intended continuation is observable in the B-before-A case: start A and B, t
 B when it finishes first, then let the model continue while A remains active. A later response
 may start C on that run. A final model response leaves A's ticket pending and retained; it neither
 cancels nor reissues it. A single long-running call must not prevent independent work. These
-requirements also apply at the 128-call boundary, after restart, and during explicit cancellation.
+requirements apply while the session has 256 active effects, after restart, and during explicit
+cancellation. A page returned by `take`, `await_next` or `cancel` is capped at 128 completions;
+that page size does not limit queued work, sessions, agents or active effects.
 The App-owned provider-closed continuation projection may observe pending host tickets for
 display, but it never adds a provisional `ToolResult` to Ratio's canonical conversation or tape.
 

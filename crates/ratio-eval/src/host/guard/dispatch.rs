@@ -10,7 +10,7 @@ use crate::frame::{FrameCtx, check_within};
 use crate::host::{
     ApprovalRequest, ChatRequest, ConvId, ConvSelector, CountMethod, Countable, DeniedBy, Digest,
     EffectCtx, EffectKey, FrameOutcome, Host, HostError, HostFuture, Labelled,
-    MAX_ASYNC_TOOL_CALLS, ModelCard, ModelRef, ModelRequest, ModelResponse, ModelStream, Operation,
+    ModelCard, ModelRef, ModelRequest, ModelResponse, ModelStream, Operation,
     RatioEvent, TokenCount, ToolAdmissionFailure, ToolCall, ToolClass, ToolCompletion,
     ToolDeliveryReceipt, ToolInvocation, ToolOutcome, ToolRun, ToolStartReceipt, ToolStartRequest,
     ToolTake, WallClock, bridge,
@@ -165,14 +165,6 @@ fn merge_start_receipt(
     receipt.accepted.sort_by_key(|ticket| ticket.input_index);
     receipt.rejected = preflight_rejected;
     Ok(receipt)
-}
-
-fn oversized_async_batch() -> HostFuture<Result<ToolStartReceipt, HostError>> {
-    refused(HostError::Invalid {
-        message: format!(
-            "an asynchronous tool start may contain at most {MAX_ASYNC_TOOL_CALLS} calls"
-        ),
-    })
 }
 
 /// A reply to a request that offered the engine tools `offered` and the Ratio tools `ratio`
@@ -404,11 +396,6 @@ impl Host for Guard {
                 "this host does not offer asynchronous tools",
             ));
         }
-        // Reject oversized batches before running any per-call checks or host hooks. The host
-        // still owns the aggregate active-call limit across existing runs.
-        if request.calls.len() > MAX_ASYNC_TOOL_CALLS {
-            return oversized_async_batch();
-        }
         let (eligible_indices, preflight_rejected) =
             preflight_async_calls(&self, &frame, &request.calls);
         let input_calls = request.calls.clone();
@@ -440,9 +427,6 @@ impl Host for Guard {
             return refused(HostError::unsupported(
                 "this host does not offer asynchronous tools",
             ));
-        }
-        if request.calls.len() > MAX_ASYNC_TOOL_CALLS {
-            return oversized_async_batch();
         }
         let (eligible_indices, preflight_rejected) =
             preflight_async_calls(&self, &frame, &request.calls);
@@ -478,7 +462,13 @@ impl Host for Guard {
                 "this host does not offer asynchronous tools",
             ));
         }
-        Arc::clone(&self.inner).take_tools(frame, cx, run, after, limit)
+        Arc::clone(&self.inner).take_tools(
+            frame,
+            cx,
+            run,
+            after,
+            limit.min(crate::host::MAX_TOOL_COMPLETION_PAGE),
+        )
     }
 
     fn await_tools_next(
