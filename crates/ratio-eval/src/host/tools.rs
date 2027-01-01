@@ -59,6 +59,10 @@ impl ToolRun {
     }
 
     /// Reads an opaque run handle from a typed built-in argument.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Invalid` when the value does not contain a text `id`.
     pub fn from_value(value: &Value) -> Result<Self, HostError> {
         value
             .field("id")
@@ -209,7 +213,7 @@ pub struct ToolStartReceipt {
 }
 
 impl ToolStartReceipt {
-    /// Encodes the admission receipt. Rejections remain separate from terminal ToolResults.
+    /// Encodes the admission receipt. Rejections remain separate from terminal `ToolResult`s.
     #[must_use]
     pub fn into_value(self) -> Value {
         let accepted = Value::list(

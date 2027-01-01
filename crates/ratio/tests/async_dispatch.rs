@@ -294,11 +294,13 @@ fn owner_limit_is_128_across_runs_and_independent_owners() {
     let second = ratio::evaluate_with(
         Arc::clone(&program),
         program.find_root("main.ratio", "start_many").unwrap(),
-        vec![Value::list(vec![
-            tool_call_value("overflow-a"),
-            tool_call_value("overflow-b"),
-        ])
-        .unwrap()],
+        vec![
+            Value::list(vec![
+                tool_call_value("overflow-a"),
+                tool_call_value("overflow-b"),
+            ])
+            .unwrap(),
+        ],
         Limits::default(),
         CancelToken::new(),
         &host.scripted().session(),
@@ -329,11 +331,11 @@ fn owner_limit_is_128_across_runs_and_independent_owners() {
         (0..127).collect::<Vec<_>>(),
         "accepted ticket indices refer to their original batch positions",
     );
-    let run_id = run.field("id").and_then(Value::as_text).unwrap();
+    let run_id = ratio::host::ToolRun::from_value(&run).unwrap().id;
     assert!(
         owner_128
             .ready(&ratio::host::ToolRun {
-                id: Arc::from(run_id)
+                id: Arc::clone(&run_id)
             })
             .is_empty()
     );
@@ -390,7 +392,12 @@ fn owner_limit_is_128_across_runs_and_independent_owners() {
         panic!("a separate owner gets an independent 128-call budget");
     };
     assert_eq!(
-        owner_b_receipt.field("accepted").unwrap().elements().unwrap().len(),
+        owner_b_receipt
+            .field("accepted")
+            .unwrap()
+            .elements()
+            .unwrap()
+            .len(),
         128,
     );
     assert_eq!(owner_b.starts().len(), 1);
@@ -455,8 +462,8 @@ fn completion_before_take_and_repeated_cursor_delivery_are_idempotent() {
         panic!("repeated page");
     };
     assert_eq!(
-        repeated.field("completions").unwrap().elements().unwrap(),
-        first.field("completions").unwrap().elements().unwrap(),
+        ratio::interp::to_json_text(&program, &repeated.field("completions").unwrap()),
+        ratio::interp::to_json_text(&program, &first.field("completions").unwrap()),
         "retrying the same cursor returns the stable completion page",
     );
     let delivered = ratio::evaluate_with(
@@ -785,30 +792,32 @@ fn one_release_wakes_128_independently_waiting_evaluations() {
                 let ticket = completion.field("ticket").unwrap();
                 let expected_call_id = format!("waiter-{index}");
                 assert_eq!(
-                    ticket.field("ordinal").and_then(Value::as_int),
+                    ticket.field("ordinal").as_ref().and_then(Value::as_int),
                     Some(index as i64 + 1)
                 );
                 assert_eq!(
-                    ticket.field("input_index").and_then(Value::as_int),
+                    ticket.field("input_index").as_ref().and_then(Value::as_int),
                     Some(index as i64)
                 );
                 assert_eq!(
-                    ticket.field("call_id").and_then(Value::as_text),
-                    Some(expected_call_id.as_str())
+                    ticket
+                        .field("call_id")
+                        .and_then(|value| value.as_text().map(str::to_owned)),
+                    Some(expected_call_id.clone())
                 );
                 assert_eq!(
                     completion
                         .field("result")
                         .and_then(|result| result.field("call_id"))
-                        .and_then(Value::as_text),
-                    Some(expected_call_id.as_str()),
+                        .and_then(|value| value.as_text().map(str::to_owned)),
+                    Some(expected_call_id.clone()),
                 );
                 assert_eq!(
                     completion
                         .field("result")
                         .and_then(|result| result.field("outcome"))
-                        .and_then(Value::as_text),
-                    Some("ok"),
+                        .and_then(|value| value.as_text().map(str::to_owned)),
+                    Some("ok".to_owned()),
                 );
             } else {
                 assert!(matches!(poll, Poll::Pending));
@@ -860,6 +869,7 @@ fn policy_rejection_is_admission_only_and_creates_no_terminal_result() {
     assert_eq!(
         receipt.field("rejected").unwrap().elements().unwrap()[0]
             .field("input_index")
+            .as_ref()
             .and_then(Value::as_int),
         Some(0),
         "the refusal maps back to its original call position",
@@ -872,7 +882,7 @@ fn policy_rejection_is_admission_only_and_creates_no_terminal_result() {
     assert!(
         fixture
             .ready(&ratio::host::ToolRun {
-                id: Arc::from(run.field("id").and_then(Value::as_text).unwrap())
+                id: ratio::host::ToolRun::from_value(&run).unwrap().id
             })
             .is_empty()
     );

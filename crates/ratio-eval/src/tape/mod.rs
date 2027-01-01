@@ -2641,7 +2641,9 @@ impl TapeHost {
             match codec::spawn_request_text(builtin, args, &program) {
                 Ok(request) => request,
                 Err(error) => {
-                    self.diverge(format!("the spawn context request cannot be digested: {error}"));
+                    self.diverge(format!(
+                        "the spawn context request cannot be digested: {error}"
+                    ));
                     return Some(Err(HostError::Invalid {
                         message: "replay diverged".to_owned(),
                     }));
@@ -3015,18 +3017,18 @@ fn async_tape_deliver(
 
 fn async_tape_operation(
     host: Arc<dyn Host>,
-    frame: FrameCtx,
-    cx: EffectCtx,
-    op: Operation,
+    frame: &FrameCtx,
+    cx: &EffectCtx,
+    op: &Operation,
 ) -> Option<HostFuture<Result<Value, HostError>>> {
     Some(match &*op.builtin {
         "tools.async_available" => async_tape_available(host),
-        "tools.start" => async_tape_start(host, frame, cx, &op),
-        "tools.start_more" => async_tape_start_more(host, frame, cx, &op),
-        "tools.take" => async_tape_take(host, frame, cx, &op),
-        "tools.await_next" => async_tape_await_next(host, frame, cx, &op),
-        "tools.cancel" => async_tape_cancel(host, frame, cx, &op),
-        "tools.deliver" => async_tape_deliver(host, frame, cx, &op),
+        "tools.start" => async_tape_start(host, frame.clone(), cx.clone(), op),
+        "tools.start_more" => async_tape_start_more(host, frame.clone(), cx.clone(), op),
+        "tools.take" => async_tape_take(host, frame.clone(), cx.clone(), op),
+        "tools.await_next" => async_tape_await_next(host, frame.clone(), cx.clone(), op),
+        "tools.cancel" => async_tape_cancel(host, frame.clone(), cx.clone(), op),
+        "tools.deliver" => async_tape_deliver(host, frame.clone(), cx.clone(), op),
         _ => return None,
     })
 }
@@ -3378,10 +3380,7 @@ impl Host for TapeHost {
         if refinement::private_operation(&op) {
             return Box::pin(async { Err(refinement::private_operation_error()) });
         }
-        if !self.live()
-            && &*op.builtin == "agents.spawn_as"
-            && codec::has_spawn_context(&op.args)
-        {
+        if !self.live() && &*op.builtin == "agents.spawn_as" && codec::has_spawn_context(&op.args) {
             let Some(program) = self.program_of() else {
                 return Box::pin(async {
                     Err(HostError::Invalid {
@@ -3440,7 +3439,7 @@ impl Host for TapeHost {
             });
         }
         let host = self.resolved_host();
-        async_tape_operation(Arc::clone(&host), frame.clone(), cx.clone(), op.clone())
+        async_tape_operation(Arc::clone(&host), &frame, &cx, &op)
             .unwrap_or_else(|| offered(&host, frame, cx, op))
     }
 
@@ -4234,9 +4233,7 @@ impl Tape for TapeHost {
                 );
             };
             codec::spawn_request_text(&builtin, &args, &program)
-                .map_err(|error| {
-                    format!("the spawn context request cannot be digested: {error}")
-                })?
+                .map_err(|error| format!("the spawn context request cannot be digested: {error}"))?
         } else {
             codec::request_text(&builtin, &args)
         };
