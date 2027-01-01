@@ -7,6 +7,7 @@ use crate::{
 const EXPORTS: &[(&str, WorkflowKind, &str)] = &[
     ("default", WorkflowKind::Task, "task"),
     ("default", WorkflowKind::Turn, "turn"),
+    ("default", WorkflowKind::Turn, "turn_streaming"),
     ("consul_escalation", WorkflowKind::Task, "task"),
     ("consul_escalation", WorkflowKind::Turn, "turn"),
     ("deliberation", WorkflowKind::Verify, "assess"),
